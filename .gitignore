@@ -1,0 +1,11 @@
+# Your chats never belong in git
+result.json
+*.jsonl
+DataExport_*/
+demo/
+wrapped.html
+wrapped.json
+wrapped.png
+__pycache__/
+*.pyc
+.DS_Store

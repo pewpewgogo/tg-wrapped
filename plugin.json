@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "tg-wrapped",
+  "version": "0.1.0",
+  "description": "Your Telegram year on one shareable card: messages, voice notes, stickers, reactions, top chats, streak and a persona. Runs locally.",
+  "author": {
+    "name": "pewpewgogo",
+    "url": "https://github.com/pewpewgogo"
+  },
+  "homepage": "https://github.com/pewpewgogo/tg-wrapped",
+  "repository": "https://github.com/pewpewgogo/tg-wrapped",
+  "license": "MIT",
+  "keywords": [
+    "telegram",
+    "wrapped",
+    "year-in-review",
+    "stats",
+    "hermes",
+    "dictator"
+  ]
+}

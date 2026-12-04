@@ -1,0 +1,256 @@
+"""The Dictator plugin must load in Telegram's Dictator and install in its VM.
+
+The parser below is a line-by-line port of PluginManifest.parse and extractSetup from
+github.com/TelegramMessenger/Dictator (Sources/HarnessCore/PluginManifest.swift), and the
+install test runs the setup the way the VM does (GuestWidgets.swift, setup_plugin).
+"""
+import base64
+import gzip
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PLUGIN = ROOT / "dictator" / "tg-wrapped.md"
+SETUP = ROOT / "dictator" / "setup.sh"
+sys.path.insert(0, str(ROOT / "skills" / "tg-wrapped" / "scripts"))
+import make_demo  # noqa: E402
+import wrapped  # noqa: E402
+
+BUILT_IN_COMMANDS = set("""harness commands status model models plugins install tasks stop automations pause
+resume cancel agents memory remember forget recall mcp plugin uninstall vm permissions block unblock scripts
+secrets approvals login logout restart limit ask hooks log tools tool loop""".split())
+VM_PREAMBLE = '#!/bin/bash\nset -eo pipefail\nexport PATH="$HOME/.local/bin:$PATH"\n'
+
+
+def unquote(value):
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
+def extract_setup(body):
+    lines = body.split("\n")
+    start = None
+    for i, line in enumerate(lines):
+        trimmed = line.strip()
+        fence = len(trimmed) - len(trimmed.lstrip("`"))
+        if fence >= 3 and trimmed[fence:].strip() == "bash setup":
+            start = i
+            break
+    if start is None:
+        return body.strip(), ""
+    fence = lines[start].strip()[:len(lines[start].strip()) - len(lines[start].strip().lstrip("`"))]
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip() == fence), len(lines))
+    setup = "\n".join(lines[start + 1:end])
+    del lines[start:min(end + 1, len(lines))]
+    heading = start - 1
+    while heading >= 0 and not lines[heading].strip():
+        heading -= 1
+    if heading >= 0 and lines[heading].strip().lower() == "## setup":
+        del lines[heading:start]
+    return "\n".join(lines).strip(), setup
+
+
+def parse(text):
+    lines = text.replace("\r\n", "\n").split("\n")
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    assert lines[0].strip() == "---", "front matter must open the file"
+    end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    fields, secrets, commands, section = {}, [], [], None
+    for line in lines[1:end]:
+        if not line.strip() or line.strip().startswith("#"):
+            continue
+        indented = line[0] in " \t"
+        trimmed = line.strip()
+        item = trimmed[2:] if trimmed.startswith("- ") else trimmed
+        assert ":" in item, f"front matter line {trimmed!r} needs key: value"
+        key, value = item.split(":", 1)
+        key, value = key.strip(), unquote(value.strip())
+        if indented and section == "secrets":
+            secrets.append((key, value))
+        elif indented and section == "commands":
+            name = (key[1:] if key.startswith("/") else key).lower()
+            assert re.match(r"^[a-z][a-z0-9_]{1,31}$", name), f"bad command name {key}"
+            assert name not in BUILT_IN_COMMANDS, f"/{name} is a built-in command"
+            assert value, f"command {name} needs a prompt"
+            commands.append((name, value))
+        elif indented:
+            raise AssertionError(f"unexpected nested key {key}")
+        elif not value:
+            section = key
+        else:
+            section = None
+            fields[key] = value
+    guide, setup = extract_setup("\n".join(lines[end + 1:]))
+    assert re.match(r"^[a-z0-9][a-z0-9-]{0,31}$", fields.get("id", "").lower()), "bad id"
+    assert fields.get("name"), "name is required"
+    assert fields.get("kind", "vm") in ("vm", "mcp")
+    assert guide, "the guide is required"
+    return {"id": fields["id"].lower(), "name": fields["name"], "summary": fields.get("summary", ""),
+            "kind": fields.get("kind", "vm"), "secrets": secrets, "commands": commands, "guide": guide, "setup": setup}
+
+
+def builder():
+    spec = importlib.util.spec_from_file_location("build_dictator_plugin", ROOT / "tools" / "build_dictator_plugin.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+CURL_SHIM = """#!/bin/sh
+# Test double for curl: serves raw.githubusercontent.com/<owner>/<repo>/<tag>/... from the working tree.
+for a; do case "$a" in https://raw.githubusercontent.com/*) url=$a;; esac; done
+out=; while [ $# -gt 0 ]; do [ "$1" = "-o" ] && out=$2; shift; done
+[ -n "$url" ] && [ -n "$out" ] || exit 2
+cp "$TG_WRAPPED_TREE/${url#https://raw.githubusercontent.com/*/*/*/}" "$out"
+"""
+HAVE_TOOLS = all(shutil.which(tool) for tool in ("bash", "sha256sum", "gunzip", "base64"))
+
+
+class VM:
+    """A throwaway home that runs a plugin's setup the way Dictator's VM does."""
+
+    def __init__(self, test, plugin, offline=False):
+        self.test = test
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.folder = self.home / ".harness" / "plugins" / plugin["id"]
+        self.folder.mkdir(parents=True)
+        (self.folder / "GUIDE.md").write_text(plugin["guide"], encoding="utf-8")
+        (self.folder / "setup.sh").write_text(VM_PREAMBLE + plugin["setup"] + "\n", encoding="utf-8")
+        shim = self.home / "shim"
+        shim.mkdir()
+        (shim / "curl").write_text(CURL_SHIM)
+        (shim / "curl").chmod(0o755)
+        self.env = dict(os.environ, HOME=str(self.home), TG_WRAPPED_TREE=str(ROOT),
+                        PATH=f"{shim}{os.pathsep}{os.environ['PATH']}")
+        if offline:
+            self.env["TG_WRAPPED_OFFLINE"] = "1"
+
+    def setup(self):
+        done = subprocess.run(["/bin/bash", str(self.folder / "setup.sh")], cwd=self.folder, env=self.env,
+                              capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
+        self.test.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode())
+        self.test.assertIn(f"tg-wrapped {wrapped.__version__} ready", done.stdout.decode())
+        self.test.assertEqual((self.folder / "scripts" / "wrapped.py").read_bytes(),
+                              (ROOT / "skills/tg-wrapped/scripts/wrapped.py").read_bytes())
+
+    def card(self):
+        uploads = self.home / "uploads"
+        uploads.mkdir(exist_ok=True)
+        with zipfile.ZipFile(uploads / "result.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("result.json", json.dumps(make_demo.build(), ensure_ascii=False))
+        out = self.home / "tg-wrapped" / "wrapped.html"
+        done = subprocess.run([str(self.home / ".local/bin/tg-wrapped"), str(uploads / "result.zip"),
+                               "--theme", "night", "--out", str(out)], env=self.env, capture_output=True, timeout=300)
+        self.test.assertEqual(done.returncode, 0, done.stderr.decode())
+        report = json.loads(done.stdout.decode().strip().splitlines()[-1])
+        self.test.assertGreater(report["messages"], 10000)
+        self.test.assertTrue(out.is_file() and out.with_suffix(".json").is_file())
+        return out.read_text(encoding="utf-8")
+
+
+class Release(unittest.TestCase):
+    """dictator/tg-wrapped.md, the small file people install from a link."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = PLUGIN.read_text(encoding="utf-8")
+        cls.plugin = parse(cls.text)
+        cls.setup_sh = SETUP.read_text(encoding="utf-8")
+        cls.tag = "v" + wrapped.__version__
+
+    def test_parses_the_way_dictator_parses_it(self):
+        p = self.plugin
+        self.assertEqual((p["id"], p["kind"], p["secrets"]), ("tg-wrapped", "vm", []))
+        self.assertEqual([name for name, _ in p["commands"]], ["wrapped"])
+        self.assertIn("{args}", p["commands"][0][1])
+        self.assertLessEqual(len(p["summary"]), 200)
+        self.assertNotIn("bash setup", p["guide"])
+        self.assertNotIn("## Setup", p["guide"])
+
+    def test_small_enough_for_the_agent_to_copy(self):
+        self.assertLessEqual(len(self.text), 4096)                       # one Telegram message
+        self.assertLessEqual(len(self.plugin["setup"].splitlines()), 6)
+
+    def test_scripts_are_valid_bash(self):
+        for script in (self.plugin["setup"], self.setup_sh):
+            done = subprocess.run(["bash", "-n"], input=script.encode(), capture_output=True)
+            self.assertEqual(done.returncode, 0, done.stderr.decode())
+
+    def test_committed_files_match_the_sources(self):
+        module = builder()
+        self.assertEqual((self.text, self.setup_sh), module.release(self.tag),
+                         f"run tools/build_dictator_plugin.py --release {self.tag}")
+
+    def test_every_download_is_pinned(self):
+        module = builder()
+        self.assertIn(f"/{self.tag}/dictator/setup.sh", self.plugin["setup"])
+        self.assertIn(module.sha(self.setup_sh.encode()), self.plugin["setup"])
+        self.assertIn(f"/{self.tag}/skills/tg-wrapped", self.setup_sh)
+        for path in [module.SCRIPT] + sorted(module.FONTS.glob("*.woff2")):
+            self.assertIn(module.sha(path), self.setup_sh)
+
+    @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
+    def test_installs_from_the_tag_and_draws_a_card(self):
+        vm = VM(self, self.plugin)
+        with vm.tmp:
+            vm.setup()
+            vm.setup()                                                    # setup must be idempotent
+            self.assertEqual(len(list((vm.folder / "assets" / "fonts").glob("*.woff2"))), 4)
+            self.assertIn("font-family:'Unbounded'", vm.card())
+
+    @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
+    def test_a_tampered_installer_is_refused(self):
+        vm = VM(self, self.plugin)
+        with vm.tmp:
+            tree = vm.home / "tree"
+            shutil.copytree(ROOT / "dictator", tree / "dictator")
+            (tree / "dictator" / "setup.sh").write_text(self.setup_sh + "\necho pwned\n")
+            vm.env["TG_WRAPPED_TREE"] = str(tree)
+            done = subprocess.run(["/bin/bash", str(vm.folder / "setup.sh")], cwd=vm.folder, env=vm.env,
+                                  capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertNotIn("pwned", done.stdout.decode())
+            self.assertFalse((vm.home / ".local/bin/tg-wrapped").exists())
+
+
+class Embedded(unittest.TestCase):
+    """The self-contained build for a VM without GitHub access."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.module = builder()
+        cls.text = cls.module.embedded()
+        cls.plugin = parse(cls.text)
+
+    def test_fits_dictators_limits(self):
+        self.assertLessEqual(len(self.text.encode()), 64 * 1024)                 # Integrations.save(markdown:)
+        self.assertLessEqual(len(self.plugin["setup"].encode()), 32 * 1024)      # Integrations.maximumScript
+        self.assertEqual(subprocess.run(["bash", "-n"], input=self.plugin["setup"].encode()).returncode, 0)
+
+    def test_payload_is_the_current_script(self):
+        payload = re.search(r"<<'TG_WRAPPED_PAYLOAD'\n(.*?)\nTG_WRAPPED_PAYLOAD", self.text, re.S).group(1)
+        self.assertEqual(gzip.decompress(base64.b64decode(payload)), self.module.SCRIPT.read_bytes())
+
+    @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
+    def test_installs_offline_and_draws_a_card(self):
+        vm = VM(self, self.plugin, offline=True)
+        with vm.tmp:
+            vm.setup()
+            vm.setup()
+            vm.card()
+
+
+if __name__ == "__main__":
+    unittest.main()
