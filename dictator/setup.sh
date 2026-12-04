@@ -1,8 +1,8 @@
 #!/bin/bash
-# Installs tg-wrapped 0.2.0 into a Dictator VM. The plugin's setup block downloads this file,
+# Installs tg-wrapped 0.3.0 into a Dictator VM. The plugin's setup block downloads this file,
 # checks its SHA-256 and runs it. Written by tools/build_dictator_plugin.py; safe to run again.
 set -eo pipefail
-BASE="${TG_WRAPPED_BASE:-https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/4b18b71c53df2e10f125aa8c738d135d3dd41f25/skills/tg-wrapped}"
+BASE="${TG_WRAPPED_BASE:-https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/63dbf79e9b020bf9db464c5c5a7fb4dd4498b2cf/skills/tg-wrapped}"
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D/scripts" "$D/assets/fonts" "$D/references" "$HOME/.local/bin"
 ok() { echo "$1  $2" | sha256sum -c --quiet - >/dev/null 2>&1; }
@@ -11,11 +11,13 @@ get() {  # path under BASE, sha256
   curl -fsSL --max-time 90 "$BASE/$1" -o "$D/$1.new" && ok "$2" "$D/$1.new" && mv "$D/$1.new" "$D/$1"
 }
 
-get scripts/wrapped.py 5e6db46684aa36f40a95b3eb5861b013a9e53cfd4eaa9f57566abb0cb3456608 || { echo "tg-wrapped: could not download wrapped.py"; exit 1; }
+get scripts/wrapped.py a222823ef6b4f3becda5ace1a892a1bed2cabfccd62d70779ec800cd5e305c00 || { echo "tg-wrapped: could not download wrapped.py"; exit 1; }
 get references/collect.md 54004ea4f0de08b7681e48bad4caba1f189d16211438c5c663780e70ca7fc815 || { echo "tg-wrapped: could not download collect.md"; exit 1; }
 
 # Fonts are optional: without them the card still renders, in a system font.
 if [ -z "${TG_WRAPPED_OFFLINE:-}" ]; then
+  get assets/fonts/MartianMono-cyrillic.woff2 2d30189f145a92ec118dc73194c7d813f218db9ec084444f6c071d419ce6b529 || echo "tg-wrapped: MartianMono-cyrillic.woff2 not downloaded"
+  get assets/fonts/MartianMono-latin.woff2 d0be3a78a854bcea53a9dc26b6620ba322eaa515ccbd92bb4b6ec20a3c91b291 || echo "tg-wrapped: MartianMono-latin.woff2 not downloaded"
   get assets/fonts/Onest-cyrillic.woff2 68e5e01d6265bd68967746d4f5a9d18d0e6cbb5d15583c7082d6384ab1229b27 || echo "tg-wrapped: Onest-cyrillic.woff2 not downloaded"
   get assets/fonts/Onest-latin.woff2 052df74533250c2e0ca0c4bdd32de594e107d99c1648e63820ef9c6142067828 || echo "tg-wrapped: Onest-latin.woff2 not downloaded"
   get assets/fonts/Unbounded-cyrillic.woff2 e30bf6a6063b6a47232bbd657e24c7cf4fdaf76fc2c50d92d9ee63e2ad2087cf || echo "tg-wrapped: Unbounded-cyrillic.woff2 not downloaded"
