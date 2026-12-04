@@ -168,7 +168,9 @@ class Release(unittest.TestCase):
         cls.text = PLUGIN.read_text(encoding="utf-8")
         cls.plugin = parse(cls.text)
         cls.setup_sh = SETUP.read_text(encoding="utf-8")
-        cls.tag = "v" + wrapped.__version__
+        ref = r"raw\.githubusercontent\.com/pewpewgogo/tg-wrapped/([0-9a-f]{40}|v[0-9.]+)/"
+        cls.setup_ref = re.search(ref + "dictator/setup.sh", cls.plugin["setup"]).group(1)
+        cls.files_ref = re.search(ref + "skills/tg-wrapped", cls.setup_sh).group(1)
 
     def test_parses_the_way_dictator_parses_it(self):
         p = self.plugin
@@ -190,14 +192,16 @@ class Release(unittest.TestCase):
 
     def test_committed_files_match_the_sources(self):
         module = builder()
-        self.assertEqual((self.text, self.setup_sh), module.release(self.tag),
-                         f"run tools/build_dictator_plugin.py --release {self.tag}")
+        self.assertEqual(self.setup_sh, module.remote_setup(self.files_ref),
+                         "run tools/build_dictator_plugin.py --setup <commit>")
+        self.assertEqual(self.text, module.plugin(module.bootstrap(self.setup_ref, self.setup_sh)),
+                         "run tools/build_dictator_plugin.py --plugin <commit>")
 
     def test_every_download_is_pinned(self):
         module = builder()
-        self.assertIn(f"/{self.tag}/dictator/setup.sh", self.plugin["setup"])
+        self.assertNotIn("/main/", self.plugin["setup"] + self.setup_sh)          # never a moving branch
         self.assertIn(module.sha(self.setup_sh.encode()), self.plugin["setup"])
-        self.assertIn(f"/{self.tag}/skills/tg-wrapped", self.setup_sh)
+        self.assertIn(f"tg-wrapped {wrapped.__version__} ", self.setup_sh)
         for path in [module.SCRIPT] + sorted(module.FONTS.glob("*.woff2")):
             self.assertIn(module.sha(path), self.setup_sh)
 

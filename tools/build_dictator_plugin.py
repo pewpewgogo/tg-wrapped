@@ -6,10 +6,20 @@ A Dictator plugin is one Markdown file: front matter, the guide the agent reads,
 AI Assistant a link to that file, and the agent copies the file's text into its plugin store, so
 the file has to stay small.
 
-  python3 tools/build_dictator_plugin.py --release v0.1.0
-      Writes dictator/tg-wrapped.md and dictator/setup.sh. The plugin's setup block downloads
-      setup.sh from that tag and checks its SHA-256; setup.sh downloads wrapped.py and the fonts
-      from the same tag and checks theirs. Run it, commit, then create the tag.
+The plugin's setup block downloads dictator/setup.sh and checks its SHA-256; setup.sh downloads
+wrapped.py and the fonts and checks theirs. Both downloads name an exact commit (or tag), so what
+an installed plugin fetches can never change under it. That takes two steps:
+
+  python3 tools/build_dictator_plugin.py --setup $(git rev-parse HEAD)
+      Writes dictator/setup.sh. The ref must be a pushed commit that already holds the current
+      wrapped.py and fonts. Commit and push the result.
+
+  python3 tools/build_dictator_plugin.py --plugin $(git rev-parse HEAD)
+      Writes dictator/tg-wrapped.md. The ref must be a pushed commit that holds the setup.sh you
+      just made. Commit and push again.
+
+  python3 tools/build_dictator_plugin.py --release v0.2.0
+      Both files at once, pinned to a tag you create right after committing them.
 
   python3 tools/build_dictator_plugin.py --embed --out tg-wrapped-offline.md
       One self-contained file with wrapped.py inside (gzip + base64, about 30 KB), for a VM that
@@ -20,6 +30,7 @@ import argparse
 import base64
 import gzip
 import hashlib
+import re
 import sys
 import textwrap
 from pathlib import Path
@@ -120,13 +131,21 @@ def plugin(setup):
     return f"{FRONT}\n{GUIDE}\n## Setup\n\n```bash setup\n{setup.rstrip()}\n```\n"
 
 
-def remote_setup(tag, repo=REPO):
-    """dictator/setup.sh: installs one tagged release into the VM. Every file is pinned."""
+def raw(repo, ref, path):
+    return f"https://raw.githubusercontent.com/{repo}/{ref}/{path}"
+
+
+def version():
+    return re.search(r'^__version__ = "([^"]+)"', SCRIPT.read_text(encoding="utf-8"), re.M).group(1)
+
+
+def remote_setup(ref, repo=REPO):
+    """dictator/setup.sh: installs the files of one commit into the VM. Every file is pinned."""
     lines = ["#!/bin/bash",
-             f"# Installs tg-wrapped {tag} into a Dictator VM. The plugin's setup block downloads this file,",
+             f"# Installs tg-wrapped {version()} into a Dictator VM. The plugin's setup block downloads this file,",
              "# checks its SHA-256 and runs it. Written by tools/build_dictator_plugin.py; safe to run again.",
              "set -eo pipefail",
-             f'BASE="${{TG_WRAPPED_BASE:-https://raw.githubusercontent.com/{repo}/{tag}/skills/tg-wrapped}}"',
+             f'BASE="${{TG_WRAPPED_BASE:-{raw(repo, ref, "skills/tg-wrapped")}}}"',
              HEAD.rstrip(),
              "get() {  # path under BASE, sha256",
              '  ok "$2" "$D/$1" && return 0',
@@ -143,9 +162,9 @@ def remote_setup(tag, repo=REPO):
     return "\n".join(lines)
 
 
-def bootstrap(tag, setup_text, repo=REPO):
-    """The plugin's own setup block: fetch setup.sh from the tag, check it, run it."""
-    url = f"https://raw.githubusercontent.com/{repo}/{tag}/dictator/setup.sh"
+def bootstrap(ref, setup_text, repo=REPO):
+    """The plugin's own setup block: fetch setup.sh from one commit, check it, run it."""
+    url = raw(repo, ref, "dictator/setup.sh")
     return "\n".join([
         'D="$HOME/.harness/plugins/tg-wrapped"',
         'mkdir -p "$D"',
@@ -206,7 +225,9 @@ def release(tag, repo=REPO):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = ap.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--release", metavar="TAG", help="write dictator/tg-wrapped.md and dictator/setup.sh for this tag")
+    mode.add_argument("--setup", metavar="REF", help="write dictator/setup.sh; REF holds the current wrapped.py and fonts")
+    mode.add_argument("--plugin", metavar="REF", help="write dictator/tg-wrapped.md; REF holds the current dictator/setup.sh")
+    mode.add_argument("--release", metavar="TAG", help="write both files, pinned to a tag you are about to create")
     mode.add_argument("--embed", action="store_true", help="write one self-contained plugin file")
     ap.add_argument("--repo", default=REPO, help="owner/name on GitHub (default: %(default)s)")
     ap.add_argument("--out", help="where to write the --embed file")
@@ -215,6 +236,10 @@ def main():
         if not a.out:
             sys.exit("--embed needs --out FILE (the embedded build is not kept in the repository)")
         files = {Path(a.out): embedded()}
+    elif a.setup:
+        files = {SETUP: remote_setup(a.setup, a.repo)}
+    elif a.plugin:
+        files = {PLUGIN: plugin(bootstrap(a.plugin, SETUP.read_text(encoding="utf-8"), a.repo))}
     else:
         text, setup_text = release(a.release, a.repo)
         files = {PLUGIN: text, SETUP: setup_text}

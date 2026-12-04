@@ -80,8 +80,8 @@ loading it.
 ## How the Dictator plugin installs
 
 The link above is [`dictator/tg-wrapped.md`](dictator/tg-wrapped.md), a Dictator plugin: one
-small Markdown file. Its setup downloads [`dictator/setup.sh`](dictator/setup.sh) from the
-release tag and checks its SHA-256. That script installs `wrapped.py`, the fonts (each checked
+small Markdown file. Its setup downloads [`dictator/setup.sh`](dictator/setup.sh) from a fixed
+commit and checks its SHA-256. That script installs `wrapped.py`, the fonts (each checked
 against a pinned SHA-256) and a `tg-wrapped` command inside the agent's VM. Nothing is installed
 on the Mac, and the plugin adds `/wrapped` to the AI Assistant chat.
 
@@ -163,9 +163,16 @@ python3 -m unittest discover -s tests -v
 Runs on Python 3.8 and later with no dependencies. To add a language, add an entry to `TEXT` and
 `PLURAL` in `wrapped.py`.
 
-A release: bump `__version__` in `wrapped.py`, `plugin.json` and `SKILL.md`, run
-`python3 tools/build_dictator_plugin.py --release vX.Y.Z` so the Dictator plugin pins the new
-files, commit, then tag `vX.Y.Z`.
+After changing `wrapped.py` or the fonts, re-pin the Dictator plugin so it installs the new
+files. Commit and push the change first, then:
+
+```bash
+python3 tools/build_dictator_plugin.py --setup $(git rev-parse HEAD)    # commit and push
+python3 tools/build_dictator_plugin.py --plugin $(git rev-parse HEAD)   # commit and push
+```
+
+For a version bump, change `__version__` in `wrapped.py` and the version in `plugin.json` and
+`SKILL.md` in that first commit.
 
 ## License
 
