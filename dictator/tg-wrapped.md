@@ -38,8 +38,10 @@ and posts in their own channel. It runs in this VM and sends nothing anywhere.
        tg-wrapped INPUT --theme night --png --out ~/tg-wrapped/wrapped.html
 
    It prints one JSON line. `cards` lists every card it drew, the basic one first, each with
-   its `png`. The handle and profile photo are picked up by themselves. More options:
-   `--lang ru`, `--year 2026`, `--private`, `--cards basic` for the first card only.
+   its `png`. The handle and profile photo are picked up by themselves. The look of the set
+   is picked at random from four: `chat`, `stickers`, `wire`, `plane`. If the user names one, or
+   asks for a different one, add `--style NAME`. More options: `--lang ru`, `--year 2026`,
+   `--private`, `--cards basic` for the first card only.
 4. If `png` is null the VM has no browser. Call mcp__harness__install_packages with apt
    ["chromium", "fonts-noto-color-emoji"], tell the user the VM restarts, then run step 3 again.
 5. Send every png listed in `cards` with send_file, the basic one first, exactly as they were
@@ -59,7 +61,7 @@ and posts in their own channel. It runs in this VM and sends nothing anywhere.
 ```bash setup
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D"
-curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/16c7dadd7145d66d0eb96e22d2a12c1b526a8936/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
-echo "75dd96a65c66747f043cbdf7aa4f531e828c6a57bb5d76983d88760b05813e7a  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
+curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/1f222cc0704e4887d561bef02430a2238cc666f6/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
+echo "040a2d45285212647507704202bb4facb9a3d16284dbb6b36e6af6743887b1af  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
 bash "$D/install.sh"
 ```
