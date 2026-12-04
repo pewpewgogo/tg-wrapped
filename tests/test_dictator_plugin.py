@@ -220,7 +220,7 @@ class Release(unittest.TestCase):
             vm.setup()
             vm.setup()                                                    # setup must be idempotent
             self.assertEqual(len(list((vm.folder / "assets" / "fonts").glob("*.woff2"))), 6)
-            self.assertIn("font-family:'Unbounded'", vm.card())
+            self.assertIn("font-family:'Onest'", vm.card())                     # in every look
 
     @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
     def test_a_tampered_installer_is_refused(self):
