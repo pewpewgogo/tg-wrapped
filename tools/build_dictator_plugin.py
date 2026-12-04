@@ -28,7 +28,8 @@ an installed plugin fetches can never change under it. That takes two steps:
 """
 import argparse
 import base64
-import gzip
+import json
+import lzma
 import hashlib
 import re
 import sys
@@ -184,20 +185,21 @@ def bootstrap(ref, setup_text, repo=REPO):
 
 def embedded():
     """One self-contained plugin file: wrapped.py travels inside it."""
-    payload = base64.b64encode(gzip.compress(SCRIPT.read_bytes(), 9, mtime=0)).decode()
+    files = {"scripts/wrapped.py": SCRIPT.read_text(encoding="utf-8"),
+             "references/collect.md": COLLECT.read_text(encoding="utf-8")}
+    packed = lzma.compress(json.dumps(files, ensure_ascii=False).encode(), preset=9 | lzma.PRESET_EXTREME)
+    payload = base64.b64encode(packed).decode()
     lines = [HEAD.rstrip(), "",
-             "# wrapped.py, gzip + base64. The unpacked file must match the SHA-256 below,",
-             "# which is the hash of skills/tg-wrapped/scripts/wrapped.py in the repository.",
-             "base64 -d > \"$D/wrapped.py.gz\" <<'TG_WRAPPED_PAYLOAD'",
+             "# wrapped.py and collect.md, as JSON, xz + base64. The unpacked script must match the SHA-256",
+             "# below, which is the hash of skills/tg-wrapped/scripts/wrapped.py in the repository.",
+             "base64 -d > \"$D/payload.xz\" <<'TG_WRAPPED_PAYLOAD'",
              "\n".join(textwrap.wrap(payload, 76)),
              "TG_WRAPPED_PAYLOAD",
-             'gunzip -c "$D/wrapped.py.gz" > "$D/scripts/wrapped.py"',
-             'rm -f "$D/wrapped.py.gz"',
+             "python3 -c 'import json, lzma, pathlib, sys",
+             "for name, text in json.loads(lzma.open(sys.argv[1]).read().decode()).items():",
+             "    pathlib.Path(sys.argv[2], name).write_bytes(text.encode())' \"$D/payload.xz\" \"$D\"",
+             'rm -f "$D/payload.xz"',
              f'ok {sha(SCRIPT)} "$D/scripts/wrapped.py" || {{ echo "tg-wrapped: wrapped.py is damaged"; exit 1; }}',
-             "",
-             "cat > \"$D/references/collect.md\" <<'TG_WRAPPED_COLLECT'",
-             COLLECT.read_text(encoding="utf-8").rstrip(),
-             "TG_WRAPPED_COLLECT",
              "",
              "# Fonts (Unbounded and Onest, SIL Open Font License) from the npm registry. Optional:",
              "# without them the card still renders, in a system font.",

@@ -5,7 +5,7 @@ github.com/TelegramMessenger/Dictator (Sources/HarnessCore/PluginManifest.swift)
 install test runs the setup the way the VM does (GuestWidgets.swift, setup_plugin).
 """
 import base64
-import gzip
+import lzma
 import importlib.util
 import json
 import os
@@ -252,7 +252,9 @@ class Embedded(unittest.TestCase):
 
     def test_payload_is_the_current_script(self):
         payload = re.search(r"<<'TG_WRAPPED_PAYLOAD'\n(.*?)\nTG_WRAPPED_PAYLOAD", self.text, re.S).group(1)
-        self.assertEqual(gzip.decompress(base64.b64decode(payload)), self.module.SCRIPT.read_bytes())
+        files = json.loads(lzma.decompress(base64.b64decode(payload)).decode())
+        self.assertEqual(files["scripts/wrapped.py"].encode(), self.module.SCRIPT.read_bytes())
+        self.assertEqual(files["references/collect.md"].encode(), self.module.COLLECT.read_bytes())
 
     @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
     def test_installs_offline_and_draws_a_card(self):
