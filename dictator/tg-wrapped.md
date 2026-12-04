@@ -44,7 +44,7 @@ persona. It runs in this VM and sends nothing anywhere.
 ```bash setup
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D"
-curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/73c8277785f22723a15a6f302942a3b98516874f/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
-echo "7f2ed8e222cfaaa1aa5ac53fae0401520f570af993fce826a143a6942ed8f9cc  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
+curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/cda7cb93044ec3d9cfdc585ee1d2c301f50ab134/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
+echo "05b314f42019d043d40a7412d751721c69399368095e85dd1e9500d3133a96bb  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
 bash "$D/install.sh"
 ```
