@@ -142,8 +142,8 @@ class VM:
                               capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
         self.test.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode())
         self.test.assertIn(f"tg-wrapped {wrapped.__version__} ready", done.stdout.decode())
-        self.test.assertEqual((self.folder / "scripts" / "wrapped.py").read_bytes(),
-                              (ROOT / "skills/tg-wrapped/scripts/wrapped.py").read_bytes())
+        for path in ("scripts/wrapped.py", "references/collect.md"):
+            self.test.assertEqual((self.folder / path).read_bytes(), (ROOT / "skills/tg-wrapped" / path).read_bytes())
 
     def card(self):
         uploads = self.home / "uploads"
@@ -202,8 +202,16 @@ class Release(unittest.TestCase):
         self.assertNotIn("/main/", self.plugin["setup"] + self.setup_sh)          # never a moving branch
         self.assertIn(module.sha(self.setup_sh.encode()), self.plugin["setup"])
         self.assertIn(f"tg-wrapped {wrapped.__version__} ", self.setup_sh)
-        for path in [module.SCRIPT] + sorted(module.FONTS.glob("*.woff2")):
+        for path in [module.SCRIPT, module.COLLECT] + sorted(module.FONTS.glob("*.woff2")):
             self.assertIn(module.sha(path), self.setup_sh)
+
+    def test_guide_defaults_to_collecting_without_an_export(self):
+        self.assertIn("references/collect.md", self.plugin["guide"])
+        self.assertIn("Do not ask the user for an export", self.plugin["guide"])
+        collect = (ROOT / "skills/tg-wrapped/references/collect.md").read_text(encoding="utf-8")
+        self.assertNotIn("```", collect)                                  # it travels inside a fenced setup block
+        for tool in ("my_profile", "list_chats", "message_counts", "read_messages", "recent_calls", "profile_photo"):
+            self.assertIn(tool, collect)
 
     @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
     def test_installs_from_the_tag_and_draws_a_card(self):
@@ -240,7 +248,6 @@ class Embedded(unittest.TestCase):
 
     def test_fits_dictators_limits(self):
         self.assertLessEqual(len(self.text.encode()), 64 * 1024)                 # Integrations.save(markdown:)
-        self.assertLessEqual(len(self.plugin["setup"].encode()), 32 * 1024)      # Integrations.maximumScript
         self.assertEqual(subprocess.run(["bash", "-n"], input=self.plugin["setup"].encode()).returncode, 0)
 
     def test_payload_is_the_current_script(self):

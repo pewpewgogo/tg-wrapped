@@ -106,6 +106,9 @@ def _row_message(row):
     if row.get("call_duration") is not None:
         m["call"] = int(row["call_duration"])
         return m
+    if row.get("count") is not None:                     # a day's tally instead of the messages themselves
+        m.update(me=bool(row.get("from_me", True)), n=max(0, int(row["count"])), reactions=[])
+        return m
     rx = row.get("reactions") or []
     if isinstance(rx, (int, float)):
         rx = [(None, int(rx), False)]
@@ -310,7 +313,7 @@ class Year:
 
     def __init__(self, year):
         self.year = year
-        self.sent = self.received = self.typed = self.texts = 0
+        self.sent = self.received = self.typed = self.texts = self.detailed = 0
         self.by_day = collections.Counter()
         self.by_hour, self.by_wd, self.by_month = [0] * 24, [0] * 7, [0] * 12
         self.chats = {}                                  # cid -> [name, kind, sent, received]
@@ -331,6 +334,18 @@ class Year:
                 self.calls += 1
                 self.call_sec += m["call"]
             return
+        if "n" in m:                                     # tallies carry no hour, text or media
+            if m["me"]:
+                self.sent += m["n"]
+                chat[2] += m["n"]
+                day = m["dt"].date()
+                self.by_day[day] += m["n"]
+                self.by_wd[day.weekday()] += m["n"]
+                self.by_month[day.month - 1] += m["n"]
+            else:
+                self.received += m["n"]
+                chat[3] += m["n"]
+            return
         if not m["me"]:
             self.received += 1
             chat[3] += 1
@@ -347,6 +362,7 @@ class Year:
             return
 
         self.sent += 1
+        self.detailed += 1
         chat[2] += 1
         when = m["dt"]
         self.by_day[when.date()] += 1
@@ -399,8 +415,9 @@ class Year:
     def result(self, first_seen=None, has_older=False):
         if not self.sent:
             return None
-        days = sorted(self.by_day)
+        days = sorted(d for d, n in self.by_day.items() if n)
         first, last = days[0], days[-1]
+        timed = sum(self.by_hour)
         year_days = 366 if calendar.isleap(self.year) else 365
         span = (last - dt.date(self.year, 1, 1)).days + 1
         streak = run = 1
@@ -429,10 +446,11 @@ class Year:
             "best_month": self.by_month.index(max(self.by_month)) + 1,
             "best_weekday": self.by_wd.index(max(self.by_wd)),
             "busiest_day": [busiest.isoformat(), self.by_day[busiest]],
-            "peak_hour": self.by_hour.index(max(self.by_hour)),
+            "peak_hour": self.by_hour.index(max(self.by_hour)) if timed else None,
             "hours": self.by_hour, "weeks": weeks,
             "played": round(min(1.0, last.timetuple().tm_yday / year_days), 4),
-            "night_share": round(sum(self.by_hour[0:5]) / self.sent, 4),
+            "night_share": round(sum(self.by_hour[0:5]) / timed, 4) if timed else 0,
+            "detail_coverage": round(self.detailed / self.sent, 4),
             "top_chats": [{"name": c[0], "kind": c[1], "sent": c[2], "share": round(c[2] / self.sent, 4)}
                           for c in mine[:4]],
             "voice": {"count": self.media["voice_message"], "seconds": self.voice_sec},
@@ -880,7 +898,8 @@ def render(s, handle="", avatar=None, theme="day", lang="en", private=False, cre
     esc = html.escape
     ticks = ICON["ticks"]
     year = s["year"]
-    stamp = f'{s["peak_hour"]:02d}:00'
+    peak = s["peak_hour"]
+    stamp = f"{peak:02d}:00" if peak is not None else "23:59"
 
     # header + pinned
     initial = (handle.strip("@")[:1] or "T").upper()
@@ -938,8 +957,11 @@ def render(s, handle="", avatar=None, theme="day", lang="en", private=False, cre
     mid = "".join(f'<span class="chip"><em>{e}</em>{esc(t)}</span>' for e, t in chips)
 
     # circle: a 24-hour clock of when you write
-    peak = s["peak_hour"]
-    mood = "🌙" if peak < 5 else "🌅" if peak < 11 else "☀️" if peak < 18 else "🌆"
+    if peak is None:
+        mood, clock_cap = "💬", w("online", s["active_days"])
+    else:
+        mood = "🌙" if peak < 5 else "🌅" if peak < 11 else "☀️" if peak < 18 else "🌆"
+        clock_cap = w("peak", h=f"{peak:02d}")
     disc = f'<img src="{avatar}" alt="">' if avatar else mood
 
     # poll: top chats
@@ -979,7 +1001,7 @@ def render(s, handle="", avatar=None, theme="day", lang="en", private=False, cre
    <div class="stk"><div class="e">{esc(sticker)}</div><span class="chip">{esc(sticker_cap)}</span></div>
    <div class="mid">{mid}</div>
    <div class="circ"><div class="ring">{_hours_ring(s["hours"], peak)}<div class="disc">{disc}</div></div>
-    <span class="chip">{w("peak", h=f"{peak:02d}")}</span></div>
+    <span class="chip">{clock_cap}</span></div>
   </div>
   <div class="b in poll"><h3>{w("poll")}</h3><div class="q">{w("poll_sub")}</div>
    {"".join(opts)}
@@ -1036,9 +1058,107 @@ def to_png(html_path, png_path, scale=1.5):
     return None
 
 
+# --------------------------------------------------------------------------- dictator
+
+def harness(tool, arguments=None, service="telegram", timeout=180):
+    """Call one of Dictator's tools from inside its VM.
+
+    This is the endpoint Dictator's own tool bridge posts to, so every call passes the same
+    permission rules (Allow, Ask, Never) as a call the agent makes itself.
+    """
+    import urllib.request
+    base = os.environ.get("HARNESS_URL", "http://127.0.0.1:8080/harness/").rstrip("/")
+    request = urllib.request.Request(f"{base}/{service}/{tool}", data=json.dumps(arguments or {}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = json.loads(response.read().decode() or "{}")
+    if payload.get("ok") is False:
+        raise RuntimeError(str(payload.get("error") or "failed"))
+    return payload.get("result")
+
+
+_PLAIN = {"type", "kind", "media", "media_type", "direction", "status", "role"}
+
+
+def _shape(value, key=None):
+    """The structure of a tool result with every value replaced by its type, so it is safe to share."""
+    if isinstance(value, dict):
+        return {k: _shape(v, k) for k, v in list(value.items())[:80]}
+    if isinstance(value, list):
+        dicts = [v for v in value[:30] if isinstance(v, dict)]
+        if dicts:                                        # union of keys: messages of different kinds differ
+            merged = {}
+            for item in dicts:
+                for k, v in item.items():
+                    merged.setdefault(k, _shape(v, k))
+            return [merged, f"{len(value)} items"]
+        return [_shape(value[0], key), f"{len(value)} items"] if value else []
+    if value is None or isinstance(value, bool):
+        return None if value is None else "bool"
+    if isinstance(value, (int, float)):
+        return type(value).__name__
+    text = str(value)
+    if key in _PLAIN and len(text) <= 24:
+        return text
+    if re.match(r"^\d{4}-\d\d-\d\d", text):
+        return "date" if len(text) == 10 else "datetime"
+    return f"str[{len(text)}]"
+
+
+def _find(value, keys):
+    """First value stored under one of `keys`, searching dicts and lists depth first."""
+    if isinstance(value, dict):
+        for k in keys:
+            if value.get(k) not in (None, ""):
+                return value[k]
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            found = _find(item, keys) if isinstance(item, (dict, list)) else None
+            if found is not None:
+                return found
+    return None
+
+
+def probe():
+    """Call each tool a no-export collection needs once, and print the shape of what comes back."""
+    out = {}
+
+    def step(label, tool, **arguments):
+        try:
+            result = harness(tool, arguments)
+        except Exception as error:                       # the point is to see what works here
+            out[label] = f"error: {str(error)[:200]}"
+            return None
+        out[label] = _shape(result)
+        return result
+
+    today = dt.date.today()
+    me = _find(step("my_profile", "my_profile"), ("id", "user_id", "username"))
+    chat = _find(step("list_chats", "list_chats", limit=5), ("id", "chat_id"))
+    if chat is not None:
+        mine = {"from": me} if me is not None else {}
+        step("message_counts", "message_counts", chat=chat, since=f"{today.year}-01-01", **mine)
+        step("message_counts by day", "message_counts", chat=chat, since=today.replace(day=1).isoformat(),
+             by="day", **mine)
+        step("message_counts by type", "message_counts", chat=chat, since=f"{today.year}-01-01", by="type", **mine)
+        step("read_messages", "read_messages", chat=chat, limit=5)
+    step("read_messages me", "read_messages", chat="me", limit=5)
+    step("recent_calls", "recent_calls", limit=3)
+    step("profile_photo", "profile_photo")
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+    return 0
+
+
 # --------------------------------------------------------------------------- cli
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["probe"]:
+        return probe()
+    if argv[:1] == ["call"]:                             # tg-wrapped call message_counts '{"chat": "me"}'
+        print(json.dumps(harness(argv[1], json.loads(argv[2]) if len(argv) > 2 else {}), ensure_ascii=False))
+        return 0
     ap = argparse.ArgumentParser(description="A year of your Telegram on one card.")
     ap.add_argument("input", help="Telegram Desktop export (result.json, its folder, or a .zip of it), or a .jsonl dump")
     ap.add_argument("--year", type=int, help="default: the latest year in the data")
@@ -1076,7 +1196,8 @@ def main(argv=None):
     out.with_suffix(".json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
 
     report = {"html": str(out), "json": str(out.with_suffix(".json")), "year": s["year"],
-              "years_in_data": years, "messages": s["messages"], "persona": name}
+              "years_in_data": years, "messages": s["messages"], "persona": name,
+              "detail_coverage": s["detail_coverage"]}
     if a.png:
         png = Path(a.png) if isinstance(a.png, str) else out.with_suffix(".png")
         used = to_png(out, png, a.scale)

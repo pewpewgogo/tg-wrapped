@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills" / "tg-wrapped"
 SCRIPT = SKILL / "scripts" / "wrapped.py"
 FONTS = SKILL / "assets" / "fonts"
+COLLECT = SKILL / "references" / "collect.md"
 PLUGIN = ROOT / "dictator" / "tg-wrapped.md"
 SETUP = ROOT / "dictator" / "setup.sh"
 REPO = "pewpewgogo/tg-wrapped"
@@ -64,39 +65,30 @@ commands:
 GUIDE = """\
 # Telegram Wrapped
 
-`tg-wrapped` turns a Telegram export into one 1080x1920 card drawn as a chat: messages sent,
-voice notes, top sticker, reactions, streak, a 24-hour clock, top chats and a persona. It runs
-in this VM and sends nothing anywhere.
+`tg-wrapped` turns a year of the user's Telegram into one 1080x1920 card drawn as a chat:
+messages sent, voice notes, top sticker, reactions, streak, a 24-hour clock, top chats and a
+persona. It runs in this VM and sends nothing anywhere.
 
 ## Make the card
 
-1. Get the export. The user attaches `result.json` from Telegram Desktop, or a .zip of it
-   (attachments stop at 40 MB, so a bigger file has to be zipped). Save it with open_attachment.
-   Never print the file or read it into the chat: the script does the counting.
-   If they have no export, tell them how: Telegram Desktop (desktop.telegram.org, not the native
-   macOS app), Settings > Advanced > Export Telegram data, format JSON, every media type off.
+1. Get the messages.
+   - If the user attached `result.json` from a Telegram Desktop export, or a .zip of it, save it
+     with open_attachment and use that path as INPUT.
+   - Otherwise collect them yourself with your Telegram tools: read
+     ~/.harness/plugins/tg-wrapped/references/collect.md and follow it exactly. INPUT is then
+     ~/tg-wrapped/messages.jsonl. Do not ask the user for an export.
+   Never print messages or read them into the chat: scripts do the reading and counting.
 2. Ask which look they want, day or night, unless they said. Then run:
 
-       tg-wrapped ~/uploads/result.json --theme night --png --out ~/tg-wrapped/wrapped.html
+       tg-wrapped INPUT --theme night --png --out ~/tg-wrapped/wrapped.html
 
    It prints one JSON line: the year, the message count and the paths of wrapped.html,
    wrapped.json and wrapped.png. More options: `--lang ru`, `--year 2026`, `--handle @name`,
-   `--private` (chat names become "A friend", "A group chat"), `--me "Their Name"` for an export
-   of a single chat.
+   `--avatar photo.jpg`, `--private` (chat names become "A friend", "A group chat").
 3. If `png` is null the VM has no browser. Call mcp__harness__install_packages with apt
    ["chromium", "fonts-noto-color-emoji"], tell the user the VM restarts, then run step 2 again.
 4. Send ~/tg-wrapped/wrapped.png with send_file. Add two or three facts from wrapped.json that
    are not on the card (top words, reactions given, forwards, Cyrillic vs Latin).
-
-## Without an export
-
-Only if the user asks for it, and only if you can call your Telegram read tools from one script
-(execute_code): page through this year's messages chat by chat and write one JSON object per
-line to ~/tg-wrapped/messages.jsonl, then run `tg-wrapped ~/tg-wrapped/messages.jsonl ...`.
-Fields: date (local, 2026-03-01T14:22:05), chat, chat_type (person, group, bot, channel, saved),
-from_me, text, media (voice_message, video_message, sticker, animation, photo, file), duration,
-sticker_emoji, forwarded, edited, reactions ([{"emoji": "x", "count": 3, "mine": false}]).
-Only date, chat and from_me are required. Message text goes to the file, never to the chat.
 
 ## Rules
 
@@ -107,7 +99,7 @@ Only date, chat and from_me are required. Message text goes to the file, never t
 
 HEAD = """\
 D="$HOME/.harness/plugins/tg-wrapped"
-mkdir -p "$D/scripts" "$D/assets/fonts" "$HOME/.local/bin"
+mkdir -p "$D/scripts" "$D/assets/fonts" "$D/references" "$HOME/.local/bin"
 ok() { echo "$1  $2" | sha256sum -c --quiet - >/dev/null 2>&1; }
 """
 
@@ -153,6 +145,7 @@ def remote_setup(ref, repo=REPO):
              "}",
              "",
              f'get scripts/wrapped.py {sha(SCRIPT)} || {{ echo "tg-wrapped: could not download wrapped.py"; exit 1; }}',
+             f'get references/collect.md {sha(COLLECT)} || {{ echo "tg-wrapped: could not download collect.md"; exit 1; }}',
              "",
              "# Fonts are optional: without them the card still renders, in a system font.",
              'if [ -z "${TG_WRAPPED_OFFLINE:-}" ]; then']
@@ -186,6 +179,10 @@ def embedded():
              'gunzip -c "$D/wrapped.py.gz" > "$D/scripts/wrapped.py"',
              'rm -f "$D/wrapped.py.gz"',
              f'ok {sha(SCRIPT)} "$D/scripts/wrapped.py" || {{ echo "tg-wrapped: wrapped.py is damaged"; exit 1; }}',
+             "",
+             "cat > \"$D/references/collect.md\" <<'TG_WRAPPED_COLLECT'",
+             COLLECT.read_text(encoding="utf-8").rstrip(),
+             "TG_WRAPPED_COLLECT",
              "",
              "# Fonts (Unbounded and Onest, SIL Open Font License) from the npm registry. Optional:",
              "# without them the card still renders, in a system font.",

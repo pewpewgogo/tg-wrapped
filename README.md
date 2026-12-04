@@ -10,21 +10,24 @@ as a Story or drop in a chat. Nothing is uploaded. The cards above are made-up d
 
 ## Get yours
 
-**1. Export your chats.** Install [Telegram Desktop](https://desktop.telegram.org) (the
-cross-platform app; the native macOS app cannot export). Settings > Advanced > Export Telegram
-data. Untick every media type and both channel boxes, choose JSON, export. A fresh login has to
-wait 24 hours or be confirmed from another device.
-
-**2a. With [Dictator](https://github.com/TelegramMessenger/Dictator)**, Telegram's agent for
-macOS. Send your AI Assistant one message:
+**With [Dictator](https://github.com/TelegramMessenger/Dictator)**, Telegram's agent for macOS,
+there is nothing to export. Send your AI Assistant one message:
 
 ```
 Install this plugin: https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md
 ```
 
-Then attach `result.json` in the same chat (zip it if it is over 40 MB) and send `/wrapped night`.
+Then send `/wrapped night`. The agent counts your year with its own Telegram tools, inside its
+VM, and sends back the card. Reading messages has to be set to Allow in Dictator, or it will ask
+for every chat.
 
-**2b. Or in a terminal**, with nothing but Python 3:
+**Without an agent**, from a Telegram Desktop export:
+
+1. Install [Telegram Desktop](https://desktop.telegram.org) (the cross-platform app; the native
+   macOS app cannot export). Settings > Advanced > Export Telegram data. Untick every media type
+   and both channel boxes, choose JSON, export. A fresh login has to wait 24 hours or be
+   confirmed from another device.
+2. Run:
 
 ```bash
 git clone https://github.com/pewpewgogo/tg-wrapped
@@ -33,7 +36,7 @@ python3 tg-wrapped/skills/tg-wrapped/scripts/wrapped.py ~/Downloads/Telegram\ De
 
 Your username, profile picture and the year come from the export.
 
-No export yet? Try it on made-up data:
+No Telegram at hand? Try it on made-up data:
 
 ```bash
 cd tg-wrapped/skills/tg-wrapped/scripts
@@ -85,6 +88,10 @@ commit and checks its SHA-256. That script installs `wrapped.py`, the fonts (eac
 against a pinned SHA-256) and a `tg-wrapped` command inside the agent's VM. Nothing is installed
 on the Mac, and the plugin adds `/wrapped` to the AI Assistant chat.
 
+- Without an export the agent follows
+  [`references/collect.md`](skills/tg-wrapped/references/collect.md): exact day counts for every
+  chat, then a full read of the busiest chats for voice time, stickers, reactions, reply time
+  and the clock. If you attach a `result.json` instead (zip it if it is over 40 MB), it uses that.
 - The VM needs internet for the install.
 - The first card needs Chromium in the VM. If it is missing, the agent installs it and the VM
   restarts once; send `/wrapped night` again after that.
@@ -112,7 +119,8 @@ cp -r skills/tg-wrapped ~/.hermes/skills/
 Then: "make my Telegram Wrapped".
 
 Agents that can read chat history from code can skip the export and feed the script a
-`messages.jsonl` instead. The row format is in [SKILL.md](skills/tg-wrapped/SKILL.md).
+`messages.jsonl` instead. The row format is in [SKILL.md](skills/tg-wrapped/SKILL.md); a row can
+also be a day's tally (`"count": 37`) when only counts are available.
 
 ## Personas
 

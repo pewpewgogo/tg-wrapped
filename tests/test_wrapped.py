@@ -1,5 +1,6 @@
 """Run from the repo root:  python3 -m unittest discover -s tests -v"""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -189,9 +190,102 @@ class Counting(Base):
         self.assertEqual(s["messages"], 7)
         self.assertFalse((self.dir / "DataExport" / "DataExport_2026-12-04" / "chats").exists())
 
+    def test_day_tallies_mix_with_real_messages(self):
+        rows = [
+            {"date": "2026-03-01", "chat": "G", "chat_type": "group", "from_me": True, "count": 40},
+            {"date": "2026-03-02", "chat": "G", "chat_type": "group", "from_me": True, "count": 10},
+            {"date": "2026-03-02T21:15:00", "chat": "Bo", "chat_type": "person", "from_me": True,
+             "media": "voice_message", "duration": 30},
+            {"date": "2026-03-04T21:40:00", "chat": "Bo", "chat_type": "person", "from_me": True, "text": "hi"},
+        ]
+        path = self.dir / "messages.jsonl"
+        path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        s = wrapped.count(wrapped.read(path)[1])[0]
+        self.assertEqual((s["messages"], s["chats"], s["active_days"], s["streak"]), (52, 2, 3, 2))
+        self.assertEqual(s["busiest_day"], ["2026-03-01", 40])
+        self.assertEqual(s["top_chats"][0]["name"], "G")
+        self.assertEqual((s["peak_hour"], s["voice"]["count"]), (21, 1))      # from the two real messages
+        self.assertAlmostEqual(s["detail_coverage"], 2 / 52, places=3)
+        self.assertIn("card day", wrapped.render(s))
+
+    def test_tallies_alone_still_make_a_card(self):
+        path = self.dir / "messages.jsonl"
+        path.write_text(json.dumps({"date": "2026-05-05", "chat": "G", "from_me": True, "count": 9}), encoding="utf-8")
+        s = wrapped.count(wrapped.read(path)[1])[0]
+        self.assertEqual((s["messages"], s["peak_hour"], s["detail_coverage"]), (9, None, 0))
+        self.assertNotIn("None", wrapped.render(s))
+
     def test_not_an_export(self):
         with self.assertRaises(SystemExit):
             self.stats({"hello": "world"})
+
+
+class Harness(unittest.TestCase):
+    """probe and call talk to Dictator's local tool endpoint; here a stand-in answers."""
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+        import threading
+        cls.calls = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
+                tool = self.path.rsplit("/", 1)[-1]
+                cls.calls.append((self.path, body))
+                results = {
+                    "my_profile": {"id": 42, "username": "secret_handle", "name": "Private Name"},
+                    "list_chats": {"chats": [{"id": 7, "title": "Private Chat Title", "type": "group"}]},
+                    "message_counts": {"count": 12},
+                    "read_messages": {"messages": [{"id": 1, "date": "2026-03-01T10:00:00", "text": "private words",
+                                                    "from_me": True},
+                                                   {"id": 2, "date": "2026-03-01T10:01:00", "media": {"type": "voice", "duration": 3}}]},
+                }
+                reply = {"ok": True, "result": results[tool]} if tool in results else {"ok": False, "error": "no such tool"}
+                data = json.dumps(reply).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.old = os.environ.get("HARNESS_URL")
+        os.environ["HARNESS_URL"] = f"http://127.0.0.1:{cls.server.server_address[1]}/harness/"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        if cls.old is None:
+            del os.environ["HARNESS_URL"]
+        else:
+            os.environ["HARNESS_URL"] = cls.old
+
+    def test_call_posts_arguments_and_returns_the_result(self):
+        self.assertEqual(wrapped.harness("message_counts", {"chat": 7, "from": 42}), {"count": 12})
+        self.assertEqual(self.calls[-1], ("/harness/telegram/message_counts", {"chat": 7, "from": 42}))
+        with self.assertRaises(RuntimeError):
+            wrapped.harness("nope")
+
+    def test_probe_prints_shapes_and_no_content(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(wrapped.main(["probe"]), 0)
+        text = out.getvalue()
+        shapes = json.loads(text)
+        for private in ("secret_handle", "Private", "private words"):
+            self.assertNotIn(private, text)
+        self.assertEqual(shapes["list_chats"]["chats"][0], {"id": "int", "title": "str[18]", "type": "group"})
+        self.assertEqual(shapes["read_messages"]["messages"][0]["media"], {"type": "voice", "duration": "int"})
+        self.assertTrue(shapes["recent_calls"].startswith("error"))
+        self.assertIn(("/harness/telegram/message_counts", {"chat": 7, "since": shapes and f"{__import__('datetime').date.today().year}-01-01", "from": 42}),
+                      self.calls)
 
 
 class Drawing(Base):
