@@ -1,7 +1,7 @@
 ---
 name: tg-wrapped
-description: Make a "Telegram Wrapped" year-in-review card from the user's own Telegram messages (messages sent, voice notes, stickers, reactions, top chats, streak, peak hour, a persona). Use when the user asks for their Telegram wrapped, year in review, or yearly chat stats.
-version: 0.1.0
+description: Make a "Telegram Wrapped" year-in-review card from the user's own Telegram messages (messages sent, voice notes, stickers, reactions, channels read, posts, gifts, top chats, streak, peak hour, a persona). Use when the user asks for their Telegram wrapped, year in review, or yearly chat stats.
+version: 0.2.0
 license: MIT
 metadata:
   hermes:
@@ -49,7 +49,9 @@ was said in a chat, and not for anyone else's account.
    ```
 
    The script prints one line of JSON with the paths it wrote: `wrapped.html`, `wrapped.json`
-   and, with `--png`, `wrapped.png`. Year, handle and avatar are read from the export. Override
+   and, with `--png`, `wrapped.png`. `cards` in that line lists every card drawn: the basic one
+   and, when the data is there, channels, calls, gifts, bots and posts (`--cards basic` skips
+   those). Year, handle and avatar are read from the export. Override
    with `--year 2026 --handle @name --avatar me.jpg`. `--lang ru` switches the card to Russian.
    For a single-chat export add `--me "Their Name"`.
 
@@ -63,8 +65,8 @@ was said in a chat, and not for anyone else's account.
    If that is not possible, send `wrapped.html`. It is one self-contained file that opens in any
    browser.
 
-5. **Send the user the PNG**, with two or three lines from `wrapped.json` that are not on the
-   card: top words, reactions given, forwards, how much they wrote in Cyrillic vs Latin.
+5. **Send the user every PNG in `cards`**, with two or three lines from `wrapped.json` that are not on the
+   card: top words, top channel read, best post, forwards, how much they wrote in Cyrillic vs Latin.
 
 ## Message rows for `messages.jsonl`
 
@@ -83,6 +85,16 @@ One JSON object per line. Only `date`, `chat` and `from_me` are required.
 | `forwarded`, `edited`, `reply` | booleans |
 | `reactions` | `[{"emoji": "🔥", "count": 3, "mine": false}]`, or just a total count |
 | `call_duration` | seconds; a row with this field is a call, not a message |
+
+Rows for what an export does not hold go in the same file, or in a second `.jsonl` passed after
+the export (`wrapped.py result.json extras.jsonl`):
+
+| row | example |
+|---|---|
+| a channel the user follows | `{"channel": "Title", "posts": 412, "unread": 3}`: posts this year, and how many are unread |
+| a post in the user's own channel | `{"post": "Channel title", "date": "2026-05-02", "views": 5400, "reactions": 120, "comments": 14, "forwards": 9}` |
+| a story the user posted | `{"story": true, "date": "2026-05-02", "views": 312}` |
+| a gift | `{"gift": "received", "date": "2026-03-08", "stars": 500, "from": "Name"}`, or `"sent"` with `"to"` |
 
 ## Pitfalls
 

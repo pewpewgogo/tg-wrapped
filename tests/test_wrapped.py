@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "tg-wrapped" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fake_dictator  # noqa: E402
 import make_demo  # noqa: E402
 import wrapped  # noqa: E402
 
@@ -84,7 +86,8 @@ class Counting(Base):
         self.assertEqual(s["voice"], {"count": 1, "seconds": 30})
         self.assertEqual(s["circles"], {"count": 1, "seconds": 10})
         self.assertEqual(s["stickers"], {"count": 1, "top": [["🐸", 1]]})
-        self.assertEqual(s["calls"], {"count": 1, "seconds": 120})
+        self.assertEqual({k: s["calls"][k] for k in ("count", "seconds", "longest_sec", "longest_with")},
+                         {"count": 1, "seconds": 120, "longest_sec": 120, "longest_with": "Bo"})
         self.assertEqual(s["new_chats"], 2)
         self.assertEqual(s["top_chats"][0]["name"], "Bo")
         self.assertEqual(s["top_chats"][0]["sent"], 5)
@@ -286,6 +289,264 @@ class Harness(unittest.TestCase):
         self.assertTrue(shapes["recent_calls"].startswith("error"))
         self.assertIn(("/harness/telegram/message_counts", {"chat": 7, "since": shapes and f"{__import__('datetime').date.today().year}-01-01", "from": 42}),
                       self.calls)
+
+
+class Extras(Base):
+    """Channels, own posts, stories, gifts, and the superlatives on the poll."""
+
+    ROWS = [
+        {"date": "2026-03-01T10:00:00", "chat": "Mira", "chat_type": "person", "from_me": True, "text": "hi"},
+        {"date": "2026-03-02T10:00:00", "chat": "Mira", "chat_type": "person", "from_me": False, "text": "yo",
+         "reactions": [{"emoji": "🔥", "count": 1, "mine": True}]},
+        {"date": "2026-03-03T10:00:00", "chat": "Mira", "chat_type": "person", "from_me": True, "text": "ok"},
+        {"date": "2026-03-01", "chat": "Tom", "chat_type": "person", "from_me": True, "count": 9},
+        {"date": "2026-03-01", "chat": "Crew", "chat_type": "group", "from_me": True, "count": 4},
+        {"date": "2026-03-01", "chat": "Crew", "chat_type": "group", "from_me": False, "count": 500},
+        {"date": "2026-04-01T10:00:00", "chat": "Mira", "chat_type": "person", "call_duration": 3047},
+        {"date": "2026-04-02T10:00:00", "chat": "Tom", "chat_type": "person", "call_duration": 60},
+        {"channel": "Pixel Weather", "posts": 365, "unread": 5},
+        {"channel": "Tiny Deploys", "posts": 100, "read": 40},
+        {"channel": "No Numbers"},
+        {"post": "Alex Ships", "date": "2026-05-02T10:00:00", "views": 5400, "reactions": [{"emoji": "🔥", "count": 120}],
+         "comments": 14, "forwards": 9},
+        {"post": "Alex Ships", "date": "2026-05-03T10:00:00", "views": 600, "reactions": 7},
+        {"post": "Alex Ships", "date": "2025-05-03T10:00:00", "views": 99999},
+        {"story": True, "date": "2026-02-02", "views": 312},
+        {"gift": "received", "date": "2026-03-08", "stars": 500, "from": "Mira", "collectible": True},
+        {"gift": "sent", "date": "2026-03-09", "stars": 250, "to": "Tom"},
+        {"gift": "sent", "date": "2025-03-09", "stars": 1, "to": "Tom"},
+    ]
+
+    def rows(self, rows=None, name="rows.jsonl"):
+        path = self.dir / name
+        path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows or self.ROWS), encoding="utf-8")
+        return path
+
+    def test_the_rest_of_telegram_is_counted_for_the_year(self):
+        s = wrapped.count(wrapped.read(self.rows())[1], 2026)[0]
+        self.assertEqual(s["messages"], 15)
+        self.assertEqual(s["channels"]["followed"], 3)
+        self.assertEqual((s["channels"]["posts"], s["channels"]["read"]), (465, 400))
+        self.assertEqual(s["channels"]["top"][0], {"name": "Pixel Weather", "posts": 365, "read": 360})
+        self.assertEqual((s["posts"]["count"], s["posts"]["views"], s["posts"]["reactions"]), (2, 6000, 127))
+        self.assertEqual(s["posts"]["top"]["views"], 5400)
+        self.assertEqual(s["stories"], {"count": 1, "views": 312, "reactions": 0})
+        self.assertEqual(s["gifts"]["received"], {"count": 1, "stars": 500, "collectibles": 1, "top": ["Mira", 1],
+                                                  "list": [{"stars": 500, "from": "Mira", "collectible": True}]})
+        self.assertEqual(s["gifts"]["sent"]["count"], 1)
+        self.assertEqual(s["reactions"]["given"], 1)
+
+    def test_superlatives(self):
+        s = wrapped.count(wrapped.read(self.rows())[1], 2026)[0]
+        self.assertEqual((s["top_person"]["name"], s["top_person"]["days"]), ("Mira", 3))      # most days, not most messages
+        self.assertEqual((s["top_group"]["name"], s["top_group"]["messages"]), ("Crew", 504))
+        self.assertEqual((s["calls"]["longest_sec"], s["calls"]["longest_with"]), (3047, "Mira"))
+
+    def test_they_reach_the_card(self):
+        s = wrapped.count(wrapped.read(self.rows())[1], 2026)[0]
+        page = wrapped.render(s, "@me")
+        for text in ("3 channels, 400 posts read", "2 posts, 6K views", "1 gift in, 1 out", "longest call 50 min",
+                     "most frequent · 3 days", "most popular · 504 messages", "gave 1"):
+            self.assertIn(text, page)
+        self.assertEqual(page.count('class="opt"'), 3)
+        ru = wrapped.render(s, "@me", lang="ru")
+        self.assertIn("3 канала", ru)
+        self.assertNotIn("{", ru.split("</style>")[1])
+
+    def test_a_card_without_them_keeps_four_chats_and_no_row(self):
+        s = self.stats(make_demo.build())
+        page = wrapped.render(s, "@me")
+        self.assertNotIn('class="more"', page)
+        self.assertEqual(page.count('class="opt"'), 4)
+
+    def test_an_export_and_extra_rows_are_counted_together(self):
+        export = self.write(tiny_export())
+        extra = self.rows([{"channel": "Pixel Weather", "posts": 10, "unread": 1},
+                           {"gift": "received", "date": "2026-03-08", "stars": 5}], "extras.jsonl")
+        out = self.dir / "card.html"
+        self.assertEqual(wrapped.main([str(export), str(extra), "--out", str(out)]), 0)
+        saved = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+        self.assertEqual((saved["messages"], saved["channels"]["read"], saved["gifts"]["received"]["count"]), (7, 9, 1))
+
+
+class CardSet(Base):
+    """The basic card is for everyone; the others appear only when there is something to show."""
+
+    def demo(self):
+        export = self.write(make_demo.build())
+        extras = self.dir / "extras.jsonl"
+        extras.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in make_demo.extras()), encoding="utf-8")
+        return export, extras
+
+    def test_a_quiet_account_gets_only_the_basic_card(self):
+        self.assertEqual(wrapped.cards_for(self.stats(tiny_export())), [])
+
+    def test_the_demo_year_fills_every_card_in_both_languages(self):
+        export, extras = self.demo()
+        import itertools
+        s = wrapped.count(itertools.chain(wrapped.read(export)[1], wrapped.read(extras)[1]))[0]
+        self.assertEqual(wrapped.cards_for(s), list(wrapped.CARDS))
+        self.assertEqual(s["calls"]["incoming"] + s["calls"]["outgoing"], s["calls"]["count"])
+        self.assertGreater(s["calls"]["missed"], 0)
+        self.assertEqual(s["bots"]["commands"][0][0], "/today")
+        for kind in wrapped.CARDS:
+            for lang in wrapped.TEXT:
+                for theme in ("day", "night"):
+                    page = wrapped.render_card(kind, s, "@yourname", theme, lang)
+                    body = page.split("</style>")[1]
+                    self.assertIn(f'class="card {theme} x"', page)
+                    self.assertNotIn("{", body, (kind, lang))
+                    self.assertNotIn("None", body, (kind, lang))
+        self.assertIn("Tiny Deploys", wrapped.render_card("channels", s))
+        self.assertIn("/today", wrapped.render_card("bots", s))
+        self.assertIn("50 min with Mira", wrapped.render_card("calls", s))
+
+    def test_private_cards_name_nobody(self):
+        export, extras = self.demo()
+        import itertools
+        s = wrapped.count(itertools.chain(wrapped.read(export)[1], wrapped.read(extras)[1]))[0]
+        for kind in wrapped.CARDS:
+            body = wrapped.render_card(kind, s, "@yourname", private=True).split("</style>")[1]
+            for name in ("Mira", "Tom H.", "Tiny Deploys", "Expense Tracker", "Alex Ships", "Noor", "Мама"):
+                self.assertNotIn(name, body, kind)
+
+    def test_cli_writes_every_card_it_has_data_for(self):
+        export, extras = self.demo()
+        out = self.dir / "w.html"
+        import contextlib
+        import io
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertEqual(wrapped.main([str(export), str(extras), "--out", str(out)]), 0)
+        report = json.loads(printed.getvalue())
+        self.assertEqual([c["name"] for c in report["cards"]], ["basic"] + list(wrapped.CARDS))
+        for card in report["cards"]:
+            self.assertTrue(Path(card["html"]).is_file())
+        with contextlib.redirect_stdout(io.StringIO()):
+            wrapped.main([str(export), str(extras), "--out", str(self.dir / "b.html"), "--cards", "basic"])
+        self.assertFalse((self.dir / "b-calls.html").exists())
+
+
+class Collecting(Base):
+    """`tg-wrapped collect` against a stand-in for Dictator's tools."""
+
+    def setUp(self):
+        super().setUp()
+        import time
+        self.zone = os.environ.get("TZ")
+        os.environ["TZ"] = "UTC"                             # Dictator's VM keeps UTC; the stand-in answers in UTC
+        time.tzset()
+
+    def tearDown(self):
+        import time
+        if self.zone is None:
+            del os.environ["TZ"]
+        else:
+            os.environ["TZ"] = self.zone
+        time.tzset()
+        super().tearDown()
+
+    def collect(self, variant="a", offset=0, tag="", **options):
+        server, fake = fake_dictator.serve(variant, offset=offset)
+        old = os.environ.get("HARNESS_URL")
+        os.environ["HARNESS_URL"] = f"http://127.0.0.1:{server.server_address[1]}/harness/"
+        try:
+            out = self.dir / (variant + tag) / "messages.jsonl"
+            out.parent.mkdir(exist_ok=True)
+            reports = []
+            for _ in range(60):
+                reports.append(wrapped.Collector(2026, out, say=lambda text: None, **options).run())
+                if reports[-1]["done"]:
+                    break
+            s = wrapped.count(wrapped.read(out)[1], 2026)[0]
+            return reports, s, fake, out
+        finally:
+            server.shutdown()
+            if old is None:
+                del os.environ["HARNESS_URL"]
+            else:
+                os.environ["HARNESS_URL"] = old
+
+    def truth(self, fake):
+        year = [(c, m) for c in fake.chats for m in fake.history[c["id"]] if m["date"].year == 2026]
+        return {
+            "sent": sum(1 for c, m in year if c["type"] != "channel" and m["from_me"]),
+            "crew": sum(1 for c, m in year if c["id"] == -301),
+            "mira": sum(1 for c, m in year if c["id"] == 201),
+            "own": sum(1 for c, m in year if c["id"] == -503),
+            "pixel": sum(1 for c, m in year if c["id"] == -501),
+        }
+
+    def test_both_result_shapes_give_the_true_numbers(self):
+        for variant in ("a", "b"):
+            reports, s, fake, out = self.collect(variant)
+            t = self.truth(fake)
+            self.assertEqual(len(reports), 1, variant)
+            self.assertEqual(s["messages"], t["sent"], variant)
+            self.assertEqual(reports[0]["messages"], t["sent"], variant)
+            self.assertGreaterEqual(s["detail_coverage"], 0.8, variant)
+            self.assertEqual((s["top_group"]["name"], s["top_group"]["messages"]), ("Ship It Crew", t["crew"]), variant)
+            self.assertEqual((s["top_person"]["name"], s["top_person"]["messages"]), ("Mira", t["mira"]), variant)
+            self.assertEqual(s["posts"]["count"], t["own"], variant)
+            self.assertEqual(s["channels"]["followed"], 2, variant)
+            self.assertEqual(s["channels"]["top"][-1], {"name": "Pixel Weather", "posts": t["pixel"], "read": t["pixel"] - 4}, variant)
+            self.assertEqual((s["calls"]["count"], s["calls"]["longest_sec"], s["calls"]["longest_with"]), (2, 3047, "Mira"), variant)
+            self.assertEqual((s["gifts"]["received"]["count"], s["gifts"]["sent"]["count"], s["stories"]["count"]), (1, 1, 1), variant)
+            self.assertGreater(s["voice"]["seconds"], 0, variant)
+            self.assertGreater(s["stickers"]["count"], 0, variant)
+            self.assertGreater(s["reactions"]["received"], 0, variant)
+            report = json.dumps(reports[0], ensure_ascii=False)
+            shapes = (out.parent / "shapes.json").read_text(encoding="utf-8")
+            for private in ("private words", "Mira", "Ship It Crew"):
+                self.assertNotIn(private, report, variant)
+                self.assertNotIn(private, shapes, variant)
+
+    def test_a_run_that_hits_its_time_limit_continues(self):
+        whole, expected, _fake, _out = self.collect("a")
+        import time
+        ticks, real_clock, real_call = [0], time.monotonic, wrapped.harness
+
+        def slow(*args, **kwargs):                           # every tool call takes one "second"
+            ticks[0] += 1
+            return real_call(*args, **kwargs)
+
+        time.monotonic, wrapped.harness = (lambda: ticks[0]), slow
+        try:
+            reports, s, _fake, _out = self.collect("b", minutes=0.4)
+        finally:
+            time.monotonic, wrapped.harness = real_clock, real_call
+        self.assertGreater(len(reports), 2)
+        self.assertFalse(reports[0]["done"])
+        self.assertIn("left", reports[0])
+        self.assertTrue(reports[-1]["done"])
+        for key in ("messages", "received", "active_days", "streak", "voice", "top_person", "top_group"):
+            self.assertEqual(s[key], expected[key], key)
+
+    def test_hours_follow_the_users_clock(self):
+        _r, utc, _f, _o = self.collect("a")
+        for offset in (3, -5):
+            reports, s, _fake, _out = self.collect("b", offset=offset, tag=str(offset))
+            self.assertEqual(reports[-1]["utc_offset_hours"], offset)
+            turned = utc["hours"][-offset:] + utc["hours"][:-offset]
+            # a few messages around New Year land in the neighbouring year once the clock moves
+            self.assertLess(sum(abs(a - b) for a, b in zip(s["hours"], turned)), 8)
+        reports, s, _fake, _out = self.collect("a", offset=3, tag="tz", tz=wrapped._zone("+03:00"))
+        self.assertNotIn("utc_offset_hours", reports[-1])
+        self.assertLess(sum(abs(a - b) for a, b in zip(s["hours"], utc["hours"][-3:] + utc["hours"][:-3])), 8)
+
+    def test_no_endpoint_is_said_plainly(self):
+        old = os.environ.get("HARNESS_URL")
+        os.environ["HARNESS_URL"] = "http://127.0.0.1:9/harness/"
+        try:
+            with self.assertRaises(SystemExit) as stop:
+                wrapped.Collector(2026, self.dir / "m.jsonl", say=lambda text: None).run()
+            self.assertIn("did not answer", str(stop.exception))
+            self.assertFalse((self.dir / ".collect" / "2026" / "profile.json").exists())
+        finally:
+            if old is None:
+                del os.environ["HARNESS_URL"]
+            else:
+                os.environ["HARNESS_URL"] = old
 
 
 class Drawing(Base):

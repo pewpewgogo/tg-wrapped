@@ -2,7 +2,9 @@
 """Write a made-up Telegram Desktop export, so you can try tg-wrapped without real chats.
 
   python3 make_demo.py demo/result.json
-  python3 wrapped.py demo --png
+  python3 wrapped.py demo demo/extras.jsonl --png
+
+extras.jsonl holds what an export does not: channels followed, your own posts and stories, gifts.
 
 Everyone in it is invented. Same seed, same file.
 """
@@ -41,12 +43,44 @@ STICKERS = ["🫡"] * 30 + ["😂"] * 22 + ["😭"] * 14 + ["🐸"] * 9 + ["👍
 REACTIONS = ["🔥"] * 34 + ["❤️"] * 26 + ["👍"] * 20 + ["😂"] * 12 + ["🤝"] * 5 + ["👀"] * 3
 
 
+CHANNELS = [  # title, posts this year, still unread
+    ("Pixel Weather", 365, 4), ("Tiny Deploys", 1240, 310), ("Кот дня", 338, 0), ("Night Trains", 96, 2),
+    ("Soup Reviews", 51, 0), ("Maps Nobody Asked For", 212, 40), ("Standup Jokes, Daily", 730, 505),
+    ("Дачный вестник", 143, 12), ("Bug of the Week", 48, 0), ("Synth Sale Alerts", 2890, 2440),
+    ("One Good Photo", 330, 21), ("Keyboard Corner", 174, 60),
+]
+
+
+def extras(year=2026, until=None, seed=7):
+    """Rows for the rest of Telegram, in tg-wrapped's JSONL format."""
+    rnd = random.Random(seed)
+    until = until or dt.date(year, 12, 4)
+    span = (until - dt.date(year, 1, 1)).days
+
+    def day():
+        return (dt.date(year, 1, 1) + dt.timedelta(days=rnd.randrange(span))).isoformat()
+
+    rows = [{"channel": name, "posts": posts, "unread": unread} for name, posts, unread in CHANNELS]
+    for _ in range(46):
+        views = int(rnd.lognormvariate(8.3, .7))
+        rows.append({"post": "Alex Ships", "date": day() + "T19:30:00", "views": views,
+                     "reactions": views // rnd.randint(18, 60), "comments": rnd.randint(0, 24),
+                     "forwards": views // rnd.randint(60, 300)})
+    rows += [{"story": True, "date": day(), "views": rnd.randint(60, 420)} for _ in range(11)]
+    rows += [{"gift": "received", "date": day(), "stars": rnd.choice([15, 25, 50, 100, 350]),
+              "from": rnd.choice(["Mira", "Катя", "Tom H."]), "collectible": i == 0} for i in range(7)]
+    rows += [{"gift": "sent", "date": day(), "stars": rnd.choice([15, 25, 50]),
+              "to": rnd.choice(["Mira", "Мама", "Noor"])} for _ in range(4)]
+    return rows
+
+
 def build(year=2026, until=None, seed=7):
     rnd = random.Random(seed)
     until = until or dt.date(year, 12, 4)
     ids = {}
     chats = [{"name": n, "type": t, "id": 5000 + i, "messages": []} for i, (n, t, _w, _o) in enumerate(CHATS)]
     weights = [c[2] for c in CHATS]
+    extra = random.Random(seed + 1)                      # its own dice, so the chats above stay as they were
 
     def uid(name):
         return ids.setdefault(name, f"user{700000 + len(ids)}")
@@ -68,6 +102,8 @@ def build(year=2026, until=None, seed=7):
             m.update(media_type="video_message", duration_seconds=rnd.randint(6, 58), text="")
         else:
             m["text"] = rnd.choice(TEXTS)
+            if mine and chat["type"] == "bot_chat" and extra.random() < .45:
+                m["text"] = extra.choice(["/today"] * 5 + ["/add 12.50 lunch"] * 3 + ["/week", "/start", "/help"])
             if rnd.random() < .03:
                 m["text"] = [m["text"] + " ", {"type": "link", "text": "https://example.com/a"}]
                 m["text_entities"] = [{"type": "plain", "text": "x "}, {"type": "link", "text": "https://example.com/a"}]
@@ -107,11 +143,18 @@ def build(year=2026, until=None, seed=7):
         if not quiet and rnd.random() < .3:
             chat = chats[rnd.choice([1, 2, 4, 5])]
             when = dt.datetime.combine(day, dt.time(rnd.randint(9, 22), rnd.randint(0, 59)))
+            seconds = int(rnd.gammavariate(1.6, 420)) + 20
+            them = chat["name"] if seconds % 5 < 2 else None          # two calls in five are incoming
             chat["messages"].append({
                 "id": 0, "type": "service", "date": when.isoformat(timespec="seconds"),
-                "date_unixtime": str(int(when.timestamp())), "actor": "Alex", "actor_id": f"user{ME}",
-                "action": "phone_call", "duration_seconds": int(rnd.gammavariate(1.6, 420)) + 20,
-                "discard_reason": "hangup"})
+                "date_unixtime": str(int(when.timestamp())), "actor": them or "Alex",
+                "actor_id": uid(them) if them else f"user{ME}",
+                "action": "phone_call", "duration_seconds": seconds, "discard_reason": "hangup"})
+            if extra.random() < .12:
+                chat["messages"].append({
+                    "id": 0, "type": "service", "date": (when + dt.timedelta(hours=1)).isoformat(timespec="seconds"),
+                    "date_unixtime": str(int(when.timestamp()) + 3600), "actor": chat["name"],
+                    "actor_id": uid(chat["name"]), "action": "phone_call", "discard_reason": "missed"})
         day += dt.timedelta(days=1)
 
     for chat in chats:
@@ -129,4 +172,7 @@ if __name__ == "__main__":
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "demo/result.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(build(), ensure_ascii=False, indent=1), encoding="utf-8")
+    more = out.with_name("extras.jsonl")
+    more.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in extras()) + "\n", encoding="utf-8")
     print(out)
+    print(more)

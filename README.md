@@ -1,12 +1,17 @@
 # tg-wrapped
 
-Your Telegram year on one card, drawn the way Telegram talks: the message count is a message,
+Your Telegram year in cards, drawn the way Telegram talks: the message count is a message,
 the year is a voice note, your top sticker is a sticker, your top chats are a poll.
 
 ![Day and Night themes](docs/preview.png)
 
-It reads a Telegram Desktop export on your own machine and writes a 1080x1920 PNG you can post
-as a Story or drop in a chat. Nothing is uploaded. The cards above are made-up data.
+Everyone gets the basic card. Five more are drawn only if your year has something to put on
+them: channels you read, calls, gifts, bots, and posts in your own channel.
+
+![Channels, calls, gifts, bots and posts cards](docs/cards.png)
+
+It runs on your own machine and writes 1080x1920 PNGs you can post as Stories or drop in a chat.
+Nothing is uploaded. The cards above are made-up data.
 
 ## Get yours
 
@@ -40,7 +45,7 @@ No Telegram at hand? Try it on made-up data:
 
 ```bash
 cd tg-wrapped/skills/tg-wrapped/scripts
-python3 make_demo.py demo/result.json && python3 wrapped.py demo --png
+python3 make_demo.py demo/result.json && python3 wrapped.py demo demo/extras.jsonl --png
 ```
 
 ## What is on the card
@@ -48,14 +53,27 @@ python3 make_demo.py demo/result.json && python3 wrapped.py demo --png
 | On the card | What it shows |
 |---|---|
 | Pinned message | Your persona for the year (see below) |
-| Big bubble | Messages sent, how many chats, the daily average, and the top reactions you received |
+| Big bubble | Messages sent, how many chats, the daily average, the top reactions you received and how many you gave |
 | Voice message | The waveform is your year week by week; the unplayed tail is the part of the year still to come. Below it: voice notes sent and total time |
 | Sticker | Your most-sent sticker and how many stickers you sent |
-| Chips | Longest streak, how fast you answer, and the most notable of calls, video circles, forwards, GIFs, new chats or edits |
+| Chips | Longest streak, how fast you answer, your longest call, and the most notable of video circles, forwards, GIFs, new chats or edits |
 | Circle | A 24-hour clock of when you write, with your peak hour |
-| Poll | Top chats by share of your messages, and your busiest day |
+| Service chips | Channels you follow and posts read, your own posts and their views, gifts received and sent |
+| Poll | Top chats by share of your messages, with the most frequent conversation and the most popular chat marked, and your busiest day |
 
-`wrapped.json` has the rest: reactions given, top emoji and words, links, photos, files, share of
+### The other cards
+
+| Card | Drawn when | What it shows |
+|---|---|---|
+| Channels | you follow 3 or more channels | Posts read, the share of what was published, your most read channels with what is still unread |
+| Calls | 5 calls or 30 minutes | Time on calls, incoming, outgoing and missed, the longest call, who you talked to most |
+| Gifts | 2 or more gifts | Gifts received and their Stars, the biggest ones, what you sent |
+| Bots | 100 messages to bots, or 5% of your messages | Messages to bots, your most used bots as an inline keyboard, top commands |
+| Posts | 3 posts in your own channels, or 5 stories | Posts by month, views, reactions, comments, shares, the best post, stories |
+
+`--cards basic` draws only the first one. `--private` hides every name on all of them.
+
+`wrapped.json` has the rest: top channels read, best post, stories, Stars in gifts, top emoji and words, links, photos, files, share of
 Cyrillic vs Latin, longest message, messages by chat type.
 
 ## Options
@@ -88,10 +106,14 @@ commit and checks its SHA-256. That script installs `wrapped.py`, the fonts (eac
 against a pinned SHA-256) and a `tg-wrapped` command inside the agent's VM. Nothing is installed
 on the Mac, and the plugin adds `/wrapped` to the AI Assistant chat.
 
-- Without an export the agent follows
-  [`references/collect.md`](skills/tg-wrapped/references/collect.md): exact day counts for every
-  chat, then a full read of the busiest chats for voice time, stickers, reactions, reply time
-  and the clock. If you attach a `result.json` instead (zip it if it is over 40 MB), it uses that.
+- Without an export the agent runs `tg-wrapped collect`, which calls Dictator's Telegram tools
+  from code inside the VM: exact day counts for every chat, a full read of the busiest chats
+  for voice time, stickers, reactions, reply time and the clock, then calls, channels, your own
+  posts, stories and gifts. It works in runs of a few minutes and continues where it stopped.
+  Messages go from Telegram to a file in the VM and never through the model. If the command
+  cannot read what the tools return, the agent falls back to
+  [`references/collect.md`](skills/tg-wrapped/references/collect.md). If you attach a
+  `result.json` instead (zip it if it is over 40 MB), it uses that.
 - The VM needs internet for the install.
 - The first card needs Chromium in the VM. If it is missing, the agent installs it and the VM
   restarts once; send `/wrapped night` again after that.
@@ -139,6 +161,9 @@ also be a day's tally (`"count": 37`) when only counts are available.
 | Reaction Magnet | you get a reaction on every second message |
 | Group Chat Glue | 65% or more are in groups |
 | DM Diplomat | 80% or more are in private chats |
+| Channel Surfer | you read twice as many channel posts as you send messages |
+| Channel Author | you published 100 or more posts in your own channels |
+| Gift Exchange | 25 or more gifts given and received |
 | Always Online … Last Seen a Long Time Ago | none of the above; ranked by messages a day |
 
 The strongest trait wins.
@@ -152,7 +177,17 @@ The strongest trait wins.
   only appears with 30 or more samples.
 - **Reactions received** are reactions on your messages, minus your own. **Reactions given** is a
   lower bound: the export lists only the latest few people per reaction.
-- **Hours** are in the time zone of the computer that made the export.
+- **Most frequent conversation** is the person you exchanged messages with on the most days.
+  **Most popular chat** is the group with the most messages from everyone, yours included.
+- **Longest call** is the longest single answered call in your call history.
+- **Posts read** is what the channels you follow published this year minus what is still unread,
+  so it counts posts you scrolled past, not posts you read word for word. Albums count once per
+  photo.
+- **Own posts** are posts in channels where you are an admin.
+- **Gifts received** are the ones on your profile (Telegram lists up to 50); **gifts sent** come
+  from your Stars history.
+- **Hours** are in the time zone of the computer that made the export. In Dictator the collector
+  works out your offset from your own day counts, month by month.
 - **New chats** needs an export that also holds earlier years.
 
 ## Privacy

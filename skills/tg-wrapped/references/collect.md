@@ -1,5 +1,9 @@
 # Collecting a year of messages in Dictator, without an export
 
+`tg-wrapped collect` does everything on this page by itself. Use this page only when that
+command fails or counts nothing: `~/tg-wrapped/shapes.json` then shows what each tool returned
+(keys and types, no text), and the steps below say what to collect by hand.
+
 Goal: write `~/tg-wrapped/messages.jsonl`, one JSON object per line, then run `tg-wrapped` on it.
 Do the whole collection in one Python script run in the terminal. Message text goes to the file
 and never into the chat: print progress and totals only.
@@ -26,8 +30,9 @@ Run `tg-wrapped probe` first. It calls each tool below once and prints the shape
 Y is the year the user wants; by default the current year.
 
 1. `my_profile` gives the user's id and username.
-2. `list_chats` with limit 100, and again with archived true. Keep each chat's id, title and type.
-   Map the type to person, group, bot, channel or saved.
+2. `list_chats` with limit 100, again with archived true, and once per folder from `list_folders`.
+   Drop repeats by id. Keep each chat's id, title, type and unread count. Map the type to person,
+   group, bot, channel or saved.
 3. Exact day counts, with no text read. For every chat call `message_counts` with chat, from (the
    user's id), since Y-01-01 and until (Y+1)-01-01. Skip chats where it is 0. For the others call
    it once per month with by "day" and write one row per day that has messages:
@@ -40,16 +45,53 @@ Y is the year the user wants; by default the current year.
    with `read_messages` (limit 100, date Y-12-31, then before: next_before) until the messages are
    older than Y-01-01. Write one row per message, from both sides, with the fields below. Then
    delete that chat's count rows: a chat has count rows or message rows, never both.
+   Keep each message's reactions on both sides, with `mine` true where the user is the one who
+   reacted: that is how reactions given are counted.
+   For the most frequent conversation and the most popular chat, also count the other side
+   once per chat, with no text read: in a private chat `message_counts` with from set to that
+   chat, in a supergroup `message_counts` with no filter minus the user's own count. Write it as
+   one row with `"from_me": false` and that `count`, dated like the chat's first row.
 5. `recent_calls`: for each answered call this year write
    `{"date": "...", "chat": "Name", "chat_type": "person", "call_duration": seconds}`.
-6. `profile_photo` with no arguments. If it returns an image path, pass it as `--avatar`.
-7. Run:
+   The longest call comes from these rows.
+6. Channels read. For every channel from step 2 that is not the user's own (step 7), write
 
-       tg-wrapped ~/tg-wrapped/messages.jsonl --year Y --handle @username --theme night --png --out ~/tg-wrapped/wrapped.html
+       {"channel": "Title", "posts": 412, "unread": 3}
 
-8. The printed JSON has `detail_coverage`, the share of sent messages read in full. If it is
-   below 1, tell the user that voice time, stickers, reactions, reply time and the 24-hour clock
-   are based on that share, while the totals, top chats and streak are exact.
+   `posts` is how many posts the channel published in year Y, `unread` comes from `list_chats`.
+   Get `posts` from `message_counts` with chat, since and until and no other filter. If that is
+   unknown or does not follow the dates, use ids, which a channel hands out in order: the id of
+   the newest post up to the end of Y (`read_messages` with date Y-12-31, limit 1) minus the id
+   of the newest post before Y (date (Y-1)-12-31, limit 1; 0 if there is none). `batch` runs 10
+   of these calls at once. Leave `posts` out if neither works. No post text is needed.
+7. Your own posts. A channel is the user's own if `admin_log` with limit 1 answers without an
+   error. Page each one through year Y with `read_messages` and write one row per post, up to
+   3,000 posts:
+
+       {"post": "Channel title", "date": "2026-05-02T10:00:00", "views": 5400, "reactions": 120, "comments": 14, "forwards": 9}
+
+   Then `story_archive` with limit 100: for each story dated in Y write
+   `{"story": true, "date": "2026-05-02", "views": 312}`.
+8. Gifts. `profile_gifts` with limit 50: for each gift dated in Y write
+
+       {"gift": "received", "date": "2026-03-08", "stars": 500, "from": "Name", "collectible": false}
+
+   `stars_history` with direction outgoing, from_date Y-01-01 and until_date Y-12-31, 100 a page
+   (offset: next_offset while more is true): for each transaction of kind gift write
+   `{"gift": "sent", "date": "2026-03-08", "stars": 250, "to": "Name"}`.
+9. `profile_photo` with no arguments. If it returns an image path, pass it as `--avatar`.
+10. Run:
+
+        tg-wrapped ~/tg-wrapped/messages.jsonl --year Y --handle @username --theme night --png --out ~/tg-wrapped/wrapped.html
+
+    Times must be the user's local time. If the tools give UTC, add the user's offset.
+11. The printed JSON has `detail_coverage`, the share of sent messages read in full. If it is
+    below 1, tell the user that voice time, stickers, reactions, reply time and the 24-hour clock
+    are based on that share, while the totals, top chats and streak are exact.
+
+Steps 6 to 8 only use tools that run without asking. Skip a step whose tool fails, and never call
+a tool that asks the user to confirm. If the user attached an export, do steps 6 to 8 only, write
+the rows to `~/tg-wrapped/extras.jsonl` and pass both files: `tg-wrapped EXPORT ~/tg-wrapped/extras.jsonl ...`.
 
 ## Message rows
 
@@ -66,3 +108,17 @@ Y is the year the user wants; by default the current year.
 | `reactions` | `[{"emoji": "🔥", "count": 3, "mine": false}]` |
 
 Only `date`, `chat` and `from_me` are required. Leave out what a tool does not return.
+
+## Rows for the rest of Telegram
+
+They go in the same file, one per line, in any order.
+
+| row | fields |
+|---|---|
+| `channel` | channel title; `posts` published in year Y; `unread` of them, or `read` if you know it |
+| `post` | title of the user's own channel; `date`, `views`, `reactions`, `comments`, `forwards` |
+| `story` | `true`; `date`, `views` |
+| `gift` | `received` or `sent`; `date`, `stars`, `from` or `to`, `collectible` |
+
+Posts read is `posts` minus `unread`, so it counts what the channel published this year and the
+user has scrolled past, not what they read word for word.

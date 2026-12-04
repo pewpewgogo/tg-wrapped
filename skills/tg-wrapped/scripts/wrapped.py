@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -71,6 +71,8 @@ def _export_message(raw, chat, me):
     if raw.get("type") != "message":
         if raw.get("action") == "phone_call":
             m["call"] = int(raw.get("duration_seconds") or 0)
+            m["dir"] = "out" if raw.get("actor_id") in me or raw.get("actor") in me else "in"
+            m["missed"] = raw.get("discard_reason") in ("missed", "busy") and not m["call"]
             return m
         return None
     sender = raw.get("from_id")
@@ -95,16 +97,53 @@ def _export_message(raw, chat, me):
     return m
 
 
+def _row_extra(row):
+    """Rows about the rest of Telegram: channels you follow, your own posts and stories, gifts."""
+    def num(key):
+        value = row.get(key)
+        if isinstance(value, (list, tuple)):               # reactions as [{"emoji": .., "count": ..}]
+            return sum(int((r.get("count") if isinstance(r, dict) else r[1]) or 0) for r in value)
+        if isinstance(value, dict):
+            return sum(int(v or 0) for v in value.values())
+        return max(0, int(value or 0))
+
+    m = {"dt": _when(row["date"]) if row.get("date") else None}
+    if row.get("channel") is not None:
+        posts = num("posts") if row.get("posts") is not None else None
+        if row.get("read") is not None:
+            read = num("read")
+        else:
+            read = None if posts is None else max(0, posts - num("unread"))
+        m.update(x="channel", name=str(row["channel"]), posts=posts, read=read)
+    elif row.get("post") is not None:
+        m.update(x="post", chat=str(row["post"]), views=num("views"), reactions=num("reactions"),
+                 comments=num("comments"), forwards=num("forwards"))
+    elif row.get("story") is not None:
+        m.update(x="story", views=num("views"), reactions=num("reactions"))
+    else:
+        side = "sent" if str(row["gift"]).lower() in ("sent", "out", "outgoing", "given") else "received"
+        who = row.get("to") if side == "sent" else row.get("from")
+        m.update(x="gift", side=side, stars=num("stars"), who=str(who or row.get("with") or ""),
+                 collectible=bool(row.get("collectible")))
+    return m
+
+
 def _row_message(row):
     """One line of the JSONL format (see SKILL.md) -> the dict Year.add() expects."""
+    if any(row.get(key) is not None for key in ("channel", "post", "story", "gift")):
+        return _row_extra(row)
     when = _when(row["date"])
     chat = str(row.get("chat") or "Unknown")
     kind = row.get("chat_type") or "person"
     kind = kind if kind in KINDS else CHAT_KIND.get(kind, "group")
     m = {"dt": when, "ts": int(row.get("ts") or when.timestamp()),
          "cid": row.get("chat_id") or chat, "chat": chat, "kind": kind}
-    if row.get("call_duration") is not None:
-        m["call"] = int(row["call_duration"])
+    if row.get("call_duration") is not None or row.get("missed"):
+        m["call"] = int(row.get("call_duration") or 0)
+        way = str(row.get("direction") or "").lower()
+        m["dir"] = "out" if way.startswith("out") else "in" if way.startswith("in") else None
+        m["video"] = bool(row.get("video"))
+        m["missed"] = bool(row.get("missed")) and not m["call"]
         return m
     if row.get("count") is not None:                     # a day's tally instead of the messages themselves
         m.update(me=bool(row.get("from_me", True)), n=max(0, int(row["count"])), reactions=[])
@@ -244,6 +283,14 @@ def read(path, me_hint=None):
                     for line in f:
                         if line.strip():
                             yield json.loads(line)
+        saved = path.parent / "profile.json"
+        if saved.is_file():
+            try:
+                info = json.loads(saved.read_text(encoding="utf-8"))
+                profile.update(name=info.get("name") or None, username=info.get("username") or None,
+                               avatar=info.get("avatar") or None)
+            except ValueError:
+                pass
         return profile, (_row_message(row) for row in rows())
 
     exported, chats = _export_chats(path)
@@ -325,15 +372,78 @@ class Year:
         self.rx_got, self.rx_gave = collections.Counter(), collections.Counter()
         self.rx_got_n = self.rx_gave_n = 0
         self.calls = self.call_sec = 0
+        self.call_max = (0, None, None)                  # seconds, who, day
+        self.call_who = {}                               # name -> [calls, seconds]
+        self.call_days = set()
+        self.call_kind = collections.Counter()           # in, out, missed, video
+        self.commands = collections.Counter()            # /start and friends, sent to bots
+        self.gift_list = []                              # (stars, who, collectible) received
+        self.days = collections.defaultdict(set)         # cid -> days with a message from either side
         self.reply_secs, self._waiting, self._last_mine = [], {}, {}
+        self.channels = {}                               # name -> (posts this year or None, read or None)
+        self.posts = collections.Counter()               # count, views, reactions, comments, forwards
+        self.post_chats, self.top_post, self.post_months = collections.Counter(), None, [0] * 12
+        self.stories = collections.Counter()             # count, views, reactions
+        self.gifts = {side: {"n": 0, "stars": 0, "collectibles": 0, "who": collections.Counter()}
+                      for side in ("received", "sent")}
+
+    def extra(self, m):
+        kind = m["x"]
+        if kind == "channel":
+            self.channels[m["name"]] = (m["posts"], m["read"])
+        elif kind == "post":
+            self.posts["count"] += 1
+            for key in ("views", "reactions", "comments", "forwards"):
+                self.posts[key] += m[key]
+            self.post_chats[m["chat"]] += 1
+            if m["dt"]:
+                self.post_months[m["dt"].month - 1] += 1
+            if self.top_post is None or m["views"] > self.top_post["views"]:
+                self.top_post = {"chat": m["chat"], "date": m["dt"].date().isoformat() if m["dt"] else None,
+                                 "views": m["views"], "reactions": m["reactions"]}
+        elif kind == "story":
+            self.stories["count"] += 1
+            self.stories["views"] += m["views"]
+            self.stories["reactions"] += m["reactions"]
+        else:
+            g = self.gifts[m["side"]]
+            if m["side"] == "received":
+                self.gift_list.append((m["stars"], m["who"], m["collectible"]))
+            g["n"] += 1
+            g["stars"] += m["stars"]
+            g["collectibles"] += m["collectible"]
+            if m["who"]:
+                g["who"][m["who"]] += 1
+
+    def _channels(self):
+        rows = [(name, posts, read) for name, (posts, read) in self.channels.items()]
+        if not rows:                                     # an export that includes channels: posts, but not what was read
+            rows = [(c[0], c[3], None) for c in self.chats.values() if c[1] == "channel" and c[3]]
+        known = [r for r in rows if r[2] is not None]
+        ranked = sorted(rows, key=lambda r: -(r[2] if r[2] is not None else r[1] or 0))
+        return {"followed": len(rows), "posts": sum(r[1] or 0 for r in rows),
+                "read": sum(r[2] for r in known) if known else None,
+                "top": [{"name": r[0], "posts": r[1], "read": r[2]} for r in ranked[:5]]}
 
     def add(self, m):
         chat = self.chats.setdefault(m["cid"], [m["chat"], m["kind"], 0, 0])
         if "call" in m:
+            if m.get("missed"):
+                self.call_kind["missed"] += 1
             if m["call"] > 0:
                 self.calls += 1
                 self.call_sec += m["call"]
+                self.call_days.add(m["dt"].date())
+                who = self.call_who.setdefault(chat[0], [0, 0])
+                who[0] += 1
+                who[1] += m["call"]
+                if m.get("dir"):
+                    self.call_kind[m["dir"]] += 1
+                self.call_kind["video"] += bool(m.get("video"))
+                if m["call"] > self.call_max[0]:
+                    self.call_max = (m["call"], chat[0], m["dt"].date().isoformat())
             return
+        self.days[m["cid"]].add(m["dt"].date())
         if "n" in m:                                     # tallies carry no hour, text or media
             if m["me"]:
                 self.sent += m["n"]
@@ -397,6 +507,8 @@ class Year:
             elif media == "sticker" and m["sticker"]:
                 self.stickers[m["sticker"]] += 1
         text = m["text"]
+        if text and m["kind"] == "bot" and text.startswith("/"):
+            self.commands[text.split()[0].split("@")[0][:24]] += 1
         if text:
             self.texts += 1
             words = text.split()
@@ -431,6 +543,11 @@ class Year:
         mine = sorted((c for c in self.chats.values() if c[2]), key=lambda c: -c[2])
         by_kind = {k: sum(c[2] for c in mine if c[1] == k) for k in KINDS}
         letters = self.cyr + self.lat
+        def card(cid, c):
+            return {"name": c[0], "kind": c[1], "sent": c[2], "messages": c[2] + c[3],
+                    "days": len(self.days[cid]), "share": round(c[2] / self.sent, 4)}
+        people = [card(cid, c) for cid, c in self.chats.items() if c[1] == "person" and c[2]]
+        groups = [card(cid, c) for cid, c in self.chats.items() if c[1] == "group" and c[2] + c[3]]
         new_chats = None
         if first_seen and has_older:
             new_chats = sum(1 for cid, c in self.chats.items()
@@ -470,11 +587,38 @@ class Year:
             "replies": self.replies,
             "reactions": {"received": self.rx_got_n, "received_top": _top(self.rx_got, 3),
                           "given": self.rx_gave_n, "given_top": _top(self.rx_gave, 3)},
-            "calls": {"count": self.calls, "seconds": self.call_sec},
+            "calls": {"count": self.calls, "seconds": self.call_sec, "longest_sec": self.call_max[0],
+                      "longest_with": self.call_max[1], "longest_day": self.call_max[2],
+                      "days": len(self.call_days), "incoming": self.call_kind["in"],
+                      "outgoing": self.call_kind["out"], "missed": self.call_kind["missed"],
+                      "video": self.call_kind["video"],
+                      "people": [{"name": name, "count": v[0], "seconds": v[1]} for name, v in
+                                 sorted(self.call_who.items(), key=lambda kv: -kv[1][1])[:4]]},
+            "bots": {"count": sum(1 for c in mine if c[1] == "bot"), "messages": by_kind["bot"],
+                     "share": round(by_kind["bot"] / self.sent, 4),
+                     "top": [{"name": c[0], "sent": c[2]} for c in mine if c[1] == "bot"][:4],
+                     "commands": _top(self.commands, 3), "command_count": sum(self.commands.values()),
+                     "replies": sum(c[3] for c in self.chats.values() if c[1] == "bot"),
+                     "days": len(set().union(*[self.days[cid] for cid, c in self.chats.items() if c[1] == "bot"]))},
+            # the person you talked to on the most days, and the group with the most messages from everyone
+            "top_person": max(people, key=lambda c: (c["days"], c["messages"])) if people else None,
+            "top_group": max(groups, key=lambda c: (c["messages"], c["sent"])) if groups else None,
             "reply_median_sec": int(statistics.median(self.reply_secs)) if len(self.reply_secs) >= 30 else None,
             "reply_samples": len(self.reply_secs),
             "new_chats": new_chats,
+            "channels": self._channels(),
+            "posts": {"count": self.posts["count"], "views": self.posts["views"],
+                      "reactions": self.posts["reactions"], "comments": self.posts["comments"],
+                      "forwards": self.posts["forwards"], "channels": len(self.post_chats),
+                      "top": self.top_post, "months": self.post_months},
+            "stories": {"count": self.stories["count"], "views": self.stories["views"],
+                        "reactions": self.stories["reactions"]},
+            "gifts": {side: {"count": g["n"], "stars": g["stars"], "collectibles": g["collectibles"],
+                             "top": _top(g["who"], 1)[0] if g["who"] else None}
+                      for side, g in self.gifts.items()},
         }
+        s["gifts"]["received"]["list"] = [{"stars": stars, "from": who, "collectible": bool(rare)} for stars, who, rare
+                                          in sorted(self.gift_list, key=lambda g: (-g[2], -g[0]))[:6]]
         s["persona"] = persona(s)
         return s
 
@@ -498,6 +642,9 @@ def persona(s):
         "magnet": s["reactions"]["received"] / n / 0.5,
         "group": by["group"] / n / 0.65,
         "dm": by["person"] / n / 0.8,
+        "reader": (s["channels"]["read"] or 0) / n / 2,
+        "author": s["posts"]["count"] / 100,
+        "gifter": (s["gifts"]["received"]["count"] + s["gifts"]["sent"]["count"]) / 25,
     }
     key = max(scores, key=scores.get)
     if scores[key] < 1 or n < 200:
@@ -510,7 +657,14 @@ def count(messages, year=None):
     """Run every message through per-year counters; return (stats for the chosen year, years seen)."""
     years, first_seen = {}, {}
     oldest = None
+    undated = []
     for m in messages:
+        if "x" in m:                                     # channels, posts, stories, gifts
+            if m["dt"] is None:
+                undated.append(m)
+            elif not year or m["dt"].year == year:
+                years.setdefault(m["dt"].year, Year(m["dt"].year)).extra(m)
+            continue
         y = m["dt"].year
         seen = first_seen.get(m["cid"])
         if seen is None or m["dt"] < seen:
@@ -523,7 +677,7 @@ def count(messages, year=None):
             years[y] = Year(y)
         years[y].add(m)
     with_data = sorted(y for y, acc in years.items() if acc.sent)
-    if not with_data:
+    if not with_data or (year and year not in with_data):
         raise SystemExit(f"No messages from you{f' in {year}' if year else ''} in this data.")
     if not year:
         year = with_data[-1]
@@ -531,6 +685,8 @@ def count(messages, year=None):
         # In January the year people want is the one that just ended.
         if len(with_data) > 1 and max(acc.by_day).month == 1 and years[with_data[-2]].sent > acc.sent:
             year = with_data[-2]
+    for m in undated:                                    # rows with no date describe the year being drawn
+        years[year].extra(m)
     return years[year].result(first_seen, has_older=oldest is not None and oldest < year), with_data
 
 
@@ -541,14 +697,21 @@ PLURAL = {
            "sticker": ("sticker", "stickers"), "message": ("message", "messages"), "call": ("call", "calls"),
            "circle": ("video circle", "video circles"), "forward": ("forward", "forwards"),
            "newchat": ("new chat", "new chats"), "gif": ("GIF", "GIFs"), "note": ("note", "notes"),
-           "reaction": ("reaction", "reactions"), "word": ("word", "words")},
+           "reaction": ("reaction", "reactions"), "word": ("word", "words"),
+           "channel": ("channel", "channels"), "post": ("post", "posts"), "story": ("story", "stories"),
+           "gift": ("gift", "gifts"), "bot": ("bot", "bots"), "command": ("command", "commands"),
+           "comment": ("comment", "comments")},
     "ru": {"day": ("день", "дня", "дней"), "chat_in": ("чате", "чатах", "чатах"),
            "voice": ("голосовое", "голосовых", "голосовых"), "sticker": ("стикер", "стикера", "стикеров"),
            "message": ("сообщение", "сообщения", "сообщений"), "call": ("звонок", "звонка", "звонков"),
            "circle": ("кружок", "кружка", "кружков"), "forward": ("пересылка", "пересылки", "пересылок"),
            "newchat": ("новый чат", "новых чата", "новых чатов"), "gif": ("гифка", "гифки", "гифок"),
            "note": ("заметка", "заметки", "заметок"), "reaction": ("реакция", "реакции", "реакций"),
-           "word": ("слово", "слова", "слов")},
+           "word": ("слово", "слова", "слов"), "channel": ("канал", "канала", "каналов"),
+           "post": ("пост", "поста", "постов"), "story": ("история", "истории", "историй"),
+           "gift": ("подарок", "подарка", "подарков"), "bot": ("бот", "бота", "ботов"),
+           "command": ("команда", "команды", "команд"),
+           "comment": ("комментарий", "комментария", "комментариев")},
 }
 
 TEXT = {
@@ -563,6 +726,43 @@ TEXT = {
         "busiest": "busiest day: {date}, {n} {message}", "calls": "{n} {call}, {dur}",
         "circles": "{n} {circle}", "forwards": "{n} {forward}", "edited": "{p}% of messages edited",
         "new": "{n} {newchat}", "gifs": "{n} {gif}",
+        "long_call": "longest call {dur}", "tag_person": "most frequent · {n} {day}",
+        "tag_group": "most popular · {k} messages",
+        "gave": "gave {k}", "channels": "{n} {channel}, {read} posts read", "channels0": "{n} {channel}",
+        "posts": "{n} {post}, {views} views", "posts0": "{n} {post}",
+        "stories": "{n} {story}, {views} views", "stories0": "{n} {story}",
+        "gifts_in": "{n} {gift} received", "gifts_out": "{n} {gift} sent", "gifts_both": "{n} {gift} in, {m} out",
+        "x": {
+            "channels": "Channels {year}", "calls": "Calls {year}", "gifts": "Gifts {year}", "bots": "Bots {year}",
+            "posts": "Posts {year}",
+            "st_channels": "{n} {channel} followed", "st_calls": "{n} {call}", "st_gifts": "{n} {gift}",
+            "st_bots": "{n} {bot}", "st_posts": "{n} {post}",
+            "pin_channels": "your most read channel", "pin_calls": "your longest call",
+            "pin_gifts": "in gifts received", "pin_gifts_out": "in gifts sent", "pin_bots": "your busiest bot",
+            "pin_posts": "views on your best post", "a_channel": "A channel", "a_bot": "A bot", "someone": "Someone",
+            "ch_lbl": "Posts read", "ch_sub": "of {k} published in {n} {channel}", "ch_sub0": "{n} {channel} followed",
+            "ch_seen": "you saw {p}% of what they posted", "ch_list": "Most read channels",
+            "ch_list_sub": "Posts read this year, and what is still unread", "ch_row": "{a} of {b} posts read",
+            "ch_row0": "{b} posts this year", "ch_day": "about {k} posts a day", "ch_unread": "{k} still unread",
+            "ca_lbl": "Time on calls", "ca_sub": "{n} {call}, about {dur} each", "ca_in": "{k} in", "ca_out": "{k} out",
+            "ca_missed": "{k} missed", "ca_long": "Longest call", "ca_long_with": "{dur} with {name}, {date}",
+            "ca_long_solo": "{dur}, {date}", "ca_list": "Who you talked to", "ca_list_sub": "By time on calls",
+            "ca_row": "{n} {call}", "t_call_days": "days with calls", "t_call_avg": "average call",
+            "t_call_video": "video calls", "t_call_missed": "missed",
+            "gi_lbl": "Gifts received", "gi_lbl_out": "Gifts sent", "gi_sub": "worth {k} Stars",
+            "gi_rare": "{k} collectible", "gi_tag": "collectible", "gi_sent": "You sent {n} {gift}",
+            "gi_sent_sub": "{k} Stars, most often to {name}", "gi_sent_sub0": "{k} Stars",
+            "gi_top": "most generous: {name}", "gi_net": "{k} Stars gifted in total",
+            "bo_lbl": "Messages to bots", "bo_sub": "{p}% of everything you sent, to {n} {bot}",
+            "bo_list": "Your most used bots", "bo_list_sub": "By messages you sent them",
+            "bo_cmds": "Top commands", "bo_cmds_sub": "What you ask them for", "bo_times": "{k} times",
+            "t_bot_days": "days with a bot", "t_commands": "commands sent", "t_replies": "bot replies",
+            "t_views": "views", "t_avg": "views a post", "t_reactions": "reactions", "t_shares": "shares",
+            "t_stories": "stories", "t_story_views": "story views",
+            "po_lbl": "Posts published", "po_in": "in {name}", "po_in_n": "in {n} {channel}",
+            "po_comments": "{n} {comment}", "po_best": "Best post", "po_best_sub": "{k} views, {r} reactions, {date}",
+            "po_best_sub0": "{k} views, {date}",
+        },
         "kinds": {"person": "A friend", "group": "A group chat", "bot": "A bot", "channel": "A channel",
                   "saved": "Saved Messages"},
         "months": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), "initials": "JFMAMJJASOND",
@@ -581,6 +781,9 @@ TEXT = {
             "magnet": ("Reaction Magnet", "💘", "{n} {reaction} received"),
             "group": ("Group Chat Glue", "🧲", "{p}% of messages in groups"),
             "dm": ("DM Diplomat", "🤝", "{p}% of messages in private chats"),
+            "reader": ("Channel Surfer", "📡", "{n} {post} read"),
+            "author": ("Channel Author", "📣", "{n} {post} published"),
+            "gifter": ("Gift Exchange", "🎁", "{n} {gift} given and received"),
             "tier5": ("Always Online", "🟢", "{n} {message} a day"),
             "tier4": ("Last Seen Just Now", "👀", "{n} {message} a day"),
             "tier3": ("Last Seen Recently", "🕶️", "{n} {message} a day"),
@@ -599,6 +802,45 @@ TEXT = {
         "busiest": "самый активный день: {date}, {n} {message}", "calls": "{n} {call}, {dur}",
         "circles": "{n} {circle}", "forwards": "{n} {forward}", "edited": "{p}% сообщений с правками",
         "new": "{n} {newchat}", "gifs": "{n} {gif}",
+        "long_call": "звонок-рекорд {dur}", "tag_person": "чаще всего · {n} {day}",
+        "tag_group": "самый популярный · {k} сообщ.",
+        "gave": "от вас {k}", "channels": "{n} {channel}, {read} постов прочитано", "channels0": "{n} {channel}",
+        "posts": "{n} {post}, {views} просмотров", "posts0": "{n} {post}",
+        "stories": "{n} {story}, {views} просмотров", "stories0": "{n} {story}",
+        "gifts_in": "подарков получено: {n}", "gifts_out": "подарков отправлено: {n}",
+        "gifts_both": "подарки: {n} вам, {m} от вас",
+        "x": {
+            "channels": "Каналы {year}", "calls": "Звонки {year}", "gifts": "Подарки {year}", "bots": "Боты {year}",
+            "posts": "Посты {year}",
+            "st_channels": "{n} {channel} в подписках", "st_calls": "{n} {call}", "st_gifts": "{n} {gift}",
+            "st_bots": "{n} {bot}", "st_posts": "{n} {post}",
+            "pin_channels": "самый читаемый канал", "pin_calls": "самый долгий звонок",
+            "pin_gifts": "в полученных подарках", "pin_gifts_out": "в отправленных подарках",
+            "pin_bots": "самый нужный бот", "pin_posts": "просмотров у лучшего поста", "a_channel": "Канал",
+            "a_bot": "Бот", "someone": "Кто-то",
+            "ch_lbl": "Прочитано постов", "ch_sub": "из {k} в {n} каналах", "ch_sub0": "{n} {channel} в подписках",
+            "ch_seen": "вы увидели {p}% всего, что там вышло", "ch_list": "Самые читаемые каналы",
+            "ch_list_sub": "Прочитано за год и сколько ещё не открыто", "ch_row": "{a} из {b} постов прочитано",
+            "ch_row0": "{b} постов за год", "ch_day": "около {k} постов в день", "ch_unread": "{k} ещё не прочитано",
+            "ca_lbl": "Время в звонках", "ca_sub": "{n} {call}, в среднем по {dur}", "ca_in": "{k} вх.",
+            "ca_out": "{k} исх.", "ca_missed": "{k} пропущено", "ca_long": "Самый долгий звонок",
+            "ca_long_with": "{dur}, {name}, {date}", "ca_long_solo": "{dur}, {date}", "ca_list": "С кем вы говорили",
+            "ca_list_sub": "По времени в звонках", "ca_row": "{n} {call}", "t_call_days": "дней со звонками",
+            "t_call_avg": "средний звонок", "t_call_video": "видеозвонков", "t_call_missed": "пропущено",
+            "gi_lbl": "Получено подарков", "gi_lbl_out": "Отправлено подарков", "gi_sub": "на {k} звёзд",
+            "gi_rare": "коллекционных: {k}", "gi_tag": "коллекция", "gi_sent": "Вы отправили: {n} {gift}",
+            "gi_sent_sub": "{k} звёзд, чаще всего — {name}", "gi_sent_sub0": "{k} звёзд",
+            "gi_top": "самый щедрый: {name}", "gi_net": "всего подарено звёзд: {k}",
+            "bo_lbl": "Сообщений ботам", "bo_sub": "{p}% всего отправленного, ботов: {n}",
+            "bo_list": "Ваши главные боты", "bo_list_sub": "Сколько раз вы им писали",
+            "bo_cmds": "Любимые команды", "bo_cmds_sub": "О чём вы их просите", "bo_times": "{k} раз",
+            "t_bot_days": "дней с ботами", "t_commands": "команд", "t_replies": "ответов ботов",
+            "t_views": "просмотров", "t_avg": "на пост", "t_reactions": "реакций", "t_shares": "репостов",
+            "t_stories": "историй", "t_story_views": "просмотров историй",
+            "po_lbl": "Опубликовано постов", "po_in": "в канале {name}", "po_in_n": "каналов: {n}",
+            "po_comments": "{n} {comment}", "po_best": "Лучший пост", "po_best_sub": "{k} просмотров, {r} реакций, {date}",
+            "po_best_sub0": "{k} просмотров, {date}",
+        },
         "kinds": {"person": "Друг", "group": "Групповой чат", "bot": "Бот", "channel": "Канал",
                   "saved": "Избранное"},
         "months": "янв фев мар апр мая июн июл авг сен окт ноя дек".split(), "initials": "ЯФМАМИИАСОНД",
@@ -617,6 +859,9 @@ TEXT = {
             "magnet": ("Магнит для реакций", "💘", "{n} {reaction} получено"),
             "group": ("Душа групповых чатов", "🧲", "{p}% сообщений в группах"),
             "dm": ("Мастер личных чатов", "🤝", "{p}% сообщений в личных чатах"),
+            "reader": ("Читатель каналов", "📡", "{n} {post} прочитано"),
+            "author": ("Автор канала", "📣", "{n} {post} за год"),
+            "gifter": ("Обмен подарками", "🎁", "{n} {gift} за год"),
             "tier5": ("Всегда в сети", "🟢", "{n} {message} в день"),
             "tier4": ("Был(а) только что", "👀", "{n} {message} в день"),
             "tier3": ("Был(а) недавно", "🕶️", "{n} {message} в день"),
@@ -684,6 +929,8 @@ class Words:
             "fast": dict(t=self.span(s["reply_median_sec"] or 0)),
             "magnet": dict(n=s["reactions"]["received"]), "group": dict(p=round(100 * by["group"] / n)),
             "dm": dict(p=round(100 * by["person"] / n)),
+            "reader": dict(n=s["channels"]["read"] or 0), "author": dict(n=s["posts"]["count"]),
+            "gifter": dict(n=s["gifts"]["received"]["count"] + s["gifts"]["sent"]["count"]),
             "tier1": dict(n=n),
         }.get(key, dict(n=round(s["per_day"])))
         count_n = value.pop("n", None)
@@ -725,6 +972,7 @@ ICON = {
     "mic": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>',
     "play": '<svg viewBox="0 0 24 24"><path d="M8 5.2v13.6a1 1 0 0 0 1.5.9l11-6.8a1 1 0 0 0 0-1.8l-11-6.8A1 1 0 0 0 8 5.2z"/></svg>',
     "tail": '<svg class="tail" viewBox="0 0 18 20"><path d="M8 0c0 9 3 16.5 10 20H0V9z"/></svg>',
+    "eye": '<svg viewBox="0 0 22 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 7S5 1.5 11 1.5 20.5 7 20.5 7 17 12.5 11 12.5 1.5 7 1.5 7z"/><circle cx="11" cy="7" r="2.6"/></svg>',
 }
 
 _DOODLES = [  # 24x24 line drawings, scattered behind the chat
@@ -836,6 +1084,8 @@ body{background:var(--page);font-family:var(--o);-webkit-font-smoothing:antialia
 .rx{display:flex;gap:7px}
 .rx span{display:flex;align-items:center;gap:6px;background:var(--out-soft);color:var(--out-meta);font:700 16px/1 var(--o);padding:6px 11px 6px 8px;border-radius:99px}
 .rx em{font-style:normal;font-size:18px;line-height:1}
+.rx small{align-self:center;margin-left:4px;font:600 15px/1 var(--o);color:var(--out-meta);white-space:nowrap}
+.rx small em{font-size:16px}
 
 .voice{width:526px;padding:15px 18px 12px}
 .voice .row{display:flex;align-items:center;gap:14px}
@@ -861,15 +1111,74 @@ body{background:var(--page);font-family:var(--o);-webkit-font-smoothing:antialia
 .circ .disc{position:absolute;inset:30px;border-radius:50%;background:var(--disc);display:grid;place-items:center;font-size:62px;line-height:1;overflow:hidden;box-shadow:0 6px 14px rgba(0,0,0,.18)}
 .circ .disc img{width:100%;height:100%;object-fit:cover;display:block}
 
+.more{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.more .chip{align-self:auto}
+
 .poll{width:606px;padding:17px 22px 13px}
 .poll h3{font:700 21px/1.15 var(--o)}
 .poll .q{font:500 15px/1 var(--o);color:var(--in-meta);margin-top:6px}
 .opt{display:grid;grid-template-columns:62px 1fr;align-items:center;column-gap:12px;margin-top:12px}
 .opt b{font:700 18px/1 var(--u);letter-spacing:-.03em;text-align:right}
-.opt span{font:600 19px/1.15 var(--o);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.opt span{display:flex;align-items:baseline;gap:10px;min-width:0;font:600 19px/1.15 var(--o);white-space:nowrap}
+.opt span em{font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.opt span i{margin-left:auto;flex:none;font:600 13px/1 var(--o);font-style:normal;color:var(--in-meta)}
 .opt u{grid-column:2;display:block;height:6px;border-radius:3px;background:var(--track);margin-top:7px;overflow:hidden}
 .opt u s{display:block;height:100%;border-radius:3px}
 .poll .ft{display:flex;justify-content:space-between;margin-top:12px}
+
+.x .chat{justify-content:flex-start;gap:15px;padding-top:15px}
+.x .push{margin-top:auto}
+.eye{display:inline-flex;align-items:center;gap:5px}
+.eye svg{width:20px;height:14px}
+.b.in.hero .lbl{color:var(--accent)}
+.b.in.hero .rx span{background:var(--track);color:var(--ink)}
+.b.in.hero .rx small{color:var(--in-meta)}
+.bar2{height:8px;border-radius:4px;background:var(--track);overflow:hidden;margin-top:12px}
+.bar2 s{display:block;height:100%;background:var(--accent);border-radius:4px}
+.hero .cap{margin-top:8px;font:500 15px/1.2 var(--o);color:var(--in-meta)}
+.note{display:flex;align-items:center;gap:14px;padding:13px 20px 13px 14px;max-width:620px}
+.note .ic{width:48px;height:48px;border-radius:50%;background:var(--disc);display:grid;place-items:center;font-size:23px;line-height:1;flex:none}
+.note h4{font:700 19px/1.15 var(--o)}
+.note p{font:500 16px/1.25 var(--o);color:var(--in-meta);margin-top:3px}
+.b.out.note p{color:var(--out-meta)}
+.b.out.note .ic{background:var(--out-soft)}
+.list{position:relative;align-self:stretch;background:var(--in);border-radius:24px;padding:16px 20px 6px}
+.list h3{font:700 21px/1.15 var(--o)}
+.list .q{font:500 15px/1 var(--o);color:var(--in-meta);margin:6px 0 4px}
+.row{display:flex;align-items:center;gap:14px;padding:10px 0;border-top:1px solid var(--line)}
+.row.f{border-top:0}
+.row .a{width:50px;height:50px;border-radius:50%;display:grid;place-items:center;font:800 20px/1 var(--u);color:#fff;flex:none}
+.row .t{flex:1;min-width:0}
+.row .t b{display:block;font:700 19px/1.15 var(--o);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .t span{display:block;font:500 15px/1.2 var(--o);color:var(--in-meta);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .t u{display:block;height:5px;border-radius:3px;background:var(--track);margin-top:7px;overflow:hidden}
+.row .t u s{display:block;height:100%;border-radius:3px}
+.row .r{text-align:right;flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.row .r b{font:700 17px/1 var(--u);letter-spacing:-.03em}
+.row .r i{min-width:24px;padding:4px 8px;border-radius:99px;background:var(--accent);color:#fff;font:700 13px/1 var(--o);font-style:normal;text-align:center}
+.row .r i.z{background:var(--track);color:var(--in-meta)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;align-self:stretch}
+.tile{position:relative;overflow:hidden;background:var(--in);border-radius:22px;padding:14px 10px 13px;display:flex;flex-direction:column;align-items:center;gap:7px}
+.tile .e{font-size:66px;line-height:1.12}
+.tile .s{display:inline-flex;gap:4px;align-items:center;background:var(--track);border-radius:99px;padding:5px 11px;font:700 14px/1 var(--o)}
+.tile small{max-width:100%;font:500 13px/1.1 var(--o);color:var(--in-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .rb{position:absolute;top:16px;right:-38px;width:130px;transform:rotate(45deg);background:var(--accent);color:#fff;font:700 10px/1 var(--o);padding:4px 0;text-align:center}
+.tile.st{padding:17px 8px 15px;gap:9px}
+.tile.st .e{font-size:30px;line-height:1}
+.tile.st b{font:800 29px/1 var(--u);letter-spacing:-.035em}
+.tile.st small{font-size:14px}
+.mon{display:flex;align-items:flex-end;gap:7px;height:50px;margin-top:14px}
+.mon i{flex:1;min-height:4px;border-radius:4px;background:var(--accent)}
+.mon i.un{opacity:.28}
+.monl{display:flex;gap:7px;margin-top:5px;font:600 11px/1 var(--o);color:var(--in-meta)}
+.monl span{flex:1;text-align:center}
+.kb{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:606px;margin-top:-7px}
+.kb span{display:flex;justify-content:center;gap:8px;background:var(--chip);color:#fff;border-radius:12px;padding:14px 12px;font:600 16px/1.15 var(--o);white-space:nowrap;overflow:hidden}
+.kb span em{font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.kb span b{font-weight:700;opacity:.75;flex:none}
+.kb span.w{grid-column:1/-1}
+.cm{align-self:flex-start;width:590px;margin-top:-9px;display:flex;justify-content:space-between;align-items:center;background:var(--in);border-radius:14px;padding:12px 18px;font:600 16px/1 var(--o);color:var(--accent)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700}
 
 .inp{height:84px;flex:none;background:var(--bar);border-top:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:0 22px}
 .inp>svg{width:28px;height:28px;color:var(--muted);flex:none}
@@ -917,6 +1226,10 @@ def render(s, handle="", avatar=None, theme="day", lang="en", private=False, cre
         pills = "".join(f"<span><em>{esc(e)}</em>{compact(n)}</span>" for e, n in got)
     else:
         pills = "".join(f"<span><em>{esc(e)}</em>{compact(n)}</span>" for e, n in s["emoji"][:3])
+    rx = s["reactions"]
+    if rx["given"]:                                      # the pills are what you got; this is what you gave
+        best = f' <em>{esc(rx["given_top"][0][0])}</em>' if rx["given_top"] else ""
+        pills += f'<small>{esc(w("gave", k=compact(rx["given"])))}{best}</small>'
     sub = w("sent_sub" if s["per_day"] >= 1 else "sent_sub_low", chats=w.num(s["chats"]),
             chat_in=w.plural("chat_in", s["chats"]), avg=w.num(round(s["per_day"])))
     d1, d2 = s["range"]
@@ -953,7 +1266,12 @@ def render(s, handle="", avatar=None, theme="day", lang="en", private=False, cre
         (s["edit_share"] / 0.08, ("✏️", w("edited", p=round(100 * s["edit_share"])))),
     ]
     extras = [e for score, e in sorted(extras, key=lambda x: -x[0]) if score > 0]
-    chips += extras[:3 - len(chips)]
+    if s["calls"]["longest_sec"]:
+        chips.append(("☎️", w("long_call", dur=w.span(s["calls"]["longest_sec"]))))
+        extras = [e for e in extras if e[0] != "☎️"]
+        chips += extras[:4 - len(chips)]
+    else:
+        chips += extras[:3 - len(chips)]
     mid = "".join(f'<span class="chip"><em>{e}</em>{esc(t)}</span>' for e, t in chips)
 
     # circle: a 24-hour clock of when you write
@@ -964,13 +1282,48 @@ def render(s, handle="", avatar=None, theme="day", lang="en", private=False, cre
         clock_cap = w("peak", h=f"{peak:02d}")
     disc = f'<img src="{avatar}" alt="">' if avatar else mood
 
-    # poll: top chats
+    # service chips for the rest of Telegram: channels read, your posts, gifts
+    more = []
+    ch, po, so, gi = s["channels"], s["posts"], s["stories"], s["gifts"]
+    if ch["followed"]:
+        more.append(("📢", w("channels", ch["followed"], read=compact(ch["read"])) if ch["read"]
+                     else w("channels0", ch["followed"])))
+    if po["count"]:
+        more.append(("✍️", w("posts", po["count"], views=compact(po["views"])) if po["views"]
+                     else w("posts0", po["count"])))
+    got_gifts, sent_gifts = gi["received"]["count"], gi["sent"]["count"]
+    if got_gifts and sent_gifts:
+        more.append(("🎁", w("gifts_both", got_gifts, m=w.num(sent_gifts))))
+    elif got_gifts or sent_gifts:
+        more.append(("🎁", w("gifts_in", got_gifts) if got_gifts else w("gifts_out", sent_gifts)))
+    if so["count"] and len(more) < 3:
+        more.insert(2 if po["count"] else 1 if ch["followed"] else 0,
+                    ("📸", w("stories", so["count"], views=compact(so["views"])) if so["views"]
+                     else w("stories0", so["count"])))
+    more_row = ('<div class="more">' + "".join(f'<span class="chip"><em>{e}</em>{esc(t)}</span>' for e, t in more)
+                + "</div>") if more else ""
+
+    # poll: top chats (one fewer when the row above takes its place)
     opts = []
-    for i, c in enumerate(s["top_chats"]):
+    rows = list(s["top_chats"][:3 if more else 4])
+    person, group = s["top_person"], s["top_group"]
+    same = lambda a, b: (a["name"], a["kind"]) == (b["name"], b["kind"])
+    missing = [c for c in (group, person) if c and c["sent"] and not any(same(c, r) for r in rows)]
+    keep = [c for c in (person, group) if c]
+    free = [i for i in range(len(rows) - 1, 0, -1) if not any(same(rows[i], c) for c in keep)]
+    for slot, c in zip(free, missing):                   # they always get a row; the top chat keeps its own
+        rows[slot] = c
+    rows.sort(key=lambda c: -c["sent"])
+    for i, c in enumerate(rows):
         name = w.t["kinds"][c["kind"]] if private or c["kind"] == "saved" else c["name"]
         pct = round(100 * c["share"])
         label = f"{pct}%" if pct else "&lt;1%"
-        opts.append(f'<div class="opt"><b>{label}</b><span>{esc(name)}</span>'
+        tag = ""
+        if person and same(c, person) and person["days"] > 1:
+            tag = f'<i>{esc(w("tag_person", person["days"]))}</i>'
+        elif group and same(c, group):
+            tag = f'<i>{esc(w("tag_group", k=compact(group["messages"])))}</i>'
+        opts.append(f'<div class="opt"><b>{label}</b><span><em>{esc(name)}</em>{tag}</span>'
                     f'<u><s style="width:{max(2, pct)}%;background:{COLORS[i % len(COLORS)]}"></s></u></div>')
     bd, bn = s["busiest_day"]
     busiest = w("busiest", bn, date=w.day(bd))
@@ -1003,6 +1356,7 @@ def render(s, handle="", avatar=None, theme="day", lang="en", private=False, cre
    <div class="circ"><div class="ring">{_hours_ring(s["hours"], peak)}<div class="disc">{disc}</div></div>
     <span class="chip">{clock_cap}</span></div>
   </div>
+  {more_row}
   <div class="b in poll"><h3>{w("poll")}</h3><div class="q">{w("poll_sub")}</div>
    {"".join(opts)}
    <div class="ft"><div class="meta">{esc(busiest)}</div><div class="meta">{stamp}</div></div>{ICON["tail"]}</div>
@@ -1011,6 +1365,256 @@ def render(s, handle="", avatar=None, theme="day", lang="en", private=False, cre
 </main>
 </body></html>
 """
+
+
+# --------------------------------------------------------------------------- the other cards
+#
+# The first card is for everyone. These are drawn only for people who have something to put on them:
+# channels they read, calls, gifts, bots, posts of their own. Same chat, different conversation.
+
+CARDS = ("channels", "calls", "gifts", "bots", "posts")
+GIFT_EMOJI = ((1000, "💎"), (350, "🏆"), (100, "💍"), (50, "🚀"), (25, "🌹"), (0, "🧸"))
+
+
+def cards_for(s):
+    """Which of the extra cards this year has enough for."""
+    gifts = s["gifts"]["received"]["count"] + s["gifts"]["sent"]["count"]
+    have = {
+        "channels": s["channels"]["followed"] >= 3,
+        "calls": s["calls"]["count"] >= 5 or s["calls"]["seconds"] >= 1800,
+        "gifts": gifts >= 2,
+        "bots": s["bots"]["messages"] >= 100 or (s["bots"]["messages"] >= 30 and s["bots"]["share"] >= 0.05),
+        "posts": s["posts"]["count"] >= 3 or s["stories"]["count"] >= 5,
+    }
+    return [name for name in CARDS if have[name]]
+
+
+def _fit(text, width=540, top=112):
+    """Font size at which `text` in the display face is `width` px wide."""
+    units = sum(0.71 if c.isdigit() else 0.3 if c.isspace() else 0.27 if c in ".,: " else 0.8 for c in text)
+    return min(top, int(width / max(units, 1)))
+
+
+def _shell(w, theme, title, face, status, pin, chat, credit, extra=""):
+    esc = html.escape
+    return f"""<!DOCTYPE html>
+<html lang="{w.lang}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=720">
+<title>{esc(title)} · tg-wrapped</title>
+<style>{_fonts()}{CSS}
+.day{{--doodle:url({_doodle("rgba(21,32,43,.075)")})}}
+.night{{--doodle:url({_doodle("rgba(255,255,255,.05)")})}}
+</style></head>
+<body class="{theme}">
+<main class="card {theme}{extra}">
+ <header class="hd"><div class="av">{face}</div>
+  <div class="who"><h1>{esc(title)}</h1><p>{status}</p></div></header>
+ <div class="pin"><i></i><div><small>{w("pinned")}</small><p>{pin}</p></div>{ICON["pin"]}</div>
+ <section class="chat">
+{chat}
+ </section>
+ <footer class="inp">{ICON["clip"]}<div>{esc(credit)}</div><span class="mic">{ICON["mic"]}</span></footer>
+</main>
+</body></html>
+"""
+
+
+def render_card(kind, s, handle="", theme="day", lang="en", private=False, credit=CREDIT):
+    """One of the extra cards (see CARDS) as a self-contained page."""
+    w = Words(lang)
+    x = w.t["x"]
+    esc = html.escape
+    year = s["year"]
+    peak = s["peak_hour"]
+    stamp = f"{peak:02d}:00" if peak is not None else "23:59"
+    d1, d2 = s["range"]
+    period = f'<span class="chip">{w.day(d1)} – {w.day(d2)} {year}</span>'
+    meta = f'<div class="meta">{stamp}{ICON["ticks"]}</div>'
+    seen = lambda n: f'<span class="eye">{ICON["eye"]}{compact(n)}</span>'
+
+    def say(key, n=None, **kw):                          # the same plural rules as the first card
+        template = x[key]
+        if n is not None:
+            kw["n"] = w.num(n)
+            for word in PLURAL[w.lang]:
+                if "{" + word + "}" in template:
+                    kw[word] = w.plural(word, n)
+        return template.format(**kw)
+
+    def hero(side, label, number, sub, foot="", cap=""):
+        tail = ICON["tail"]
+        return (f'  <div class="b {side} hero"><div class="lbl">{esc(label)}</div>'
+                f'<div class="num" style="font-size:{_fit(number)}px">{esc(number)}</div>'
+                f'<div class="sub">{esc(sub)}</div>{cap}'
+                f'<div class="ft"><div class="rx">{foot}</div>{meta}</div>{tail}</div>')
+
+    def note(side, icon, title, text):
+        return (f'  <div class="b {side} note"><div class="ic">{icon}</div><div><h4>{esc(title)}</h4>'
+                f'<p>{esc(text)}</p></div>{ICON["tail"]}</div>')
+
+    def rows(title, sub, items):
+        out = [f'  <div class="list"><h3>{esc(title)}</h3><div class="q">{esc(sub)}</div>']
+        for i, (name, detail, right, badge, share) in enumerate(items):
+            bar = f'<u><s style="width:{max(2, round(100 * share))}%;background:{COLORS[i % len(COLORS)]}"></s></u>' \
+                if share is not None else ""
+            out.append(f'<div class="row{" f" if i == 0 else ""}"><div class="a" style="background:{COLORS[i % len(COLORS)]}">'
+                       f'{esc((name.strip() or "?")[0].upper())}</div><div class="t"><b>{esc(name)}</b>'
+                       f'<span>{esc(detail)}</span>{bar}</div><div class="r"><b>{esc(right)}</b>{badge}</div></div>')
+        return "".join(out) + "</div>"
+
+    def chips(items):
+        return ('  <div class="more push">' + "".join(f'<span class="chip"><em>{e}</em>{esc(t)}</span>' for e, t in items)
+                + "</div>") if items else ""
+
+    def tiles(items):
+        cells = "".join(f'<div class="tile st"><div class="e">{e}</div><b>{esc(n)}</b><small>{esc(t)}</small></div>'
+                        for e, n, t in items[:6])
+        return f'  <div class="grid push">{cells}</div>' if cells else ""
+
+    pill = lambda emoji, text: f"<span><em>{emoji}</em>{esc(text)}</span>"
+    dot = " "
+    parts = [f"  {period}"]
+
+    if kind == "channels":
+        ch = s["channels"]
+        icon, status = "📢", say("st_channels", ch["followed"])
+        top = ch["top"]
+        names = [say("a_channel") + f" {i + 1}" if private else c["name"] for i, c in enumerate(top)]
+        pin = f'📢 <b>{esc(names[0])}</b>, {esc(x["pin_channels"])}' if top else f"📢 <b>{esc(status)}</b>"
+        if ch["read"]:
+            share = min(1.0, ch["read"] / ch["posts"]) if ch["posts"] else 0
+            cap = (f'<div class="bar2"><s style="width:{max(2, round(100 * share))}%"></s></div>'
+                   f'<div class="cap">{esc(say("ch_seen", p=round(100 * share)))}</div>')
+            parts.append(hero("in", x["ch_lbl"], w.num(ch["read"]),
+                              say("ch_sub", ch["followed"], k=w.num(ch["posts"])), seen(ch["posts"]), cap))
+        else:
+            parts.append(hero("in", x["channels"].format(year=year), w.num(ch["followed"]),
+                              say("ch_sub0", ch["followed"]), seen(ch["posts"]) if ch["posts"] else ""))
+        items = []
+        for name, c in zip(names, top):
+            if c["read"] is not None and c["posts"]:
+                left = c["posts"] - c["read"]
+                badge = f'<i{"" if left else " class=z"}>{compact(left) if left else "✓"}</i>'
+                items.append((name, say("ch_row", a=w.num(c["read"]), b=w.num(c["posts"])),
+                              f'{round(100 * c["read"] / c["posts"])}%', badge, c["read"] / c["posts"]))
+            else:
+                items.append((name, say("ch_row0", b=w.num(c["posts"] or 0)), compact(c["posts"] or 0), "", None))
+        parts.append(rows(x["ch_list"], x["ch_list_sub"], items))
+        extra = []
+        if ch["read"]:
+            extra.append(("📚", say("ch_day", k=w.num(max(1, round(ch["read"] / s["span_days"]))))))
+            if ch["posts"] > ch["read"]:
+                extra.append(("🔔", say("ch_unread", k=compact(ch["posts"] - ch["read"]))))
+        parts.append(chips(extra))
+
+    elif kind == "calls":
+        ca = s["calls"]
+        icon, status = "☎️", say("st_calls", ca["count"])
+        pin = f'☎️ <b>{esc(w.span(ca["longest_sec"]))}</b>, {esc(x["pin_calls"])}'
+        foot = "".join(pill(e, say(key, k=w.num(ca[field]))) for e, key, field in
+                       (("↙️", "ca_in", "incoming"), ("↗️", "ca_out", "outgoing"), ("📵", "ca_missed", "missed"))
+                       if ca[field])
+        parts.append(hero("out", x["ca_lbl"], w.span(ca["seconds"]),
+                          say("ca_sub", ca["count"], dur=w.span(ca["seconds"] // max(1, ca["count"]))), foot))
+        when = w.day(ca["longest_day"]) if ca["longest_day"] else ""
+        who = ca["longest_with"] if not private else None
+        text = say("ca_long_with", dur=w.span(ca["longest_sec"]), name=who, date=when) if who and who != "Call" \
+            else say("ca_long_solo", dur=w.span(ca["longest_sec"]), date=when)
+        parts.append(note("in", "📞", x["ca_long"], text.rstrip(", ")))
+        people = [p for p in ca["people"] if p["name"] != "Call"]
+        if people:
+            most = people[0]["seconds"] or 1
+            parts.append(rows(x["ca_list"], x["ca_list_sub"], [
+                (w.t["kinds"]["person"] + f" {i + 1}" if private else p["name"], say("ca_row", p["count"]),
+                 w.span(p["seconds"], short=True), "", p["seconds"] / most) for i, p in enumerate(people)]))
+        parts.append(tiles([(e, n, x[key]) for e, n, key in (
+            ("📅", compact(ca["days"]), "t_call_days"),
+            ("⏱️", w.span(ca["seconds"] // max(1, ca["count"]), short=True), "t_call_avg"),
+            ("📹", compact(ca["video"]), "t_call_video") if ca["video"] else ("📵", compact(ca["missed"]), "t_call_missed"))
+            if n not in ("0", "")]))
+
+    elif kind == "gifts":
+        got, sent = s["gifts"]["received"], s["gifts"]["sent"]
+        icon, status = "🎁", say("st_gifts", got["count"] + sent["count"])
+        main = got if got["count"] else sent
+        pin = f'🎁 <b>{compact(main["stars"])}{dot}⭐</b> {esc(x["pin_gifts" if got["count"] else "pin_gifts_out"])}'
+        sub = say("gi_sub", k=w.num(main["stars"]))
+        if main["collectibles"]:
+            sub += ", " + say("gi_rare", k=w.num(main["collectibles"]))
+        parts.append(hero("out", x["gi_lbl" if got["count"] else "gi_lbl_out"], w.num(main["count"]), sub,
+                          pill("⭐", compact(main["stars"]))))
+        tiles = []
+        for g in got["list"]:
+            emoji = next(e for floor, e in GIFT_EMOJI if g["stars"] >= floor)
+            who = (x["someone"] if private else g["from"]) or x["someone"]
+            ribbon = f'<span class="rb">{esc(x["gi_tag"])}</span>' if g["collectible"] else ""
+            tiles.append(f'<div class="tile">{ribbon}<div class="e">{emoji}</div><span class="s">⭐ {w.num(g["stars"])}</span>'
+                         f'<small>{esc(who)}</small></div>')
+        if tiles:
+            parts.append('  <div class="grid">' + "".join(tiles) + "</div>")
+        if got["count"] and sent["count"]:
+            to = sent["top"][0] if sent["top"] and not private else None
+            parts.append(note("in", "💝", say("gi_sent", sent["count"]),
+                              say("gi_sent_sub", k=w.num(sent["stars"]), name=to) if to
+                              else say("gi_sent_sub0", k=w.num(sent["stars"]))))
+        extra = []
+        if got["top"] and not private:
+            extra.append(("👑", say("gi_top", name=got["top"][0])))
+        if got["count"] and sent["count"]:
+            extra.append(("✨", say("gi_net", k=w.num(got["stars"] + sent["stars"]))))
+        parts.append(chips(extra))
+
+    elif kind == "bots":
+        bo = s["bots"]
+        icon, status = "🤖", say("st_bots", bo["count"])
+        names = [x["a_bot"] + f" {i + 1}" if private else b["name"] for i, b in enumerate(bo["top"])]
+        pin = f'🤖 <b>{esc(names[0])}</b>, {esc(x["pin_bots"])}' if names else f"🤖 <b>{esc(status)}</b>"
+        foot = "".join(f'<span class="mono">{esc(c)}<em>×{compact(n)}</em></span>' for c, n in bo["commands"])
+        parts.append(hero("out", x["bo_lbl"], w.num(bo["messages"]),
+                          say("bo_sub", bo["count"], p=max(1, round(100 * bo["share"]))), foot))
+        parts.append(note("in", "🤖", x["bo_list"], x["bo_list_sub"]))
+        keys = "".join(f'<span{" class=w" if len(names) % 2 and i == len(names) - 1 else ""}><em>{esc(name)}</em>'
+                       f'<b>{compact(b["sent"])}</b></span>' for i, (name, b) in enumerate(zip(names, bo["top"])))
+        parts.append(f'  <div class="kb">{keys}</div>')
+        if bo["commands"]:
+            most = bo["commands"][0][1]
+            parts.append(rows(x["bo_cmds"], x["bo_cmds_sub"], [
+                (c, say("bo_times", k=w.num(n)), compact(n), "", n / most) for c, n in bo["commands"]]))
+        parts.append(tiles([(e, compact(n), x[key]) for e, n, key in (
+            ("📅", bo["days"], "t_bot_days"), ("⌨️", bo["command_count"], "t_commands"),
+            ("💬", bo["replies"], "t_replies")) if n]))
+
+    else:
+        po, so = s["posts"], s["stories"]
+        icon, status = "📣", say("st_posts", po["count"])
+        best = po["top"]
+        pin = f'📣 <b>{compact(best["views"])}</b> {esc(x["pin_posts"])}' if best else f"📣 <b>{esc(status)}</b>"
+        where = say("po_in", name=best["chat"]) if best and po["channels"] == 1 and not private \
+            else say("po_in_n", po["channels"]) if po["channels"] else ""
+        foot = (pill("❤️", compact(po["reactions"])) if po["reactions"] else "") + \
+            f'<small>{seen(po["views"])}</small>'
+        top_month = max(po["months"]) or 1
+        last = dt.date.fromisoformat(d2).month
+        cap = ('<div class="mon">' + "".join(f'<i{"" if m < last else " class=un"} style="height:{4 + 46 * n / top_month:.0f}px"></i>'
+                                             for m, n in enumerate(po["months"])) + "</div>"
+               + '<div class="monl">' + "".join(f"<span>{c}</span>" for c in w.t["initials"]) + "</div>") \
+            if po["count"] else ""
+        parts.append(hero("in", x["po_lbl"], w.num(po["count"]), where, foot, cap))
+        if po["comments"]:
+            parts.append(f'  <div class="cm"><span>{esc(say("po_comments", po["comments"]))}</span><span>›</span></div>')
+        if best:
+            when = w.day(best["date"]) if best["date"] else ""
+            text = say("po_best_sub", k=w.num(best["views"]), r=w.num(best["reactions"]), date=when) if best["reactions"] \
+                else say("po_best_sub0", k=w.num(best["views"]), date=when)
+            parts.append(note("in", "🏆", x["po_best"], text.rstrip(", ")))
+        parts.append(tiles([(e, compact(n), x[key]) for e, n, key in (
+            ("👀", po["views"], "t_views"), ("📈", po["views"] // max(1, po["count"]), "t_avg"),
+            ("❤️", po["reactions"], "t_reactions"), ("↪️", po["forwards"], "t_shares"),
+            ("📸", so["count"], "t_stories"), ("✨", so["views"], "t_story_views")) if n]))
+
+    title = x[kind].format(year=year)
+    line = f"{esc(handle)}, <b>{esc(status)}</b>" if handle else f"<b>{esc(status)}</b>"
+    return _shell(w, theme, title, icon, line, pin, "\n".join(p for p in parts if p), credit, " x")
 
 
 # --------------------------------------------------------------------------- png
@@ -1048,6 +1652,8 @@ def to_png(html_path, png_path, scale=1.5):
         try:
             subprocess.run(
                 [exe, "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
+                 "--disable-background-networking", "--disable-component-update", "--disable-sync",
+                 "--no-first-run", "--disable-default-apps", "--disable-extensions",
                  f"--force-device-scale-factor={scale}", f"--window-size={W},{H}",
                  "--virtual-time-budget=4000", f"--screenshot={Path(png_path).resolve()}", url],
                 check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1120,6 +1726,20 @@ def _find(value, keys):
     return None
 
 
+def _first(value, test):
+    """First dict for which test(dict) holds, searching dicts and lists depth first."""
+    if isinstance(value, dict):
+        if test(value):
+            return value
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            found = _first(item, test) if isinstance(item, (dict, list)) else None
+            if found is not None:
+                return found
+    return None
+
+
 def probe():
     """Call each tool a no-export collection needs once, and print the shape of what comes back."""
     out = {}
@@ -1135,7 +1755,8 @@ def probe():
 
     today = dt.date.today()
     me = _find(step("my_profile", "my_profile"), ("id", "user_id", "username"))
-    chat = _find(step("list_chats", "list_chats", limit=5), ("id", "chat_id"))
+    chats = step("list_chats", "list_chats", limit=100)
+    chat = _find(chats, ("id", "chat_id"))
     if chat is not None:
         mine = {"from": me} if me is not None else {}
         step("message_counts", "message_counts", chat=chat, since=f"{today.year}-01-01", **mine)
@@ -1146,8 +1767,703 @@ def probe():
     step("read_messages me", "read_messages", chat="me", limit=5)
     step("recent_calls", "recent_calls", limit=3)
     step("profile_photo", "profile_photo")
+    # the rest of Telegram: a channel the user follows, their stories, gifts and Stars spent on gifts
+    channel = _first(chats, lambda c: "channel" in str(c.get("type") or c.get("kind") or "").lower())
+    channel = _find(channel, ("id", "chat_id")) if channel else None
+    if channel is not None:
+        step("message_counts channel", "message_counts", chat=channel, since=f"{today.year}-01-01",
+             until=f"{today.year + 1}-01-01")
+        step("read_messages channel", "read_messages", chat=channel, limit=3)
+        step("read_messages channel before the year", "read_messages", chat=channel,
+             date=f"{today.year - 1}-12-31", limit=1)
+        step("admin_log channel", "admin_log", chat=channel, limit=1)
+    step("list_folders", "list_folders")
+    step("story_archive", "story_archive", limit=3)
+    step("profile_gifts", "profile_gifts", limit=3)
+    step("stars_history outgoing", "stars_history", direction="outgoing", from_date=f"{today.year}-01-01", limit=5)
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0
+
+
+# --------------------------------------------------------------------------- collecting in dictator
+#
+# `tg-wrapped collect` gathers the year through Dictator's own Telegram tools and writes the rows
+# this script counts. It runs inside the VM, so message text goes from Telegram to a file and never
+# passes through the model. The tools' results are read by key name, with several spellings tried
+# for each, because their exact shape is not published.
+
+def _get(d, *keys):
+    if isinstance(d, dict):
+        for k in keys:
+            if d.get(k) not in (None, "", [], {}):
+                return d[k]
+    return None
+
+
+def _records(result, *prefer):
+    """The list of records inside a tool result, whatever it is wrapped in."""
+    if isinstance(result, list):
+        return [r for r in result if isinstance(r, dict)]
+    if isinstance(result, dict):
+        for key in prefer:
+            if isinstance(result.get(key), list):
+                return [r for r in result[key] if isinstance(r, dict)]
+        lists = [v for v in result.values() if isinstance(v, list) and v and isinstance(v[0], dict)]
+        if lists:
+            return max(lists, key=len)
+        for value in result.values():
+            found = _records(value, *prefer) if isinstance(value, dict) else []
+            if found:
+                return found
+    return []
+
+
+def _int(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, dict):
+        return _int(_get(value, "count", "total", "value", "messages", "amount"))
+    text = str(value).strip().replace(",", "").replace(" ", "").replace(" ", "")
+    if re.fullmatch(r"-?\d+(\.\d+)?", text):
+        return int(float(text))
+    clock_like = re.fullmatch(r"(?:(\d+):)?(\d{1,2}):(\d\d)", text)           # 1:02:03 or 4:05
+    if clock_like:
+        h, m, sec = (int(x or 0) for x in clock_like.groups())
+        return h * 3600 + m * 60 + sec
+    return None
+
+
+def _zone(name):
+    if not name:
+        return None
+    fixed = re.fullmatch(r"(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d\d))?", name.strip())
+    if fixed:
+        sign = 1 if fixed.group(1) == "+" else -1
+        return dt.timezone(sign * dt.timedelta(hours=int(fixed.group(2)), minutes=int(fixed.group(3) or 0)))
+    try:
+        import zoneinfo
+        return zoneinfo.ZoneInfo(name.strip())
+    except Exception:
+        raise SystemExit(f"Unknown time zone {name!r}. Use a name like Europe/London or an offset like +03:00.")
+
+
+def _local(value, tz=None):
+    """A tool's date (ISO text or unix seconds) as local wall-clock time."""
+    if value in (None, ""):
+        return None
+    try:
+        if isinstance(value, (int, float)) or re.fullmatch(r"\d{9,13}", str(value).strip()):
+            n = float(value)
+            when = dt.datetime.fromtimestamp(n / 1000 if n > 1e11 else n, dt.timezone.utc)
+        else:
+            text = str(value).strip().replace("Z", "+00:00").replace(" ", "T", 1)
+            text = re.sub(r"\.\d+", "", text)
+            text = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", text)
+            when = dt.datetime.fromisoformat(text)
+    except (ValueError, OverflowError, OSError):
+        return None
+    if when.tzinfo is None:
+        return when
+    if tz is not None:
+        when = when.astimezone(tz)
+    elif not when.utcoffset():                           # UTC: show it in the machine's zone
+        when = when.astimezone()
+    return when.replace(tzinfo=None)                     # an offset of its own: already local
+
+
+def _chat_kind(chat, me):
+    t = str(_get(chat, "type", "kind", "chat_type") or "").lower()
+    if str(_get(chat, "id", "chat_id")) in me or "saved" in t or t in ("self", "me"):
+        return "saved"
+    if "channel" in t or "broadcast" in t:
+        return "channel"
+    if "bot" in t:
+        return "bot"
+    if any(word in t for word in ("group", "forum", "communit")):
+        return "group"
+    return "person" if any(word in t for word in ("user", "person", "private", "contact", "direct", "dm")) else "group"
+
+
+_MEDIA = (("voice", "voice_message"), ("round", "video_message"), ("video_note", "video_message"),
+          ("video note", "video_message"), ("video message", "video_message"), ("sticker", "sticker"),
+          ("gif", "animation"), ("animation", "animation"), ("photo", "photo"), ("image", "photo"),
+          ("video", "video_file"), ("poll", "poll"), ("audio", "file"), ("music", "file"), ("file", "file"),
+          ("document", "file"))
+
+
+def _media(msg):
+    media = _get(msg, "media", "attachment", "attachments", "content")
+    if isinstance(media, list):
+        media = media[0] if media else None
+    info = media if isinstance(media, dict) else {}
+    label = _get(info, "type", "kind", "media_type") or (media if isinstance(media, str) else None) \
+        or _get(msg, "media_type", "type", "kind") or ""
+    label = str(label).lower()
+    kind = next((name for word, name in _MEDIA if word in label), None)
+    seconds = _int(_get(info, "duration", "seconds", "length") or _get(msg, "duration"))
+    if seconds is None and isinstance(media, str):
+        stamp = re.search(r"\b(?:\d+:)?\d{1,2}:\d\d\b", media)
+        seconds = _int(stamp.group(0)) if stamp else None
+    emoji = _get(info, "emoji", "sticker_emoji", "alt") or _get(msg, "sticker_emoji")
+    if not emoji and kind == "sticker" and isinstance(media, str):
+        found = EMOJI.findall(media)
+        emoji = found[0] if found else None
+    return kind, seconds or 0, emoji
+
+
+def _reactions(msg):
+    rx = _get(msg, "reactions")
+    if isinstance(rx, dict):
+        rx = _records(rx, "reactions", "items") or [{"emoji": k, "count": v} for k, v in rx.items()
+                                                    if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    out = []
+    for r in rx if isinstance(rx, list) else []:
+        if isinstance(r, dict):
+            emoji = _get(r, "emoji", "reaction", "emoticon", "value")
+            out.append({"emoji": emoji if isinstance(emoji, str) else None,
+                        "count": max(1, _int(_get(r, "count", "total", "n")) or 1),
+                        "mine": bool(_get(r, "mine", "chosen", "from_me", "by_me", "is_chosen", "you"))})
+        elif isinstance(r, str) and r.strip():
+            n = re.search(r"\d+", r)
+            out.append({"emoji": (EMOJI.findall(r) or [None])[0], "count": int(n.group(0)) if n else 1, "mine": False})
+    return out
+
+
+def _from_me(msg, me):
+    flag = _get(msg, "from_me", "out", "outgoing", "is_outgoing", "is_out", "mine")
+    if isinstance(flag, bool):
+        return flag
+    sender = _get(msg, "sender", "from", "author", "sender_id", "from_id", "user")
+    if isinstance(sender, dict):
+        if isinstance(sender.get("me"), bool):
+            return sender["me"]
+        sender = _get(sender, "id", "user_id", "username", "name")
+    return sender is not None and str(sender).lstrip("@") in me
+
+
+def _who(record):
+    who = _get(record, "name", "title", "with", "user", "peer", "contact", "sender", "from", "counterparty", "chat")
+    if isinstance(who, dict):
+        who = _get(who, "name", "title", "first_name", "username")
+    return str(who) if who not in (None, "") else ""
+
+
+class Collector:
+    """One resumable pass over the year. Everything it learns is cached per chat, so a run that hits
+    its time limit loses nothing and the next run carries on."""
+
+    def __init__(self, year, out, tz=None, minutes=2.5, coverage=0.8, max_messages=60000, say=None):
+        import time
+        self.year, self.tz = year, tz
+        self.out = Path(out).expanduser()
+        self.cache = self.out.parent / ".collect" / str(year)
+        self.cache.mkdir(parents=True, exist_ok=True)
+        self.clock, self.deadline = time.monotonic, time.monotonic() + minutes * 60
+        self.coverage, self.max_messages = coverage, max_messages
+        self.warnings, self.shapes, self.calls_made = [], {}, 0
+        self.say = say or (lambda text: print(text, file=sys.stderr, flush=True))
+        today = dt.date.today()
+        self.last_day = min(today, dt.date(year, 12, 31)).isoformat()
+        self.since, self.until = f"{year}-01-01", f"{year + 1}-01-01"
+
+    # -- plumbing
+    def left(self):
+        return self.clock() < self.deadline
+
+    def call(self, tool, **arguments):
+        self.calls_made += 1
+        try:
+            result = harness(tool, arguments, timeout=75)
+        except Exception as error:
+            self.shapes.setdefault(tool + " error", str(error)[:160])
+            return None
+        self.shapes.setdefault(tool + (" by " + arguments["by"] if arguments.get("by") else ""), _shape(result))
+        return result
+
+    def when(self, value):
+        text = str(value).strip()
+        if isinstance(value, (int, float)) or text.isdigit() or text.endswith(("Z", "+00:00", "+0000")):
+            if not getattr(self, "utc_source", False):   # times arrive in UTC, not in the user's zone
+                self.utc_source = True
+                self.save("utc.json", True)
+        return _local(value, self.tz)
+
+    def shift(self, talk, counts, done_ids):
+        """Hours to add to UTC times so they match the user's days.
+
+        message_counts counts by the user's local days. Sliding the messages read from the biggest
+        chats until their days line up with those counts gives the user's offset, per month so that
+        summer time is followed, without asking anyone for a time zone."""
+        if self.tz is not None or not (getattr(self, "utc_source", False) or self.load("utc.json")):
+            return {}
+        stamps, tally = [], collections.Counter()
+        for chat in sorted(talk, key=lambda c: -((counts.get(str(c["id"])) or {}).get("sent") or 0)):
+            known = counts.get(str(chat["id"])) or {}
+            path = self.cache / f"full_{chat['id']}.jsonl"
+            if chat["id"] not in done_ids or not known.get("days") or not path.exists():
+                continue
+            for line in path.read_text(encoding="utf-8").splitlines():
+                row = json.loads(line)
+                if row["from_me"]:
+                    stamps.append((chat["id"], dt.datetime.fromisoformat(row["date"])))
+            for day, n in known["days"].items():
+                tally[(chat["id"], day)] += n
+            if len(stamps) > 20000:
+                break
+
+        def fits(pairs, days):
+            """Every offset, in half hours, that explains the day counts as well as the best one does."""
+            scores = {}
+            for half in range(-24, 29):
+                seen = collections.Counter((cid, (t + dt.timedelta(minutes=30 * half)).date().isoformat()) for cid, t in pairs)
+                scores[half] = sum(abs(seen[k] - days[k]) for k in set(seen) | set(days))
+            low = min(scores.values())
+            return [half for half in scores if scores[half] == low]
+
+        if len(stamps) < 50:
+            return {}
+        found = fits(stamps, tally)
+        whole = [half for half in found if half % 2 == 0] or found
+        overall = min(whole, key=lambda half: (abs(half - (found[0] + found[-1]) / 2), abs(half)))
+        hours = {"all": overall / 2}
+        for month in range(1, 13):                       # summer time: a month may sit an hour off the rest
+            pairs = [(cid, t) for cid, t in stamps if (t + dt.timedelta(hours=overall / 2)).month == month]
+            days = collections.Counter({k: n for k, n in tally.items() if int(k[1][5:7]) == month})
+            if len(pairs) < 150:
+                continue
+            near = [half for half in fits(pairs, days) if abs(half - overall) <= 2]
+            if near and overall not in near:
+                near = [half for half in near if half % 2 == 0] or near
+                hours[month] = min(near, key=lambda half: abs(half - overall)) / 2
+        return hours
+
+    def warn(self, text):
+        if text not in self.warnings:
+            self.warnings.append(text)
+
+    def load(self, name):
+        path = self.cache / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    def save(self, name, value):
+        (self.cache / name).write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+
+    # -- who and where
+    def profile(self):
+        got = self.load("profile.json")
+        if got:
+            return got
+        mine = self.call("my_profile")
+        if not isinstance(mine, dict):
+            raise SystemExit("Dictator's Telegram tools did not answer (" + str(self.shapes.get("my_profile error"))
+                             + "). This command runs inside Dictator's VM, with Telegram connected.")
+        user = mine.get("user") if isinstance(mine.get("user"), dict) else mine
+        name = " ".join(str(x) for x in (_get(user, "first_name"), _get(user, "last_name")) if x) or _get(user, "name")
+        got = {"id": _get(user, "id", "user_id"), "username": str(_get(user, "username") or "").lstrip("@"),
+               "name": name or "", "avatar": None}
+        photo = self.call("profile_photo")
+        path = _first_path(photo)
+        if path:
+            got["avatar"] = path
+        self.save("profile.json", got)
+        return got
+
+    def chats(self, me):
+        got = self.load("chats.json")
+        if got:
+            return got
+        found = {}
+        lists = [self.call("list_chats", limit=100), self.call("list_chats", limit=100, archived=True)]
+        for folder in _records(self.call("list_folders"), "folders"):
+            ref = _get(folder, "id", "title", "name")
+            if ref is not None:
+                lists.append(self.call("list_chats", limit=100, folder=str(ref)))
+        for listing in lists:
+            for chat in _records(listing, "chats", "items"):
+                cid = _get(chat, "id", "chat_id")
+                if cid is None or str(cid) in found:
+                    continue
+                found[str(cid)] = {"id": cid, "title": str(_get(chat, "title", "name") or "Unknown"),
+                                   "kind": _chat_kind(chat, me), "unread": _int(_get(chat, "unread", "unread_count")) or 0}
+        if not found:
+            raise SystemExit("list_chats returned no chats. Run `tg-wrapped probe` to see what the tools return, "
+                             "then follow references/collect.md by hand.")
+        got = list(found.values())
+        self.save("chats.json", got)
+        return got
+
+    # -- counting without reading
+    def total(self, **arguments):
+        result = self.call("message_counts", **arguments)
+        if result is None:
+            return None
+        return _int(result) if not isinstance(result, dict) else _int(_get(result, "count", "total", "matches", "messages"))
+
+    def by_period(self, by, **arguments):
+        result = self.call("message_counts", by=by, **arguments)
+        out = {}
+        for rec in _records(result, "periods", "days", "months", "counts", "buckets", "by_" + by):
+            day = _get(rec, "date", "day", "period", "start", "since", "from", "month")
+            n = _int(_get(rec, "count", "total", "messages"))
+            if day is not None and n:
+                out[str(day)[:10]] = out.get(str(day)[:10], 0) + n
+        if not out and isinstance(result, dict):          # {"2026-03-01": 12, ...}, possibly one level down
+            for value in [result] + [v for v in result.values() if isinstance(v, dict)]:
+                for key, n in value.items():
+                    if re.match(r"\d{4}-\d\d", str(key)) and _int(n):
+                        out[str(key)[:10]] = _int(n)
+        return out
+
+    def count_chat(self, chat, me_ref):
+        """Day-by-day tallies of what the user sent in one chat, plus how much the others sent."""
+        name = f"count_{chat['id']}.json"
+        got = self.load(name)
+        if got is not None:
+            return got
+        mine = self.total(chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
+        got = {"sent": mine, "days": {}, "others": None}
+        if mine:
+            months = self.by_period("month", chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
+            busy = sorted({key[:7] for key in months}) or [f"{self.year}-{m:02d}" for m in range(1, 13)]
+            for month in busy:
+                if month + "-01" > self.last_day:
+                    continue
+                y, m = int(month[:4]), int(month[5:7])
+                end = f"{y + (m == 12)}-{m % 12 + 1:02d}-01"
+                got["days"].update(self.by_period("day", chat=chat["id"], since=month + "-01", until=end,
+                                                  **{"from": me_ref}))
+            got["days"] = {day: n for day, n in got["days"].items() if day[:4] == str(self.year)}
+            if chat["kind"] in ("person", "bot"):
+                got["others"] = self.total(chat=chat["id"], since=self.since, until=self.until, **{"from": chat["id"]})
+            elif chat["kind"] == "group":
+                everyone = self.total(chat=chat["id"], since=self.since, until=self.until)
+                if everyone is not None:                 # only supergroups answer, and their ids run in order
+                    span = self.id_span(chat["id"])
+                    everyone = min(everyone, span) if span else everyone
+                    got["others"] = max(0, everyone - mine)
+        if mine == 0 or (mine and got["days"]):          # an answer that failed is asked again next run
+            self.save(name, got)
+        return got
+
+    def newest_id(self, chat_id, day):
+        msgs = _records(self.call("read_messages", chat=chat_id, date=day, limit=1), "messages", "items")
+        return max((_int(_get(m, "id", "message_id")) or 0 for m in msgs), default=None)
+
+    def id_span(self, chat_id):
+        """How many message ids a channel or supergroup handed out this year: an upper bound on its posts."""
+        last = self.newest_id(chat_id, self.last_day)
+        return max(0, last - (self.newest_id(chat_id, f"{self.year - 1}-12-31") or 0)) if last else None
+
+    # -- reading a chat in full
+    def pages(self, chat_id, limit=None, before=None):
+        """Messages of the year, newest page first, as (page, cursor): page is a list of (when, message)
+        and cursor is where the next page starts. When time runs out it yields (None, cursor) and stops."""
+        arguments = {"chat": chat_id, "limit": 100, "before": before} if before else \
+            {"chat": chat_id, "limit": 100, "date": self.last_day}
+        seen, n = set(), 0
+        while True:
+            if not self.left():
+                yield None, arguments.get("before")
+                return
+            result = self.call("read_messages", **arguments)
+            msgs = _records(result, "messages", "items")
+            ids = [_int(_get(m, "id", "message_id")) for m in msgs]
+            fresh = [(m, i) for m, i in zip(msgs, ids) if i is None or i not in seen]
+            if not fresh:
+                return
+            seen.update(i for i in ids if i is not None)
+            page, oldest = [], None
+            for m, _i in fresh:
+                when = self.when(_get(m, "date", "time", "timestamp", "sent_at"))
+                if when is None:
+                    continue
+                oldest = when if oldest is None or when < oldest else oldest
+                if when.year == self.year:
+                    page.append((when, m))
+            n += len(page)
+            before = _get(result, "next_before") if isinstance(result, dict) else None
+            known = [i for i in ids if i is not None]
+            before = before if before is not None else (min(known) if known else None)
+            yield page, before
+            if before is None or oldest is None or oldest.year < self.year or (limit and n >= limit):
+                return
+            arguments = {"chat": chat_id, "limit": 100, "before": before}
+
+    def read_chat(self, chat, me):
+        """Every message of the year in one chat as rows; False if time ran out first.
+
+        A chat too long for one run is kept as far as it got and picked up from there next time."""
+        state = self.load(f"part_{chat['id']}.json") or {}
+        part = self.cache / f"part_{chat['id']}.jsonl"
+        rows = [json.loads(line) for line in part.read_text(encoding="utf-8").splitlines()] \
+            if state.get("before") and part.exists() else []
+        for page, cursor in self.pages(chat["id"], before=state.get("before") if rows else None):
+            if page is None:
+                part.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+                self.save(f"part_{chat['id']}.json", {"before": cursor})
+                return False
+            for when, m in page:
+                if _get(m, "service", "action", "is_service"):
+                    continue
+                kind, seconds, emoji = _media(m)
+                row = {"date": when.isoformat(timespec="seconds"), "chat": chat["title"], "chat_id": chat["id"],
+                       "chat_type": chat["kind"], "from_me": _from_me(m, me)}
+                text = _get(m, "text", "caption", "message")
+                if isinstance(text, str):
+                    row["text"] = text
+                if kind:
+                    row["media"] = kind
+                if seconds:
+                    row["duration"] = seconds
+                if emoji:
+                    row["sticker_emoji"] = emoji
+                for key, names in (("forwarded", ("forwarded", "forward", "forwarded_from", "forward_from", "fwd_from")),
+                                   ("edited", ("edited", "edit_date", "edited_at")),
+                                   ("reply", ("reply_to", "reply", "reply_to_message_id", "replies_to"))):
+                    if _get(m, *names):
+                        row[key] = True
+                rx = _reactions(m)
+                if rx:
+                    row["reactions"] = rx
+                rows.append(row)
+        rows.sort(key=lambda r: r["date"])
+        path = self.cache / f"full_{chat['id']}.jsonl"
+        path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        for name in (part, self.cache / f"part_{chat['id']}.json"):
+            if name.exists():
+                name.unlink()
+        return True
+
+    # -- the rest of Telegram
+    def small_extras(self):
+        if self.load("extras.json") is not None:
+            return
+        rows = []
+        calls = self.call("recent_calls", limit=100) or self.call("recent_calls")
+        for c in _records(calls, "calls", "items"):
+            when = self.when(_get(c, "date", "time", "timestamp", "started_at"))
+            seconds = _int(_get(c, "duration", "seconds", "duration_seconds", "length")) or 0
+            words = " ".join(str(v) for v in c.values() if isinstance(v, (str, bool, int))).lower()
+            words += " " + " ".join(k for k, v in c.items() if v is True)
+            if when and when.year == self.year:
+                row = {"date": when.isoformat(timespec="seconds"), "chat": _who(c) or "Call", "chat_type": "person",
+                       "call_duration": seconds, "video": "video" in words}
+                if "outgoing" in words or "incoming" in words:
+                    row["direction"] = "out" if "outgoing" in words else "in"
+                if not seconds:
+                    row["missed"] = "missed" in words or "busy" in words
+                    if not row["missed"]:
+                        continue
+                rows.append(row)
+        for g in _records(self.call("profile_gifts", limit=50), "gifts", "items"):
+            when = self.when(_get(g, "date", "time", "received_at"))
+            if when and when.year == self.year:
+                label = " ".join(str(_get(g, key) or "") for key in ("type", "kind", "link")).lower()
+                rows.append({"gift": "received", "date": when.date().isoformat(),
+                             "stars": _int(_get(g, "stars", "stars_value", "value", "price", "star_count")) or 0,
+                             "from": _who({k: g.get(k) for k in ("sender", "from", "user")}),
+                             "collectible": bool(_get(g, "collectible", "unique", "nft")) or "collectible" in label
+                             or "unique" in label or "t.me/nft" in label})
+        offset = 0
+        for _page in range(30):
+            page = self.call("stars_history", direction="outgoing", from_date=self.since,
+                             until_date=f"{self.year}-12-31", limit=100, offset=offset)
+            for t in _records(page, "transactions", "items"):
+                when = self.when(_get(t, "date", "time"))
+                if when and when.year == self.year and "gift" in str(_get(t, "kind", "type") or "").lower():
+                    rows.append({"gift": "sent", "date": when.date().isoformat(),
+                                 "stars": abs(_int(_get(t, "amount", "stars")) or 0), "to": _who(t)})
+            offset = _get(page, "next_offset") if isinstance(page, dict) else None
+            if not offset or not _get(page, "more"):
+                break
+        for st in _records(self.call("story_archive", limit=100), "stories", "items"):
+            when = self.when(_get(st, "date", "time", "posted_at"))
+            if when and when.year == self.year:
+                rows.append({"story": True, "date": when.date().isoformat(), "views": _int(_get(st, "views")) or 0,
+                             "reactions": _int(_get(st, "reactions")) or 0})
+        self.save("extras.json", rows)
+
+    def channel(self, chat):
+        """A followed channel: posts this year and how many are still unread. An own channel: its posts."""
+        name = f"channel_{chat['id']}.json"
+        if self.load(name) is not None:
+            return True
+        if self.call("admin_log", chat=chat["id"], limit=1) is not None:          # the user runs this channel
+            rows = []
+            for page, _cursor in self.pages(chat["id"], limit=3000):
+                if page is None:
+                    return False
+                for when, m in page:
+                    if _get(m, "service", "action", "is_service"):
+                        continue
+                    rows.append({"post": chat["title"], "date": when.isoformat(timespec="seconds"),
+                                 "views": _int(_get(m, "views")) or 0, "forwards": _int(_get(m, "forwards", "shares")) or 0,
+                                 "comments": _int(_get(m, "comments", "comment_count", "replies")) or 0,
+                                 "reactions": sum(r["count"] for r in _reactions(m))})
+            self.save(name, rows)
+            return True
+
+        row = {"channel": chat["title"], "unread": chat["unread"]}
+        span = self.id_span(chat["id"])
+        if span is not None:
+            counted = self.total(chat=chat["id"], since=self.since, until=self.until) if span else 0
+            row["posts"] = min(span, counted) if counted is not None else span
+        self.save(name, [row])
+        return True
+
+    # -- the whole run
+    def run(self):
+        me_info = self.profile()
+        me = {str(x).lstrip("@") for x in (me_info["id"], me_info["username"], me_info["name"], "me") if x}
+        me_ref = me_info["id"] if me_info["id"] is not None else (me_info["username"] or "me")
+        chats = self.chats(me)
+        talk = [c for c in chats if c["kind"] != "channel"]
+        channels = [c for c in chats if c["kind"] == "channel"]
+        self.say(f"{len(chats)} chats, {len(channels)} of them channels")
+
+        todo = {"counting": 0, "channels": 0, "reading": 0}
+        counts = {}
+        for chat in talk:                                # 1. exact day counts, no text read
+            if not self.left():
+                todo["counting"] += 1
+                continue
+            counts[str(chat["id"])] = self.count_chat(chat, me_ref)
+        if self.left():
+            self.small_extras()                          # 2. calls, gifts, stories
+        for chat in channels:                            # 3. channels read, own posts
+            if not self.left() or not self.channel(chat):
+                todo["channels"] += 1
+
+        # 4. full reads, biggest chats first, until enough of the year is covered
+        sized = sorted(talk, key=lambda c: -((counts.get(str(c["id"])) or {}).get("sent") or 0))
+        unknown = [c for c in talk if str(c["id"]) in counts and counts[str(c["id"])]["sent"] is None]
+        sent_total = sum((c.get("sent") or 0) for c in counts.values())
+        done_ids = {c["id"] for c in talk if (self.cache / f"full_{c['id']}.jsonl").exists()}
+
+        def covered():
+            return sum((counts.get(str(i)) or {}).get("sent") or 0 for i in done_ids)
+
+        read_rows = 0
+        for chat in unknown + [c for c in sized if c not in unknown]:
+            known = counts.get(str(chat["id"]))
+            if chat["id"] in done_ids or known is None or known["sent"] == 0:
+                continue
+            enough = sent_total and covered() >= self.coverage * sent_total
+            if enough and known["sent"] is not None or read_rows >= self.max_messages:
+                break
+            if not self.left() or not self.read_chat(chat, me):
+                todo["reading"] += 1
+                break
+            done_ids.add(chat["id"])
+            read_rows += (known["sent"] or 0) + (known["others"] or 0)
+            self.say(f"read {chat['kind']} chat {len(done_ids)}: {covered()} of {sent_total} messages covered")
+
+        return self.assemble(me_info, talk, channels, counts, done_ids, todo)
+
+    def assemble(self, me_info, talk, channels, counts, done_ids, todo):
+        lines, sent, detailed = [], 0, 0
+        hours = self.shift(talk, counts, done_ids)
+        moved = bool(hours) and any(hours.values())
+
+        def local(text):
+            """Rows written in UTC, moved to the user's clock."""
+            if not moved:
+                return text if text.endswith("\n") or not text else text + "\n"
+            out = []
+            for line in text.splitlines():
+                row = json.loads(line)
+                if "T" in str(row.get("date")):
+                    t = dt.datetime.fromisoformat(row["date"])
+                    t += dt.timedelta(hours=hours.get((t + dt.timedelta(hours=hours["all"])).month, hours["all"]))
+                    row["date"] = t.isoformat(timespec="seconds")
+                out.append(json.dumps(row, ensure_ascii=False))
+            return "\n".join(out) + "\n" if out else ""
+        for chat in talk:
+            known = counts.get(str(chat["id"]))
+            full = self.cache / f"full_{chat['id']}.jsonl"
+            if chat["id"] in done_ids and full.exists():
+                text = local(full.read_text(encoding="utf-8"))
+                lines.append(text)
+                mine = text.count('"from_me": true')
+                sent += mine
+                detailed += mine
+                continue
+            if not known or not known["sent"]:
+                if known and known["sent"] is None:
+                    self.warn("message_counts gave no number for some chats; they are left out until they are read")
+                continue
+            base = {"chat": chat["title"], "chat_id": chat["id"], "chat_type": chat["kind"]}
+            if known["days"]:
+                for day, n in sorted(known["days"].items()):
+                    lines.append(json.dumps(dict(base, date=day, from_me=True, count=n), ensure_ascii=False) + "\n")
+                sent += sum(known["days"].values())
+            else:
+                self.warn("no day-by-day counts for some chats; their messages are left out until they are read")
+                continue
+            if known["others"]:
+                first = min(known["days"])
+                lines.append(json.dumps(dict(base, date=first, from_me=False, count=known["others"]),
+                                        ensure_ascii=False) + "\n")
+        for row in self.load("extras.json") or []:
+            lines.append(local(json.dumps(row, ensure_ascii=False)))
+        posts = followed = 0
+        for chat in channels:
+            for row in self.load(f"channel_{chat['id']}.json") or []:
+                lines.append(local(json.dumps(row, ensure_ascii=False)))
+                posts += "post" in row
+                followed += "channel" in row
+        self.out.write_text("".join(lines), encoding="utf-8")
+        (self.out.parent / "profile.json").write_text(json.dumps(me_info, ensure_ascii=False), encoding="utf-8")
+        (self.out.parent / "shapes.json").write_text(json.dumps(self.shapes, ensure_ascii=False, indent=1), encoding="utf-8")
+        done = not any(todo.values())
+        report = {"out": str(self.out), "done": done, "year": self.year, "chats": len(talk), "messages": sent,
+                  "detail_coverage": round(detailed / sent, 4) if sent else 0, "channels": followed, "own_posts": posts,
+                  "handle": "@" + me_info["username"] if me_info["username"] else "", "avatar": me_info["avatar"],
+                  "tool_calls": self.calls_made, "warnings": self.warnings}
+        if hours:
+            report["utc_offset_hours"] = hours["all"]
+        if not done:
+            report["left"] = {k: v for k, v in todo.items() if v}
+            report["next"] = "Run the same command again; it continues where it stopped."
+        if not sent:
+            report["next"] = ("Nothing was counted. Look at shapes.json beside the output for what the tools "
+                              "returned, then follow references/collect.md by hand.")
+        return report
+
+
+def _first_path(value):
+    """A path to an existing image file anywhere in a tool result."""
+    if isinstance(value, str):
+        return value if value.lower().endswith((".jpg", ".jpeg", ".png", ".webp")) and os.path.isfile(value) else None
+    for item in (value.values() if isinstance(value, dict) else value if isinstance(value, list) else []):
+        found = _first_path(item)
+        if found:
+            return found
+    return None
+
+
+def collect(argv):
+    ap = argparse.ArgumentParser(prog="tg-wrapped collect",
+                                 description="Collect a year from Dictator's Telegram tools into messages.jsonl.")
+    ap.add_argument("--year", type=int, default=None, help="default: this year (last year when run in January)")
+    ap.add_argument("--out", default="~/tg-wrapped/messages.jsonl")
+    ap.add_argument("--tz", help="the user's time zone, e.g. Europe/London or +03:00; default: this machine's")
+    ap.add_argument("--minutes", type=float, default=2.5, help="stop after this long; run again to continue")
+    ap.add_argument("--coverage", type=float, default=0.8, help="share of sent messages to read in full")
+    ap.add_argument("--fresh", action="store_true", help="forget what earlier runs collected")
+    a = ap.parse_args(argv)
+    today = dt.date.today()
+    year = a.year or (today.year - 1 if today.month == 1 else today.year)
+    out = Path(a.out).expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if a.fresh:
+        import shutil
+        shutil.rmtree(out.parent / ".collect" / str(year), ignore_errors=True)
+    report = Collector(year, out, _zone(a.tz), a.minutes, a.coverage).run()
+    print(json.dumps(report, ensure_ascii=False))
+    return 0 if report["messages"] else 1
 
 
 # --------------------------------------------------------------------------- cli
@@ -1156,11 +2472,14 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["probe"]:
         return probe()
+    if argv[:1] == ["collect"]:
+        return collect(argv[1:])
     if argv[:1] == ["call"]:                             # tg-wrapped call message_counts '{"chat": "me"}'
         print(json.dumps(harness(argv[1], json.loads(argv[2]) if len(argv) > 2 else {}), ensure_ascii=False))
         return 0
     ap = argparse.ArgumentParser(description="A year of your Telegram on one card.")
-    ap.add_argument("input", help="Telegram Desktop export (result.json, its folder, or a .zip of it), or a .jsonl dump")
+    ap.add_argument("input", nargs="+", help="Telegram Desktop export (result.json, its folder, or a .zip of it) "
+                    "and/or .jsonl rows; several files are counted together")
     ap.add_argument("--year", type=int, help="default: the latest year in the data")
     ap.add_argument("--handle", help="shown in the header; default: your username from the export")
     ap.add_argument("--avatar", help="square photo; default: your profile picture from the export")
@@ -1172,11 +2491,18 @@ def main(argv=None):
     ap.add_argument("--out", default="wrapped.html")
     ap.add_argument("--png", nargs="?", const=True, help="also write a PNG (optionally: its path)")
     ap.add_argument("--scale", type=float, default=1.5, help="PNG pixel ratio; 1.5 gives 1080x1920")
+    ap.add_argument("--cards", choices=("all", "basic"), default="all",
+                    help="all: also draw the channels, calls, gifts, bots and posts cards when there is data for them")
     ap.add_argument("--version", action="version", version=__version__)
     a = ap.parse_args(argv)
 
-    profile, messages = read(a.input, a.me)
-    s, years = count(messages, a.year)
+    import itertools
+    profile, parts = {"name": None, "username": None, "avatar": None}, []
+    for path in a.input:
+        found, messages = read(path, a.me)
+        profile = {key: profile[key] or found[key] for key in profile}
+        parts.append(messages)
+    s, years = count(itertools.chain.from_iterable(parts), a.year)
 
     handle = a.handle or profile["username"] or ""
     if handle and not handle.startswith("@") and " " not in handle:
@@ -1195,13 +2521,24 @@ def main(argv=None):
     s["persona"].update(name=name, emoji=emoji, reason=why)
     out.with_suffix(".json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    pages = [("basic", out)]
+    for kind in cards_for(s) if a.cards == "all" else []:
+        page = out.with_name(f"{out.stem}-{kind}.html")
+        page.write_text(render_card(kind, s, handle, a.theme, a.lang, a.private, a.credit), encoding="utf-8")
+        pages.append((kind, page))
+
     report = {"html": str(out), "json": str(out.with_suffix(".json")), "year": s["year"],
               "years_in_data": years, "messages": s["messages"], "persona": name,
-              "detail_coverage": s["detail_coverage"]}
+              "detail_coverage": s["detail_coverage"],
+              "cards": [{"name": kind, "html": str(page)} for kind, page in pages]}
     if a.png:
         png = Path(a.png) if isinstance(a.png, str) else out.with_suffix(".png")
         used = to_png(out, png, a.scale)
         report["png"] = str(png) if used else None
+        report["cards"][0]["png"] = report["png"]
+        for card, (kind, page) in list(zip(report["cards"], pages))[1:]:
+            shot = png.with_name(f"{png.stem}-{kind}.png")
+            card["png"] = str(shot) if used and to_png(page, shot, a.scale) else None
         if not used:
             report["png_hint"] = ("No headless browser found. Install one (pip install playwright && "
                                   "playwright install chromium), or open the HTML and screenshot the card.")
