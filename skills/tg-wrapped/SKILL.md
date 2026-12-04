@@ -1,7 +1,7 @@
 ---
 name: tg-wrapped
 description: Make a "Telegram Wrapped" year-in-review card from the user's own Telegram messages (messages sent, voice notes, stickers, reactions, channels read, posts, gifts, top chats, streak, peak hour, a persona). Use when the user asks for their Telegram wrapped, year in review, or yearly chat stats.
-version: 0.2.0
+version: 0.3.0
 license: MIT
 metadata:
   hermes:
@@ -51,7 +51,8 @@ was said in a chat, and not for anyone else's account.
    The script prints one line of JSON with the paths it wrote: `wrapped.html`, `wrapped.json`
    and, with `--png`, `wrapped.png`. `cards` in that line lists every card drawn: the basic one
    and, when the data is there, channels, calls, gifts, bots and posts (`--cards basic` skips
-   those). Year, handle and avatar are read from the export. Override
+   those). The look of the set is picked at random from `chat`, `stickers`, `wire` and `plane`;
+   `--style NAME` fixes it. Year, handle and avatar are read from the export. Override
    with `--year 2026 --handle @name --avatar me.jpg`. `--lang ru` switches the card to Russian.
    For a single-chat export add `--me "Their Name"`.
 

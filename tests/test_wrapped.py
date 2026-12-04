@@ -394,7 +394,7 @@ class CardSet(Base):
                 for theme in ("day", "night"):
                     page = wrapped.render_card(kind, s, "@yourname", theme, lang)
                     body = page.split("</style>")[1]
-                    self.assertIn(f'class="card {theme} x"', page)
+                    self.assertIn(f'class="card {theme} x s-chat"', page)
                     self.assertNotIn("{", body, (kind, lang))
                     self.assertNotIn("None", body, (kind, lang))
         self.assertIn("Tiny Deploys", wrapped.render_card("channels", s))
@@ -425,6 +425,51 @@ class CardSet(Base):
         with contextlib.redirect_stdout(io.StringIO()):
             wrapped.main([str(export), str(extras), "--out", str(self.dir / "b.html"), "--cards", "basic"])
         self.assertFalse((self.dir / "b-calls.html").exists())
+
+
+class Looks(Base):
+    """Four looks over the same cards; one is picked at random unless it is named."""
+
+    def year(self):
+        import itertools
+        export = self.write(make_demo.build())
+        extras = self.dir / "extras.jsonl"
+        extras.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in make_demo.extras()), encoding="utf-8")
+        return export, extras, wrapped.count(itertools.chain(wrapped.read(export)[1], wrapped.read(extras)[1]))[0]
+
+    def test_every_look_draws_every_card(self):
+        _export, _extras, s = self.year()
+        self.assertEqual(wrapped.STYLES, ("chat", "stickers", "wire", "plane"))
+        for style in wrapped.STYLES:
+            pages = [wrapped.render(s, "@yourname", theme=theme, lang=lang, style=style)
+                     for theme in ("day", "night") for lang in wrapped.TEXT]
+            pages += [wrapped.render_card(kind, s, "@yourname", "night", "ru", style=style) for kind in wrapped.CARDS]
+            for page in pages:
+                self.assertIn(f"s-{style}\">", page)
+                self.assertIn("24,153" if "lang=\"en\"" in page and "My 2026" in page else "2026", page)
+                self.assertEqual("font-family:'Martian Mono'" in page, style == "wire")
+                self.assertEqual("font-family:'Unbounded'" in page, style != "wire")
+                self.assertNotIn("PATH_", page)
+
+    def test_the_look_is_random_unless_named(self):
+        export, extras, _s = self.year()
+        import contextlib
+        import io
+        seen = set()
+        for i in range(24):
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                wrapped.main([str(export), str(extras), "--out", str(self.dir / f"r{i}.html"), "--cards", "basic"])
+            seen.add(json.loads(printed.getvalue())["style"])
+        self.assertTrue(seen <= set(wrapped.STYLES))
+        self.assertGreater(len(seen), 1)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            wrapped.main([str(export), str(extras), "--out", str(self.dir / "w.html"), "--style", "wire"])
+        report = json.loads(printed.getvalue())
+        self.assertEqual(report["style"], "wire")
+        for card in report["cards"]:
+            self.assertIn("s-wire", Path(card["html"]).read_text(encoding="utf-8"))
 
 
 class Collecting(Base):
@@ -557,7 +602,7 @@ class Drawing(Base):
         for theme in ("day", "night"):
             for lang in wrapped.TEXT:
                 page = wrapped.render(s, "@yourname", None, theme, lang)
-                self.assertIn(f'class="card {theme}"', page)
+                self.assertIn(f'class="card {theme} s-chat"', page)
                 self.assertIn(wrapped.Words(lang).num(s["messages"]), page)
                 self.assertIn("Ship It Crew", page)
         private = wrapped.render(s, "@yourname", private=True)

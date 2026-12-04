@@ -51,6 +51,8 @@ NPM_FONTS = {
                              "unbounded-cyrillic-wght-normal.woff2": "Unbounded-cyrillic.woff2"},
     ("onest", "5.3.1"): {"onest-latin-wght-normal.woff2": "Onest-latin.woff2",
                          "onest-cyrillic-wght-normal.woff2": "Onest-cyrillic.woff2"},
+    ("martian-mono", "5.3.0"): {"martian-mono-latin-wght-normal.woff2": "MartianMono-latin.woff2",
+                                "martian-mono-cyrillic-wght-normal.woff2": "MartianMono-cyrillic.woff2"},
 }
 
 FRONT = """\
@@ -96,8 +98,10 @@ and posts in their own channel. It runs in this VM and sends nothing anywhere.
        tg-wrapped INPUT --theme night --png --out ~/tg-wrapped/wrapped.html
 
    It prints one JSON line. `cards` lists every card it drew, the basic one first, each with
-   its `png`. The handle and profile photo are picked up by themselves. More options:
-   `--lang ru`, `--year 2026`, `--private`, `--cards basic` for the first card only.
+   its `png`. The handle and profile photo are picked up by themselves. The look of the set
+   is picked at random from four: `chat`, `stickers`, `wire`, `plane`. If the user names one, or
+   asks for a different one, add `--style NAME`. More options: `--lang ru`, `--year 2026`,
+   `--private`, `--cards basic` for the first card only.
 4. If `png` is null the VM has no browser. Call mcp__harness__install_packages with apt
    ["chromium", "fonts-noto-color-emoji"], tell the user the VM restarts, then run step 3 again.
 5. Send every png listed in `cards` with send_file, the basic one first, exactly as they were
@@ -188,17 +192,16 @@ def embedded():
     files = {"scripts/wrapped.py": SCRIPT.read_text(encoding="utf-8"),
              "references/collect.md": COLLECT.read_text(encoding="utf-8")}
     packed = lzma.compress(json.dumps(files, ensure_ascii=False).encode(), preset=9 | lzma.PRESET_EXTREME)
-    payload = base64.b64encode(packed).decode()
+    payload = base64.b85encode(packed).decode()
     lines = [HEAD.rstrip(), "",
-             "# wrapped.py and collect.md, as JSON, xz + base64. The unpacked script must match the SHA-256",
+             "# wrapped.py and collect.md, as JSON, xz + base85. The unpacked script must match the SHA-256",
              "# below, which is the hash of skills/tg-wrapped/scripts/wrapped.py in the repository.",
-             "base64 -d > \"$D/payload.xz\" <<'TG_WRAPPED_PAYLOAD'",
-             "\n".join(textwrap.wrap(payload, 76)),
+             "python3 -c 'import base64, json, lzma, pathlib, sys",
+             'packed = base64.b85decode("".join(sys.stdin.read().split()))',
+             "for name, text in json.loads(lzma.decompress(packed).decode()).items():",
+             "    pathlib.Path(sys.argv[1], name).write_bytes(text.encode())' \"$D\" <<'TG_WRAPPED_PAYLOAD'",
+             "\n".join(textwrap.wrap(payload, 100)),
              "TG_WRAPPED_PAYLOAD",
-             "python3 -c 'import json, lzma, pathlib, sys",
-             "for name, text in json.loads(lzma.open(sys.argv[1]).read().decode()).items():",
-             "    pathlib.Path(sys.argv[2], name).write_bytes(text.encode())' \"$D/payload.xz\" \"$D\"",
-             'rm -f "$D/payload.xz"',
              f'ok {sha(SCRIPT)} "$D/scripts/wrapped.py" || {{ echo "tg-wrapped: wrapped.py is damaged"; exit 1; }}',
              "",
              "# Fonts (Unbounded and Onest, SIL Open Font License) from the npm registry. Optional:",

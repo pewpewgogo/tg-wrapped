@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -1003,16 +1003,19 @@ def _doodle(stroke):
     return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
 
 
-def _fonts():
+def _fonts(style="chat"):
     faces = []
     ranges = {
         "latin": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,"
                  "U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
         "cyrillic": "U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116",
     }
-    for family, weights in (("Unbounded", "200 900"), ("Onest", "100 900")):
+    families = [("Unbounded", "200 900"), ("Onest", "100 900")]
+    if style == "wire":                                  # the teleprinter look brings its own face
+        families = [("Martian Mono", "100 800"), ("Onest", "100 900")]
+    for family, weights in families:
         for subset, urange in ranges.items():
-            f = FONT_DIR / f"{family}-{subset}.woff2"
+            f = FONT_DIR / f"{family.replace(' ', '')}-{subset}.woff2"
             if f.is_file():
                 data = base64.b64encode(f.read_bytes()).decode()
                 faces.append(f"@font-face{{font-family:'{family}';font-weight:{weights};font-display:block;"
@@ -1202,7 +1205,7 @@ def _hours_ring(hours, peak):
             + "".join(lines) + "</svg>")
 
 
-def render(s, handle="", avatar=None, theme="day", lang="en", private=False, credit=CREDIT):
+def render(s, handle="", avatar=None, theme="day", lang="en", private=False, credit=CREDIT, style="chat"):
     w = Words(lang)
     esc = html.escape
     ticks = ICON["ticks"]
@@ -1332,12 +1335,12 @@ def render(s, handle="", avatar=None, theme="day", lang="en", private=False, cre
 <html lang="{w.lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=720">
 <title>{esc(w("title", year=year))} · tg-wrapped</title>
-<style>{_fonts()}{CSS}
+<style>{_fonts(style)}{CSS}{STYLE_CSS[style]}
 .day{{--doodle:url({_doodle("rgba(21,32,43,.075)")})}}
 .night{{--doodle:url({_doodle("rgba(255,255,255,.05)")})}}
 </style></head>
-<body class="{theme}">
-<main class="card {theme}">
+<body class="{theme} s-{style}">
+<main class="card {theme} s-{style}">
  <header class="hd"><div class="av">{face}</div>
   <div class="who"><h1>{esc(w("title", year=year))}</h1><p>{status}</p></div></header>
  <div class="pin"><i></i><div><small>{w("pinned")}</small><p>{p_emoji} <b>{esc(p_name)}</b>, {esc(p_why)}</p></div>{ICON["pin"]}</div>
@@ -1365,6 +1368,196 @@ def render(s, handle="", avatar=None, theme="day", lang="en", private=False, cre
 </main>
 </body></html>
 """
+
+
+# --------------------------------------------------------------------------- looks
+#
+# Four ways to draw the same cards. "chat" is Telegram's own chat. The others restyle the same
+# markup: a sheet of die-cut stickers, a teleprinter telegram glued to its form, and the flight
+# log of a paper plane. One is picked at random unless --style names it.
+
+STYLES = ("chat", "stickers", "wire", "plane")
+
+STYLE_CSS = {"chat": "", "stickers": """
+.s-stickers{--pi:#17120A;--blobs:none;--bar:transparent;--line:transparent;--accent:#1F6BFF;
+ --out:#FF6FAE;--out-tail:#FF6FAE;--out-ink:#17120A;--out-meta:rgba(23,18,10,.78);--out-soft:#fff;--play:#17120A;--play-ink:#fff;
+ --in:#fff;--in-meta:#6A6355;--track:rgba(23,18,10,.13);--disc:#2A8CFF;--cut:6px 8px 0 rgba(23,18,10,.3)}
+.s-stickers.day{--page:#E0B420;--wall:#FFD23F;--ink:#17120A;--muted:#5E4C10;--chip:#17120A;--chip-ink:#fff;--field:#fff;
+ --ring:rgba(23,18,10,.34);--ring-hi:#17120A;--dot:rgba(23,18,10,.11)}
+.s-stickers.night{--page:#120C33;--wall:#261B63;--ink:#FFF8E7;--muted:#BDB3EE;--chip:#FFF8E7;--chip-ink:#17120A;--field:#fff;
+ --ring:rgba(255,248,231,.4);--ring-hi:#FFF8E7;--dot:rgba(255,255,255,.08);--cut:6px 8px 0 rgba(0,0,0,.5)}
+.s-stickers.card::after{background-image:radial-gradient(var(--dot) 2.3px,transparent 2.8px);background-size:22px 22px}
+.s-stickers .tail{display:none}
+.s-stickers .b,.s-stickers .list,.s-stickers .tile,.s-stickers .cm{border:5px solid #fff;border-radius:26px;box-shadow:var(--cut);color:var(--pi)}
+.s-stickers .b.out{transform:rotate(-1.3deg)}
+.s-stickers .b.in,.s-stickers .list{transform:rotate(.8deg)}
+.s-stickers .voice{background:#3EDDB2;transform:rotate(1.1deg)}
+.s-stickers .b.in.hero{background:#8CCBFF}
+.s-stickers .b.in.hero .lbl,.s-stickers .hero .cap{color:var(--pi)}
+.s-stickers .rx span,.s-stickers .b.in.hero .rx span{background:#fff;color:var(--pi)}
+.s-stickers .rx small,.s-stickers .b.in.hero .rx small{color:var(--pi)}
+.s-stickers .bar2{background:#fff}
+.s-stickers .bar2 s,.s-stickers .mon i{background:var(--pi)}
+.s-stickers .hd{border:0}
+.s-stickers .who h1{font-weight:900}
+.s-stickers .av{border:5px solid #fff;box-shadow:5px 6px 0 rgba(23,18,10,.3)}
+.s-stickers .av::after{border-color:#fff}
+.s-stickers .pin{margin:0 24px;height:58px;border:0;border-radius:18px;background:#17120A;color:#fff;transform:rotate(-.5deg)}
+.s-stickers .pin i{background:#FFD23F}
+.s-stickers .pin small{color:#FFD23F}
+.s-stickers .pin svg{color:#fff}
+.s-stickers.night .pin{background:#FFD23F;color:#17120A}
+.s-stickers.night .pin i{background:#17120A}
+.s-stickers.night .pin small,.s-stickers.night .pin svg{color:#17120A}
+.s-stickers .chip{color:var(--chip-ink);font-weight:700;border:3px solid #fff;box-shadow:3px 4px 0 rgba(23,18,10,.28)}
+.s-stickers.night .chip{border-color:#17120A}
+.s-stickers .mid .chip:nth-child(odd),.s-stickers .more .chip:nth-child(odd){transform:rotate(-1.6deg)}
+.s-stickers .mid .chip:nth-child(even),.s-stickers .more .chip:nth-child(even){transform:rotate(1.4deg)}
+.s-stickers .circ .disc{border:5px solid #fff;box-shadow:var(--cut)}
+.s-stickers .opt u{height:10px;border-radius:5px}
+.s-stickers .row{border-top:2px dashed rgba(23,18,10,.18)}
+.s-stickers .row.f{border-top:0}
+.s-stickers .tile:nth-child(3n+1){background:#A9DAFF}
+.s-stickers .tile:nth-child(3n+2){background:#FFC4DD}
+.s-stickers .tile:nth-child(3n){background:#AEF3DF}
+.s-stickers .tile .s{background:#fff}
+.s-stickers .tile small{color:rgba(23,18,10,.7)}
+.s-stickers .tile .rb{background:#17120A}
+.s-stickers .note .ic{background:#FFD23F}
+.s-stickers .kb span{background:#17120A;border:3px solid #fff;border-radius:16px;box-shadow:3px 4px 0 rgba(23,18,10,.28)}
+.s-stickers .inp{border:0}
+.s-stickers .inp div{border:3px solid #17120A;color:#17120A}
+.s-stickers .inp>svg{color:var(--ink)}
+.s-stickers .inp .mic{background:#17120A}
+.s-stickers.night .inp .mic{background:#FF6FAE}
+""", "wire": """
+.s-wire{--u:'Martian Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;--m:'Martian Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+ --tape:#FAF8EF;--pi:#1B1B1F;--pm:#5B6470;--blobs:none;--bar:transparent;
+ --out:var(--tape);--out-tail:var(--tape);--out-ink:var(--pi);--out-meta:#5B6470;--out-soft:transparent;--play:#1B1B1F;--play-ink:#FAF8EF;
+ --in:var(--tape);--in-meta:#5B6470;--track:rgba(27,27,31,.14);--chip:transparent;--field:transparent;--disc:transparent}
+.s-wire.day{--page:#BECAD1;--wall:#DAE4E8;--ink:#1B1B1F;--muted:#4D6076;--accent:#1F4E8C;--line:rgba(31,78,140,.45);--rule:rgba(31,78,140,.17);
+ --stamp:#C4301C;--ring:rgba(196,48,28,.42);--ring-hi:#C4301C}
+.s-wire.night{--page:#08111E;--wall:#0F1C30;--tape:#EEE8D5;--ink:#E4ECF7;--muted:#8DA2BD;--accent:#86B4F2;--line:rgba(134,180,242,.5);--rule:rgba(134,180,242,.13);
+ --stamp:#FF7B5E;--ring:rgba(255,123,94,.45);--ring-hi:#FF7B5E}
+.s-wire.card::before{background:repeating-linear-gradient(180deg,transparent 0 43px,var(--rule) 43px 44px),
+ linear-gradient(90deg,transparent 0 13px,var(--rule) 13px 14px,transparent 14px 17px,var(--rule) 17px 18px,transparent 18px)}
+.s-wire.card::after{background-image:none}
+.s-wire .tail,.s-wire .av::after{display:none}
+.s-wire .hd{border-bottom:4px double var(--accent)}
+.s-wire .av{border-radius:5px;background:var(--tape);box-shadow:0 0 0 2px var(--accent);font:800 36px/1 var(--m);color:#1F4E8C}
+.s-wire .av img{border-radius:3px}
+.s-wire .who h1{font:800 34px/1 var(--m);letter-spacing:.01em;text-transform:uppercase;color:var(--accent)}
+.s-wire .who p{font-size:18px}
+.s-wire .pin{border-bottom:1px solid var(--line)}
+.s-wire .pin i{width:0}
+.s-wire .pin small{text-transform:uppercase;letter-spacing:.08em;font-size:12px}
+.s-wire .pin p{font:500 15px/1.15 var(--m);text-transform:uppercase}
+.s-wire .b,.s-wire .list,.s-wire .tile,.s-wire .cm{border-radius:2px;color:var(--pi);font-family:var(--m);text-transform:uppercase;
+ box-shadow:0 1px 0 rgba(0,0,0,.1),0 10px 16px -12px rgba(0,0,0,.55)}
+.s-wire .b.out{transform:rotate(-.55deg)}
+.s-wire .b.in,.s-wire .list{transform:rotate(.4deg)}
+.s-wire .hero .lbl,.s-wire .b.in.hero .lbl,.s-wire .list .q,.s-wire .poll .q{font-family:var(--o);text-transform:none;color:var(--pm)}
+.s-wire .hero .num{font-weight:800;letter-spacing:-.07em;transform:scaleX(.86);transform-origin:left;margin-left:0}
+.s-wire .hero .sub{font:500 15px/1.35 var(--m)}
+.s-wire .hero .sub::after,.s-wire .note p::after{content:" STOP";color:var(--stamp);font-weight:700}
+html[lang=ru] .s-wire .hero .sub::after,html[lang=ru] .s-wire .note p::after{content:" ТЧК"}
+.s-wire .hero .cap{font:500 12px/1.3 var(--m);color:var(--pm)}
+.s-wire .rx span,.s-wire .b.in.hero .rx span{background:transparent;border:1.5px solid var(--pi);border-radius:3px;color:var(--pi);font:600 12px/1 var(--m);padding:5px 8px}
+.s-wire .rx small,.s-wire .b.in.hero .rx small,.s-wire .meta{font:500 12px/1 var(--m);color:var(--pm)}
+.s-wire .bar2,.s-wire .opt u,.s-wire .row .t u{border-radius:0;background:repeating-linear-gradient(90deg,var(--track) 0 2px,transparent 2px 6px)}
+.s-wire .bar2 s,.s-wire .opt u s,.s-wire .row .t u s,.s-wire .mon i{background:var(--pi)!important;border-radius:0}
+.s-wire .play{border-radius:6px}
+.s-wire .wave i{border-radius:0;width:4px}
+.s-wire .voice .ft p,.s-wire .poll h3,.s-wire .list h3,.s-wire .note h4{font:700 15px/1.25 var(--m)}
+.s-wire .voice .ft p{font-size:13px}
+.s-wire .voice .len,.s-wire .mons,.s-wire .monl{font-family:var(--m)}
+.s-wire .note p{font:500 12px/1.4 var(--m);color:var(--pm)}
+.s-wire .note .ic{border-radius:6px;border:1.5px solid var(--pi)}
+.s-wire .chip{color:var(--stamp);border:2px solid var(--stamp);border-radius:4px;font:700 12px/1 var(--m);text-transform:uppercase;letter-spacing:.04em;padding:7px 10px}
+.s-wire .chat>.chip{transform:rotate(-1.2deg)}
+.s-wire .mid .chip:nth-child(odd),.s-wire .more .chip:nth-child(odd){transform:rotate(-1.4deg)}
+.s-wire .mid .chip:nth-child(even),.s-wire .more .chip:nth-child(even){transform:rotate(1.1deg)}
+.s-wire .circ .disc{border:3px solid var(--stamp);box-shadow:none}
+.s-wire .opt b,.s-wire .row .r b{font:700 15px/1 var(--m);letter-spacing:-.03em}
+.s-wire .opt span{font:600 15px/1.2 var(--m)}
+.s-wire .opt span i{font:500 10px/1 var(--m);color:var(--pm)}
+.s-wire .poll .ft{font-family:var(--m);font-size:11px}
+.s-wire .row{border-top:1px dashed rgba(27,27,31,.3)}
+.s-wire .row.f{border-top:0}
+.s-wire .row .a{border-radius:4px;background:transparent!important;color:var(--pi);border:2px solid var(--pi);font-family:var(--m)}
+.s-wire .row .t b{font:700 15px/1.2 var(--m)}
+.s-wire .row .t span{font:500 11px/1.3 var(--m);color:var(--pm)}
+.s-wire .row .r i{border-radius:3px;background:var(--stamp);font-family:var(--m);font-size:11px}
+.s-wire .row .r i.z{background:transparent;border:1.5px solid var(--pi);color:var(--pi)}
+.s-wire .tile .s{background:transparent;border:1.5px solid var(--pi);border-radius:3px;font:600 11px/1 var(--m)}
+.s-wire .tile small{font:500 10px/1.2 var(--m);color:var(--pm)}
+.s-wire .tile.st b{font:800 22px/1 var(--m);letter-spacing:-.05em}
+.s-wire .tile .rb{background:var(--stamp);font-family:var(--m);font-size:8px}
+.s-wire .kb span{background:var(--tape);color:var(--pi);border-radius:2px;border:1.5px dashed var(--pi);font:600 12px/1.2 var(--m);text-transform:uppercase}
+.s-wire .cm{color:var(--pi);font:600 12px/1 var(--m)}
+.s-wire .mono{font-family:var(--m)}
+.s-wire .inp{border-top:4px double var(--accent)}
+.s-wire .inp div{font:600 13px/1 var(--m);text-transform:uppercase;color:var(--accent);padding-left:0}
+.s-wire .inp>svg{color:var(--accent)}
+.s-wire .inp .mic{border-radius:8px}
+.s-wire.night .inp .mic svg{color:#0F1C30}
+""", "plane": """
+.s-plane{--blobs:none;--bar:transparent;--fold:34px}
+.s-plane.day{--page:#1E8AC6;--wall:#38A9E6;--ink:#fff;--muted:rgba(255,255,255,.82);--accent:#FF7A1A;--line:rgba(255,255,255,.28);
+ --pi:#0B2A3F;--in:#fff;--in-meta:#5C7B91;--track:rgba(11,42,63,.11);--flap:rgba(11,42,63,.16);
+ --out:#0B2A3F;--out-tail:#0B2A3F;--out-ink:#fff;--out-meta:rgba(255,255,255,.76);--out-soft:rgba(255,255,255,.15);--oflap:rgba(255,255,255,.2);
+ --play:#FF7A1A;--play-ink:#fff;--chip:#fff;--chip-ink:#0B2A3F;--field:#fff;--field-ink:#0B2A3F;--ring:rgba(255,255,255,.5);--ring-hi:#fff;--disc:#0B2A3F;
+ --lead:#0B2A3F;--path:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20720%201280%22%20fill%3D%22none%22%3E%3Cpath%20transform%3D%22translate%280%2092%29%22%20d%3D%22M-30%201210C150%201150%20190%20980%20330%20940s330-70%20250-230-300-90-250-250%20300-130%20400-330%22%20stroke%3D%22rgba%28255%2C255%2C255%2C.62%29%22%20stroke-width%3D%223.5%22%20stroke-linecap%3D%22round%22%20stroke-dasharray%3D%221%2015%22/%3E%3Cpath%20transform%3D%22translate%28-6%2092%29%22%20d%3D%22M686%2098l46%2014-34%2012-4%2030z%22%20fill%3D%22rgba%28255%2C255%2C255%2C.62%29%22/%3E%3C/svg%3E")}
+.s-plane.night{--page:#041521;--wall:#08263B;--ink:#EAF6FF;--muted:#8FB3CC;--accent:#FFB02E;--line:rgba(143,179,204,.22);
+ --pi:#EAF6FF;--in:#123A57;--in-meta:#8FB3CC;--track:rgba(255,255,255,.12);--flap:rgba(0,0,0,.28);
+ --out:#EAF6FF;--out-tail:#EAF6FF;--out-ink:#0B2A3F;--out-meta:#4E7088;--out-soft:rgba(11,42,63,.09);--oflap:rgba(11,42,63,.14);
+ --play:#FF8A1F;--play-ink:#fff;--chip:#123A57;--chip-ink:#EAF6FF;--field:#123A57;--field-ink:#EAF6FF;--ring:rgba(143,179,204,.5);--ring-hi:#EAF6FF;--disc:#123A57;
+ --lead:#6FB6E6;--path:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20720%201280%22%20fill%3D%22none%22%3E%3Cpath%20transform%3D%22translate%280%2092%29%22%20d%3D%22M-30%201210C150%201150%20190%20980%20330%20940s330-70%20250-230-300-90-250-250%20300-130%20400-330%22%20stroke%3D%22rgba%28111%2C182%2C230%2C.42%29%22%20stroke-width%3D%223.5%22%20stroke-linecap%3D%22round%22%20stroke-dasharray%3D%221%2015%22/%3E%3Cpath%20transform%3D%22translate%28-6%2092%29%22%20d%3D%22M686%2098l46%2014-34%2012-4%2030z%22%20fill%3D%22rgba%28111%2C182%2C230%2C.42%29%22/%3E%3C/svg%3E")}
+.s-plane.card::before{background:var(--path) center/cover no-repeat}
+.s-plane.card::after{background-image:none}
+.s-plane .tail,.s-plane .av::after{display:none}
+.s-plane .b,.s-plane .list,.s-plane .tile{border-radius:8px;color:var(--pi);
+ clip-path:polygon(0 0,calc(100% - var(--fold)) 0,100% var(--fold),100% 100%,0 100%)}
+.s-plane .b::before,.s-plane .list::before,.s-plane .tile::before{content:"";position:absolute;top:0;right:0;width:var(--fold);height:var(--fold);
+ background:linear-gradient(225deg,transparent 50%,var(--flap) 50%);border-bottom-left-radius:8px}
+.s-plane .b.out{color:var(--out-ink)}
+.s-plane .b.out::before{background:linear-gradient(225deg,transparent 50%,var(--oflap) 50%)}
+.s-plane .tile{clip-path:none}
+.s-plane .tile::before{display:none}
+.s-plane .b.in.hero .rx span{color:var(--pi)}
+.s-plane .b.in.hero .rx small{color:var(--in-meta)}
+.s-plane .hero .lbl,.s-plane .b.in.hero .lbl{color:var(--accent)}
+.s-plane .hero .num{font-weight:800}
+.s-plane .hd{border-bottom:1px solid var(--line)}
+.s-plane .av{background:#fff;color:#38A9E6}
+.s-plane.night .av{background:#123A57;color:var(--accent)}
+.s-plane .who p b{color:#fff;font-weight:700}
+.s-plane.night .who p b{color:var(--accent)}
+.s-plane .pin{background:rgba(11,42,63,.16);border:0}
+.s-plane .pin small{color:var(--muted)}
+.s-plane .chip{color:var(--chip-ink);font-weight:700;border-radius:6px}
+.s-plane .circ .disc{box-shadow:none}
+.s-plane .opt u s,.s-plane .row .t u s,.s-plane .mon i{background:var(--lead)!important}
+.s-plane .q+.opt u s,.s-plane .row.f .t u s,.s-plane .bar2 s{background:var(--accent)!important}
+.s-plane .row .a{background:var(--lead)!important}
+.s-plane.night .row .a{color:#08263B}
+.s-plane .row.f .a{background:var(--accent)!important}
+.s-plane .row .r i{background:var(--accent)}
+.s-plane .row .r i.z{background:var(--track)}
+.s-plane .note .ic{background:var(--accent)}
+.s-plane .tile .rb{background:var(--accent)}
+.s-plane .kb span{background:#0B2A3F;border-radius:6px}
+.s-plane.night .kb span{background:#EAF6FF;color:#0B2A3F}
+.s-plane .cm{border-radius:6px;color:var(--pi)}
+.s-plane .inp{background:rgba(11,42,63,.16);border:0}
+.s-plane .inp div{color:var(--field-ink)}
+.s-plane .inp>svg{color:var(--muted)}
+"""}
+
+
+def pick_style(name="random"):
+    import random
+    return random.choice(STYLES) if name in (None, "random") else name
 
 
 # --------------------------------------------------------------------------- the other cards
@@ -1395,18 +1588,18 @@ def _fit(text, width=540, top=112):
     return min(top, int(width / max(units, 1)))
 
 
-def _shell(w, theme, title, face, status, pin, chat, credit, extra=""):
+def _shell(w, theme, title, face, status, pin, chat, credit, extra="", style="chat"):
     esc = html.escape
     return f"""<!DOCTYPE html>
 <html lang="{w.lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=720">
 <title>{esc(title)} · tg-wrapped</title>
-<style>{_fonts()}{CSS}
+<style>{_fonts(style)}{CSS}{STYLE_CSS[style]}
 .day{{--doodle:url({_doodle("rgba(21,32,43,.075)")})}}
 .night{{--doodle:url({_doodle("rgba(255,255,255,.05)")})}}
 </style></head>
-<body class="{theme}">
-<main class="card {theme}{extra}">
+<body class="{theme} s-{style}">
+<main class="card {theme}{extra} s-{style}">
  <header class="hd"><div class="av">{face}</div>
   <div class="who"><h1>{esc(title)}</h1><p>{status}</p></div></header>
  <div class="pin"><i></i><div><small>{w("pinned")}</small><p>{pin}</p></div>{ICON["pin"]}</div>
@@ -1419,7 +1612,7 @@ def _shell(w, theme, title, face, status, pin, chat, credit, extra=""):
 """
 
 
-def render_card(kind, s, handle="", theme="day", lang="en", private=False, credit=CREDIT):
+def render_card(kind, s, handle="", theme="day", lang="en", private=False, credit=CREDIT, style="chat"):
     """One of the extra cards (see CARDS) as a self-contained page."""
     w = Words(lang)
     x = w.t["x"]
@@ -1614,7 +1807,7 @@ def render_card(kind, s, handle="", theme="day", lang="en", private=False, credi
 
     title = x[kind].format(year=year)
     line = f"{esc(handle)}, <b>{esc(status)}</b>" if handle else f"<b>{esc(status)}</b>"
-    return _shell(w, theme, title, icon, line, pin, "\n".join(p for p in parts if p), credit, " x")
+    return _shell(w, theme, title, icon, line, pin, "\n".join(p for p in parts if p), credit, " x", style)
 
 
 # --------------------------------------------------------------------------- png
@@ -2491,6 +2684,8 @@ def main(argv=None):
     ap.add_argument("--out", default="wrapped.html")
     ap.add_argument("--png", nargs="?", const=True, help="also write a PNG (optionally: its path)")
     ap.add_argument("--scale", type=float, default=1.5, help="PNG pixel ratio; 1.5 gives 1080x1920")
+    ap.add_argument("--style", choices=("random",) + STYLES, default="random",
+                    help="the look of the cards; random picks one of chat, stickers, wire, plane for the whole set")
     ap.add_argument("--cards", choices=("all", "basic"), default="all",
                     help="all: also draw the channels, calls, gifts, bots and posts cards when there is data for them")
     ap.add_argument("--version", action="version", version=__version__)
@@ -2515,7 +2710,8 @@ def main(argv=None):
 
     out = Path(a.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(render(s, handle, avatar, a.theme, a.lang, a.private, a.credit), encoding="utf-8")
+    style = pick_style(a.style)
+    out.write_text(render(s, handle, avatar, a.theme, a.lang, a.private, a.credit, style), encoding="utf-8")
     w = Words(a.lang)
     name, emoji, why = w.persona(s)
     s["persona"].update(name=name, emoji=emoji, reason=why)
@@ -2524,12 +2720,12 @@ def main(argv=None):
     pages = [("basic", out)]
     for kind in cards_for(s) if a.cards == "all" else []:
         page = out.with_name(f"{out.stem}-{kind}.html")
-        page.write_text(render_card(kind, s, handle, a.theme, a.lang, a.private, a.credit), encoding="utf-8")
+        page.write_text(render_card(kind, s, handle, a.theme, a.lang, a.private, a.credit, style), encoding="utf-8")
         pages.append((kind, page))
 
     report = {"html": str(out), "json": str(out.with_suffix(".json")), "year": s["year"],
               "years_in_data": years, "messages": s["messages"], "persona": name,
-              "detail_coverage": s["detail_coverage"],
+              "detail_coverage": s["detail_coverage"], "style": style,
               "cards": [{"name": kind, "html": str(page)} for kind, page in pages]}
     if a.png:
         png = Path(a.png) if isinstance(a.png, str) else out.with_suffix(".png")

@@ -10,6 +10,12 @@ them: channels you read, calls, gifts, bots, and posts in your own channel.
 
 ![Channels, calls, gifts, bots and posts cards](docs/cards.png)
 
+The set comes in one of four looks, picked at random each time: Telegram's own chat, a sheet
+of die-cut stickers, a teleprinter telegram glued to its form, and the flight log of a paper
+plane. `--style chat|stickers|wire|plane` fixes one; in Dictator, say `/wrapped night wire`.
+
+![The four looks](docs/looks.png)
+
 It runs on your own machine and writes 1080x1920 PNGs you can post as Stories or drop in a chat.
 Nothing is uploaded. The cards above are made-up data.
 

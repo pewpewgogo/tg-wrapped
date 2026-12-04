@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "tg-wrapped",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Your Telegram year on one shareable card: messages, voice notes, stickers, reactions, top chats, streak and a persona. Runs locally.",
   "author": {
     "name": "pewpewgogo",

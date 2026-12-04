@@ -219,7 +219,7 @@ class Release(unittest.TestCase):
         with vm.tmp:
             vm.setup()
             vm.setup()                                                    # setup must be idempotent
-            self.assertEqual(len(list((vm.folder / "assets" / "fonts").glob("*.woff2"))), 4)
+            self.assertEqual(len(list((vm.folder / "assets" / "fonts").glob("*.woff2"))), 6)
             self.assertIn("font-family:'Unbounded'", vm.card())
 
     @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
@@ -252,7 +252,7 @@ class Embedded(unittest.TestCase):
 
     def test_payload_is_the_current_script(self):
         payload = re.search(r"<<'TG_WRAPPED_PAYLOAD'\n(.*?)\nTG_WRAPPED_PAYLOAD", self.text, re.S).group(1)
-        files = json.loads(lzma.decompress(base64.b64decode(payload)).decode())
+        files = json.loads(lzma.decompress(base64.b85decode("".join(payload.split()))).decode())
         self.assertEqual(files["scripts/wrapped.py"].encode(), self.module.SCRIPT.read_bytes())
         self.assertEqual(files["references/collect.md"].encode(), self.module.COLLECT.read_bytes())
 
