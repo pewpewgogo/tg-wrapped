@@ -2980,7 +2980,7 @@ def collect(argv):
     ap.add_argument("--year", type=int, default=None, help="default: this year (last year when run in January)")
     ap.add_argument("--out", help="default: ~/tg-wrapped/messages-YEAR.jsonl (messages-YEAR-quick.jsonl with --quick)")
     ap.add_argument("--tz", help="the user's time zone, e.g. Europe/London or +03:00; default: this machine's")
-    ap.add_argument("--minutes", type=float, default=2.5, help="stop after this long; run again to continue")
+    ap.add_argument("--minutes", type=float, default=0.75, help="stop after this long (the agent's terminal cuts at 60 s); run again to continue")
     ap.add_argument("--coverage", type=float, default=0.8, help="share of sent messages to read in full")
     ap.add_argument("--fresh", action="store_true", help="forget what earlier runs collected")
     ap.add_argument("--since", help="start on this day (YYYY-MM-DD) instead of January 1: a short test run")

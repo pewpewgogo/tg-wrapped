@@ -81,7 +81,7 @@ uploads nothing. LANG is ru if the user writes Russian, else en.
    "quick" or no year means quick; "full" or a past year means full. Also ask day or night.
    It scrolls Telegram's chat list itself to load every chat; do not scroll it yourself.
 2. Collect: `tg-wrapped collect --quick`, or `tg-wrapped collect --year Y` for full. Each run
-   works up to 2.5 minutes and prints one JSON line; while `done` is false, run the same command
+   works up to 45 seconds and prints one JSON line; while `done` is false, run the same command
    again (it continues). Between runs say one short line that it is still counting. Messages go
    straight to a file and never pass through you. Reading messages must be set to Allow.
    `--tz Europe/London` only if the user told you their zone.
