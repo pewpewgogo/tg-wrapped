@@ -3284,6 +3284,116 @@ def collect(argv):
     return 0 if report["messages"] else 1
 
 
+def _run_name(args):
+    if "--all-years" in args:
+        return "all-years" + ("-quick" if "--quick" in args else "")
+    year = args[args.index("--year") + 1] if "--year" in args else str(dt.date.today().year)
+    return year + ("-quick" if "--quick" in args else "")
+
+
+def start(argv):
+    """tg-wrapped start [collect options]: collect in the background until done, then write the summary.
+    The agent's terminal stops a command after a minute; this keeps going on its own."""
+    import subprocess
+    root = Path("~/tg-wrapped").expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    name = _run_name(argv)
+    pid_file, log = root / f"run-{name}.pid", root / f"run-{name}.log"
+    if pid_file.exists():
+        try:
+            os.kill(int(pid_file.read_text()), 0)
+            print(json.dumps({"started": False, "running": True, "run": name, "log": str(log),
+                              "next": "tg-wrapped status"}))
+            return 0
+        except (OSError, ValueError):
+            pass
+    with open(log, "a", encoding="utf-8") as out:
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_loop", *argv], stdout=out,
+                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    pid_file.write_text(str(proc.pid))
+    print(json.dumps({"started": True, "run": name, "pid": proc.pid, "log": str(log),
+                      "next": "tg-wrapped status (any time; the run keeps going by itself)"}))
+    return 0
+
+
+def _loop(argv):
+    import subprocess, time
+    root = Path("~/tg-wrapped").expanduser()
+    name = _run_name(argv)
+    report, fails = None, 0
+    lang = argv[argv.index("--lang") + 1] if "--lang" in argv else "en"
+    if "--lang" in argv:
+        i = argv.index("--lang")
+        argv = argv[:i] + argv[i + 2:]
+    while True:
+        done = subprocess.run([sys.executable, os.path.abspath(__file__), "collect", "--minutes", "10", *argv],
+                              capture_output=True, text=True)
+        sys.stdout.write(done.stderr[-2000:] + done.stdout)
+        sys.stdout.flush()
+        lines = [l for l in done.stdout.splitlines() if l.startswith("{")]
+        try:
+            report = json.loads(lines[-1])
+        except (IndexError, ValueError):
+            fails += 1
+            if fails > 20:
+                print(json.dumps({"stopped": "collect kept failing", "run": name}))
+                return 1
+            time.sleep(min(60, 5 * fails))
+            continue
+        fails = 0
+        if report.get("done"):
+            break
+        time.sleep(2)
+    if "--all-years" in argv:
+        files = report.get("files") or []
+        args = files + ["--all"]
+    else:
+        args = [report.get("out")] + (["--year", argv[argv.index("--year") + 1]] if "--year" in argv else [])
+    summary_path = root / f"summary-{name}.json"
+    import contextlib, io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        try:
+            summary([a for a in args if a] + ["--lang", lang, "--out", str(summary_path)])
+        except SystemExit as e:
+            print(json.dumps({"summary_failed": str(e)}))
+    print(json.dumps({"finished": True, "run": name, "summary": str(summary_path)}))
+    return 0
+
+
+def status(_argv):
+    """tg-wrapped status: every background run, whether it is still going, and its latest progress."""
+    root = Path("~/tg-wrapped").expanduser()
+    runs = []
+    for pid_file in sorted(root.glob("run-*.pid")):
+        name = pid_file.stem[4:]
+        try:
+            os.kill(int(pid_file.read_text()), 0)
+            alive = True
+        except (OSError, ValueError):
+            alive = False
+        log = root / f"run-{name}.log"
+        last = None
+        finished = False
+        if log.exists():
+            for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-400:]:
+                if line.startswith("{"):
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    finished = finished or bool(row.get("finished"))
+                    if "done" in row:
+                        last = row
+        cur = (last or {}).get("current") or last or {}
+        runs.append({"run": name, "running": alive, "finished": finished,
+                     "summary": str(root / f"summary-{name}.json") if finished else None,
+                     "years_done": (last or {}).get("years"), "year": (last or {}).get("year") or cur.get("year"),
+                     "messages": cur.get("messages"), "left": cur.get("left")})
+    print(json.dumps({"runs": runs}, ensure_ascii=False))
+    return 0
+
+
 def collect_all(a, today):
     """Collect year after year, newest first, until two years in a row hold nothing of yours.
     A year Telegram's search finds no message of yours in is skipped without reading."""
@@ -3346,6 +3456,12 @@ def main(argv=None):
         return stats(argv[1:])
     if argv[:1] == ["summary"]:
         return summary(argv[1:])
+    if argv[:1] == ["start"]:
+        return start(argv[1:])
+    if argv[:1] == ["_loop"]:
+        return _loop(argv[1:])
+    if argv[:1] == ["status"]:
+        return status(argv[1:])
     if argv[:1] == ["call"]:                             # tg-wrapped call message_counts '{"chat": "me"}'
         print(json.dumps(harness(argv[1], json.loads(argv[2]) if len(argv) > 2 else {}), ensure_ascii=False))
         return 0

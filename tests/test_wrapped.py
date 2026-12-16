@@ -647,6 +647,37 @@ class Collecting(Base):
             else:
                 os.environ["HARNESS_URL"] = old_url
 
+    def test_start_runs_in_the_background_and_status_reports(self):
+        server, fake = fake_dictator.serve("a")
+        old_url, old_home = os.environ.get("HARNESS_URL"), os.environ.get("HOME")
+        os.environ["HARNESS_URL"] = f"http://127.0.0.1:{server.server_address[1]}/harness/"
+        os.environ["HOME"] = str(self.dir / "home-bg")
+        try:
+            import contextlib, io, time
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wrapped.main(["start", "--all-years", "--quick", "--lang", "ru"])
+            self.assertTrue(json.loads(buf.getvalue())["started"])
+            for _ in range(240):
+                time.sleep(0.5)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    wrapped.main(["status"])
+                run = json.loads(buf.getvalue())["runs"][0]
+                if run["finished"]:
+                    break
+            self.assertTrue(run["finished"], run)
+            s = json.loads(Path(run["summary"]).read_text())
+            self.assertEqual(s["year"], "all")
+            self.assertEqual(len(s["years"]), 4)
+        finally:
+            server.shutdown()
+            os.environ["HOME"] = old_home
+            if old_url is None:
+                del os.environ["HARNESS_URL"]
+            else:
+                os.environ["HARNESS_URL"] = old_url
+
     def test_stars_count_every_kind_spent(self):
         _r, s, _fake, _out = self.collect("a", tag="stars")
         self.assertEqual(s["stars"]["spent"], 265)

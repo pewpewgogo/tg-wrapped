@@ -80,16 +80,25 @@ uploads nothing. LANG is ru if the user writes Russian, else en.
    - full: any year since 2013, every card, exact days and streaks, in the `full` minutes.
    "quick" or no year means quick; "full" or a past year means full. Also ask day or night.
    It scrolls Telegram's chat list itself to load every chat; do not scroll it yourself.
-2. Collect: `tg-wrapped collect --quick`, or `tg-wrapped collect --year Y` for full. Each run
-   works up to 45 seconds and prints one JSON line; while `done` is false, run the same command
-   again (it continues). Between runs say one short line that it is still counting. Messages go
-   straight to a file and never pass through you. Reading messages must be set to Allow.
-   `--tz Europe/London` only if the user told you their zone.
+2. Collect in the background, so nothing stops at the terminal's one-minute limit:
+   - quick, this year: `tg-wrapped start --quick --lang LANG`
+   - full, one year: `tg-wrapped start --year Y --lang LANG`
+   - all time ("за всё время", every year): `tg-wrapped start --all-years --lang LANG`. It collects
+     every year with the user's messages, newest first, then sums them up with a row per year.
+   Add `--pack-stats` when the user has their own sticker or emoji sets and wants their usage:
+   it sends /packstats, the set's name and the year to @Stickers, three messages per set. Ask first.
+   Then run `tg-wrapped status` when the user asks or about once a minute, and say one short line
+   (year, messages so far). If Dictator asks whether to keep the programs running, ask the user to
+   press Allow. When the run says `finished`, its `summary` file is the JSON with every number.
+   Without background programs, run `tg-wrapped collect --quick` (or `--year Y`, `--all-years`)
+   again and again while `done` is false. Reading messages must be set to Allow. `--tz Europe/London`
+   only if the user told you their zone.
    - If the user attached `result.json` from a Telegram Desktop export, or a .zip of it, save it
      with open_attachment and use that path as INPUT instead.
    - If it fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/references/collect.md.
    Do not ask the user for an export, and do not write your own collection script first.
-3. Draw (INPUT is `out` from the last collect line):
+   For all time there is no card: send the facts from the summary (years, best year, totals).
+3. Draw a year (INPUT is ~/tg-wrapped/messages-Y.jsonl, or messages-Y-quick.jsonl after quick):
 
        tg-wrapped INPUT --year Y --theme night --lang LANG --png --out ~/tg-wrapped/wrapped-Y.html
 
@@ -187,7 +196,25 @@ def slim(text):
             row, col = tok.start
             line = lines[row - 1]
             lines[row - 1] = line[:col].rstrip() + "\n"
-    return "".join(l for l in lines if l.strip() or l == "\n")
+    text = "".join(l for l in lines if l.strip() or l == "\n")
+    # Docstrings become "": still a statement, a few bytes instead of a paragraph.
+    toks = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    starts = [0]
+    for line in text.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+    quote3 = ('"' * 3, "'" * 3)
+    cut = []
+    for k, tok in enumerate(toks):
+        if tok.type != tokenize.STRING or not tok.string.endswith(quote3):
+            continue
+        before = toks[k - 1].type if k else tokenize.NEWLINE
+        after = toks[k + 1].type if k + 1 < len(toks) else tokenize.NEWLINE
+        if before in (tokenize.INDENT, tokenize.NEWLINE, tokenize.DEDENT, tokenize.NL) \
+                and after in (tokenize.NEWLINE, tokenize.ENDMARKER):
+            cut.append((starts[tok.start[0] - 1] + tok.start[1], starts[tok.end[0] - 1] + tok.end[1]))
+    for a, b in reversed(cut):
+        text = text[:a] + '""' + text[b:]
+    return text
 
 
 def embedded():
