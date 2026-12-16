@@ -1869,6 +1869,28 @@ def to_png(html_path, png_path, scale=1.5):
 
 # --------------------------------------------------------------------------- dictator
 
+def stats(argv):
+    """tg-wrapped stats [FILE]: what a collect run gathered, without drawing anything."""
+    path = Path(argv[0] if argv else "~/tg-wrapped/messages-%d-quick.jsonl" % dt.date.today().year).expanduser()
+    mine, others, undated, months, chats = 0, 0, 0, collections.Counter(), collections.Counter()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        r = json.loads(line)
+        n = int(r.get("count") or 1)
+        if not r.get("from_me"):
+            others += n
+            continue
+        mine += n
+        chats[r.get("chat") or "?"] += n
+        if r.get("undated"):
+            undated += n
+        else:
+            months[str(r.get("date"))[:7]] += n
+    print(json.dumps({"file": str(path), "sent": mine, "received_read": others, "sent_undated": undated,
+                      "sent_by_month": dict(sorted(months.items())), "top_chats": chats.most_common(15)},
+                     ensure_ascii=False))
+    return 0
+
+
 def harness(tool, arguments=None, service="telegram", timeout=180):
     """Call one of Dictator's tools from inside its VM.
 
@@ -2986,6 +3008,8 @@ def main(argv=None):
         return collect(argv[1:])
     if argv[:1] == ["estimate"]:
         return estimate(argv[1:])
+    if argv[:1] == ["stats"]:
+        return stats(argv[1:])
     if argv[:1] == ["call"]:                             # tg-wrapped call message_counts '{"chat": "me"}'
         print(json.dumps(harness(argv[1], json.loads(argv[2]) if len(argv) > 2 else {}), ensure_ascii=False))
         return 0
