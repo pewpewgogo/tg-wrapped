@@ -2310,11 +2310,15 @@ class Collector:
                 return got
         found = {}
         main = self.listing()
+        # Telegram pages only the chats it has loaded: a main list ending on a round hundred was cut there.
+        # Scrolling its chat list to the bottom loads the rest.
+        shown = sum(len(_records(page, "chats", "items")) for page in main)
+        if shown and shown % 100 == 0 and self.scroll_in(shown):
+            main = self.listing()
+            shown = sum(len(_records(page, "chats", "items")) for page in main)
         lists = main + self.listing(archived=True)
         paged = any(isinstance(page, dict) and page.get("next_cursor") for page in lists)
-        # Telegram pages only the chats it has loaded: a main list ending on a round hundred was cut there.
-        shown = sum(len(_records(page, "chats", "items")) for page in main)
-        complete = paged and not (shown and shown % 100 == 0)
+        complete = not (shown and shown % 100 == 0) and (paged or shown < 100)
         self.save("paged.json", complete)
         if not complete:                                    # an older Dictator gives 100 chats a list: add every folder's
             for folder in _records(self.call("list_folders"), "folders"):
@@ -2337,6 +2341,40 @@ class Collector:
         got = list(found.values())
         shared.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
         return got
+
+    def scroll_in(self, shown):
+        """Scroll Telegram's own chat list to the bottom until list_chats stops growing, so that it pages
+        every chat and not only the ones the app has loaded. True when the list grew."""
+        import re
+        import time
+
+        def list_id(result):
+            text = result.get("outline") if isinstance(result, dict) else None
+            text = text if isinstance(text, str) else json.dumps(result, ensure_ascii=False)
+            rows = re.findall(r"\[(s\d+e\d+)\] (list|table|scroll)([^\n{]*)\{([^}]*)\}", text)
+            rows = [(i, label) for i, _role, label, acts in rows if "scroll" in acts]
+            chats = [i for i, label in rows if re.search(r"chat|чат", label, re.I)]
+            return (chats or [i for i, _label in rows] or [None])[0]
+
+        self.call("show_folder", folder="all")
+        target = list_id(self.call("ui_snapshot") or {})
+        if target is None:
+            return False
+        start, best, still = shown, shown, 0
+        for _round in range(80):
+            if not self.left() or still >= 3:
+                break
+            after = self.call("ui_scroll", id=target, direction="bottom")
+            if after is None:
+                break
+            time.sleep(1.5)
+            target = list_id(after) or target
+            now = sum(len(_records(page, "chats", "items")) for page in self.listing())
+            still = still + 1 if now <= best else 0
+            best = max(best, now)
+            self.say(f"loading the chat list: {best} chats")
+        self.call("ui_scroll", id=target, direction="top")
+        return best > start
 
     def in_year(self, chats):
         """Chats that can hold a message from this year: a chat whose last message is older cannot."""
@@ -2848,9 +2886,9 @@ def estimate(argv):
     e["chat_list_complete"] = bool(c.load("paged.json"))
     e["say"] = _say_estimate(e, a.lang)
     if not e["chat_list_complete"]:
-        e["say"] += (" Telegram загрузил пока не все ваши чаты: долистаю список до конца и пересчитаю."
+        e["say"] += (" Telegram отдал не все чаты, поэтому итог может выйти чуть меньше настоящего."
                      if a.lang == "ru" else
-                     " Telegram hasn't loaded all your chats yet: I will scroll the list to the end and count again.")
+                     " Telegram didn't list every chat, so the total may come out a little low.")
     print(json.dumps(e, ensure_ascii=False))
     return 0
 
