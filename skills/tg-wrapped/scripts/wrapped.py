@@ -2296,6 +2296,7 @@ def _line_count(path):
         return sum(1 for _ in f)
 
 
+CHAT_PAGE = 10           # list_chats page size: 100 stops at the loaded part of the list, 10 keeps going
 PACK_TOP = 100           # /packtop's maximum: some people have hundreds of popular sets
 PACK_MIN_INSTALLS = 100  # a set installed fewer times than this, ever, is not worth three messages
 
@@ -2305,9 +2306,10 @@ class Collector:
     its time limit loses nothing and the next run carries on."""
 
     def __init__(self, year, out, tz=None, minutes=2.5, coverage=0.8, max_messages=60000, say=None, quick=False,
-                 since=None, pack_stats=False):
+                 since=None, pack_stats=False, type_folders=False):
         import time
         self.year, self.tz, self.quick, self.pack_stats_on = year, tz, quick, pack_stats
+        self.type_folders = type_folders
         self.out = Path(out).expanduser()
         self.cache = self.out.parent / ".collect" / ((f"{year}-quick" if quick else str(year)) + (f"-{since}" if since else ""))
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -2440,12 +2442,16 @@ class Collector:
         return got
 
     def listing(self, **arguments):
-        """One whole chat list, page by page (list_chats with cursor). Falls back to one page of 100."""
+        """One whole chat list, page by page (list_chats with cursor). Falls back to one page of 100.
+
+        Small pages: a page of 100 ends where the client stopped loading and says done, while pages of 10
+        give Telegram time to load the next part of the list, so the list keeps going (100 vs 197 chats
+        on a test account)."""
         pages, cursor = [], "start"
-        for _page in range(60):
+        for _page in range(1000):
             if not self.left():
                 break
-            result = self.call("list_chats", limit=100, cursor=cursor, **arguments)
+            result = self.call("list_chats", limit=CHAT_PAGE, cursor=cursor, **arguments)
             if result is None:
                 break
             pages.append(result)
@@ -2490,6 +2496,8 @@ class Collector:
                 ref = _get(folder, "id", "title", "name")
                 if ref is not None:
                     lists.append(self.call("list_chats", limit=100, folder=str(ref)))
+        if self.type_folders:
+            lists += self.type_folder_lists(lists)
         # list_chats pages only the chats this client has loaded (often ~100 plus folders). Telegram's own
         # server lists reach further: every contact (a private chat to look in) and the groups and channels
         # the account has gone quiet in. Their last message is unknown, so every year looks in them.
@@ -2519,6 +2527,33 @@ class Collector:
                              "then follow references/collect.md by hand.")
         got = list(found.values())
         shared.write_text(json.dumps({"reach": self.reach, "chats": got}, ensure_ascii=False), encoding="utf-8")
+        return got
+
+    TYPE_FOLDER = "tgw scan"
+
+    def type_folder_lists(self, lists):
+        """Dictator gives at most 100 chats per list, but a folder's list is its own hundred: one temporary
+        folder, switched through each chat type, reaches the newest 100 bots, groups, channels and people
+        apart. Asks to create it, to change it once per type and to delete it."""
+        seed = next((_get(c, "id", "chat_id") for l in lists for c in _records(l, "chats", "items")), None)
+        if seed is None:
+            return []
+        made = self.call("create_folder", title=self.TYPE_FOLDER, chats=[str(seed)])
+        if made is None:
+            self.warnings.append("type folders: the folder was not created, so lists stop at 100 chats")
+            return []
+        ref = str(_get(made, "id", "folder_id", "folder") or self.TYPE_FOLDER) if isinstance(made, dict) else self.TYPE_FOLDER
+        got = []
+        try:
+            for kind in ("contacts", "non_contacts", "groups", "channels", "bots"):
+                if not self.left():
+                    break
+                if self.call("edit_folder", folder=ref, include_types=[kind], remove_chats=[str(seed)],
+                             exclude_muted=False, exclude_read=False, exclude_archived=False) is None:
+                    continue
+                got += self.listing(folder=ref)
+        finally:
+            self.call("delete_folder", folder=ref)
         return got
 
     def scroll_in(self, shown):
@@ -3311,6 +3346,9 @@ def collect(argv):
                     help="ask @Stickers for the numbers of the user's own sets (sends it three messages per set)")
     ap.add_argument("--quick", action="store_true",
                     help="exact counts sooner: your messages in groups found by search, private chats read whole")
+    ap.add_argument("--type-folders", action="store_true",
+                    help="reach past Dictator's 100-chat lists: a temporary folder per chat type (asks to create, "
+                         "edit and delete one folder)")
     ap.add_argument("--all-years", action="store_true",
                     help="every year with your messages, newest first, one file per year; run again to continue")
     a = ap.parse_args(argv)
@@ -3331,7 +3369,7 @@ def collect(argv):
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.touch()
     report = Collector(year, out, _zone(a.tz), a.minutes, a.coverage, quick=a.quick, since=a.since,
-                       pack_stats=a.pack_stats).run()
+                       pack_stats=a.pack_stats, type_folders=a.type_folders).run()
     print(json.dumps(report, ensure_ascii=False))
     return 0 if report["messages"] else 1
 
@@ -3490,7 +3528,8 @@ def collect_all(a, today):
             continue
         out = root / f"messages-{year}{suffix}.jsonl"
         r = Collector(year, out, _zone(a.tz), max(0.25, left / 60), a.coverage, quick=a.quick,
-                      pack_stats=a.pack_stats and year == today.year).run()   # set totals are all-time: ask once
+                      pack_stats=a.pack_stats and year == today.year,
+                      type_folders=a.type_folders).run()   # set totals are all-time: ask once
         if not r["done"]:
             report.update(year=year, current=r)
             break
