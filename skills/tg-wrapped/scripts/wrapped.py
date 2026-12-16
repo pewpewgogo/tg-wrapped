@@ -2315,16 +2315,17 @@ class Collector:
         # Telegram pages only the chats it has loaded: a main list ending on a round hundred was cut there.
         # Scrolling its chat list to the bottom loads the rest.
         shown = sum(len(_records(page, "chats", "items")) for page in main)
-        if shown and shown % 100 == 0 and self.scroll_in(shown):
+        # It can't tell how many it hasn't loaded, so the list is always scrolled to its end once.
+        if shown and self.scroll_in(shown):
             main = self.listing()
             shown = sum(len(_records(page, "chats", "items")) for page in main)
         lists = main + self.listing(archived=True)
-        paged = any(isinstance(page, dict) and page.get("next_cursor") for page in lists)
-        complete = not (shown and shown % 100 == 0) and (paged or shown < 100)
+        scrolled = getattr(self, "scrolled", False)
+        complete = scrolled and not (shown and shown % 100 == 0)
         self.save("paged.json", complete)
         mark = self.cache.parent / "chats-2.complete"
         mark.touch() if complete else mark.unlink(missing_ok=True)
-        if not complete:                                    # an older Dictator gives 100 chats a list: add every folder's
+        if True:                                         # folders hold chats the main list may not have loaded
             for folder in _records(self.call("list_folders"), "folders"):
                 ref = _get(folder, "id", "title", "name")
                 if ref is not None:
@@ -2364,6 +2365,7 @@ class Collector:
         target = list_id(self.call("ui_snapshot") or {})
         if target is None:
             return False
+        self.scrolled = True
         start, best, still = shown, shown, 0
         for _round in range(80):
             if not self.left() or still >= 3:

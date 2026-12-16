@@ -735,7 +735,7 @@ class ScrollInTest(unittest.TestCase):
                 _t.sleep = sleep
         self.assertEqual(len(got), 340)
         self.assertIn("ui_scroll", calls)
-        self.assertNotIn("list_folders", calls, "a list loaded to its end needs no folders")
+        self.assertIn("list_folders", calls, "folders are read too")
 
 
 class DatelessTest(unittest.TestCase):
