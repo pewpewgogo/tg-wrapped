@@ -25,9 +25,14 @@ def build(seed=3):
         n = {100: 40, 201: 900, 202: 120, -301: 1500, -302: 200, 401: 30, -501: 300, -502: 500, -503: 46, 203: 50}[c["id"]]
         msgs, t = [], dt.datetime(2025 if c["id"] != 203 else 2023, 11, 1, 9, 0, tzinfo=dt.timezone.utc)
         for i in range(1, n + 1):
-            t += dt.timedelta(minutes=rnd.randint(20, 60 * 24 * 400 // n))
+            if not (c["id"] == -301 and i % 50 in (1, 2, 3)):    # an album now and then: same second, same text
+                t += dt.timedelta(minutes=rnd.randint(20, 60 * 24 * 400 // n))
             mine = c["type"] == "saved" or (c["type"] not in ("channel",) and rnd.random() < (0.5 if c["id"] > 0 else 0.25))
             m = {"id": i, "date": t, "from_me": mine, "text": rnd.choice(["ok", "private words 🔥", "ship it", ""])}
+            if c["id"] == -301 and i % 50 in (0, 1, 2, 3):
+                m.update(from_me=True, text="[video]")
+            if c["id"] in (-301, 201) and i % 97 == 5:              # a pin or a join: not a message
+                m.update(text="[service message]")
             r = rnd.random()
             if r < .08: m["media"] = {"type": "voice", "duration": rnd.randint(3, 90)}
             elif r < .2: m["media"] = {"type": "sticker", "emoji": rnd.choice("🫡😂")}

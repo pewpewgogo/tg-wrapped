@@ -515,9 +515,9 @@ class Collecting(Base):
     def truth(self, fake):
         year = [(c, m) for c in fake.chats for m in fake.history[c["id"]] if m["date"].year == 2026]
         return {
-            "sent": sum(1 for c, m in year if c["type"] != "channel" and m["from_me"]),
-            "crew": sum(1 for c, m in year if c["id"] == -301),
-            "mira": sum(1 for c, m in year if c["id"] == 201),
+            "sent": sum(1 for c, m in year if c["type"] != "channel" and m["from_me"] and m["text"] != "[service message]"),
+            "crew": sum(1 for c, m in year if c["id"] == -301 and m["text"] != "[service message]"),
+            "mira": sum(1 for c, m in year if c["id"] == 201 and m["text"] != "[service message]"),
             "own": sum(1 for c, m in year if c["id"] == -503),
             "pixel": sum(1 for c, m in year if c["id"] == -501),
         }

@@ -2168,6 +2168,12 @@ def _from_me(msg, me):
     return sender is not None and str(sender).lstrip("@") in me
 
 
+def _service(msg):
+    """A join, a pin, a title change: Dictator gives these as "[service message]", not as a message."""
+    return bool(_get(msg, "service", "action", "is_service")) or \
+        str(_get(msg, "text", "message") or "").strip() == "[service message]"
+
+
 def _who(record):
     who = _get(record, "name", "title", "with", "user", "peer", "contact", "sender", "from", "counterparty", "chat")
     if isinstance(who, dict):
@@ -2243,44 +2249,44 @@ class Collector:
                                for line in path.read_text(encoding="utf-8").splitlines())
                 if len(times) >= 20:
                     stamps[chat["id"]] = times
+        import bisect
+
+        def before(times, instant):                      # the newest message before an instant
+            k = bisect.bisect_left(times, instant)
+            return times[k - 1] if k else None
+
         by_month = {}
         for month in sorted({t.month for times in stamps.values() for t in times}):
-            low, high, probes = -12.0, 14.0, 0
-            days = []                                    # (gap around UTC midnight, chat, day)
-            for cid, times in stamps.items():
-                for a, b in zip(times, times[1:]):
-                    if a.month != month or (b - a) > dt.timedelta(hours=3):
-                        continue
-                    days.append(((b - a).total_seconds(), cid, a))
-            days.sort(key=lambda x: x[0])
-            tried = set()
-            for _gap, cid, a in days:
-                if high - low <= 0.5 or probes >= 8 or not self.left():
+            alive = [h / 2 for h in range(-24, 29)]      # every offset, in half hours
+            tried, probes = set(), 0
+            while len(alive) > 1 and probes < 10 and self.left():
+                best = None                              # the probe whose answer splits the offsets most
+                for cid, times in stamps.items():
+                    for day in sorted({t.date() for t in times if t.month == month}):
+                        if (cid, day) in tried:
+                            continue
+                        midnight = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(), times[0].tzinfo)
+                        guess = collections.Counter(before(times, midnight - dt.timedelta(hours=h)) for h in alive)
+                        split = len(alive) - max(guess.values())
+                        if split and (best is None or split > best[0]):
+                            best = (split, cid, day, midnight)
+                if best is None:
                     break
+                _split, cid, day, midnight = best
+                tried.add((cid, day))
+                probes += 1
+                got = self.call("read_messages", chat=cid, date=day.isoformat(), limit=1)
+                msgs = _records(got, "messages", "results", "items") if got is not None else []
+                last = max((self.when(_get(m, "date", "time")) for m in msgs if _get(m, "date", "time")), default=None)
                 times = stamps[cid]
-                for day in (a.date() - dt.timedelta(days=1), a.date()):
-                    midnight = dt.datetime.combine(day + dt.timedelta(days=1), dt.time())
-                    if (cid, day) in tried or not (midnight - dt.timedelta(hours=14) <= a <= midnight + dt.timedelta(hours=12)):
-                        continue
-                    tried.add((cid, day))
-                    probes += 1
-                    got = self.call("read_messages", chat=cid, date=day.isoformat(), limit=1)
-                    msgs = got if isinstance(got, list) else _get(got or {}, "messages", "results", "items") or []
-                    last = max((self.when(_get(m, "date", "time")) for m in msgs if _get(m, "date", "time")), default=None)
-                    if last is None:
-                        continue
-                    last = last.replace(tzinfo=None)
-                    after = next((t for t in times if t > last), None)
-                    # the user's midnight lies in (last, after]: offset = midnight - that instant
-                    high = min(high, (midnight - last).total_seconds() / 3600)
-                    if after is not None:
-                        low = max(low, (midnight - after).total_seconds() / 3600)
-                    break
-            if probes and low <= high:
-                halves = [h / 2 for h in range(int(low * 2) - 1, int(high * 2) + 2) if low - 1e-9 <= h / 2 < high + 1e-9]
-                whole = [h for h in halves if h == int(h)] or halves
-                if whole:
-                    by_month[month] = min(whole, key=lambda h: abs(h - (low + high) / 2))
+                if last is not None and last.tzinfo is None and times[0].tzinfo is not None:
+                    last = last.replace(tzinfo=times[0].tzinfo)
+                if last is not None and last not in times:   # a message not read (a service one): no verdict
+                    continue
+                alive = [h for h in alive if before(times, midnight - dt.timedelta(hours=h)) == last]
+            if len(alive) >= 1 and probes:
+                whole = [h for h in alive if h == int(h)] or alive
+                by_month[month] = min(whole, key=abs)
         if not by_month:
             return {}
         overall = collections.Counter(by_month.values()).most_common(1)[0][0]
@@ -2567,7 +2573,7 @@ class Collector:
                 self.save(f"part_{chat['id']}.json", {"before": cursor})
                 return False
             for when, m in page:
-                if _get(m, "service", "action", "is_service"):
+                if _service(m):
                     continue
                 rows.append(self.row(chat, when, m, me))
         rows.sort(key=lambda r: r["date"])
@@ -2649,7 +2655,7 @@ class Collector:
             for m in got:
                 when = self.when(_get(m, "date", "time", "timestamp"))
                 if when and when.year == self.year and when.date().isoformat() >= self.since and \
-                        not _get(m, "service", "action", "is_service") and _from_me(m, me):
+                        not _service(m) and _from_me(m, me):
                     # a linked channel's posts come up under its owner too, but outgoing is false on them
                     row = self.row(chat, when, m, me)
                     state["rows"].append([_get(m, "id", "message_id"), row])
@@ -2762,7 +2768,7 @@ class Collector:
                 {"sent": None, "days": {}, "others": None, "dateless": True}
         if self.quick:                                   # groups: the user's own messages by search, not read whole
             for chat in talk:
-                if chat["kind"] in ("person", "bot") or (self.cache / f"full_{chat['id']}.jsonl").exists():
+                if chat["kind"] in ("person", "bot", "saved") or (self.cache / f"full_{chat['id']}.jsonl").exists():
                     continue
                 if not self.read_mine(chat, me, me_ref):
                     todo["counting"] += 1
