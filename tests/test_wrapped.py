@@ -600,6 +600,14 @@ class Collecting(Base):
         self.assertFalse(any(tool == "message_counts" for tool, _a in fake.calls))
         self.assertTrue(any(tool == "search_messages" for tool, _a in fake.calls))
 
+    def test_dictator_media_tags_and_reaction_strings(self):
+        w = wrapped
+        m = w._row_message({"date": "2026-03-01T10:00:00Z", "chat": "Mira", "text": "[photo] look https://x.io"})
+        self.assertEqual((m["media"], m["text"], m["links"]), ("photo", "look https://x.io", 1))
+        m = w._row_message({"date": "2026-03-01T10:00:00Z", "chat": "Mira", "text": "[voice message]"})
+        self.assertEqual(m["media"], "voice_message")
+        self.assertEqual([r["count"] for r in w._reactions({"reactions": "👍 3, custom 2"})], [3, 2])
+
     def test_stars_count_every_kind_spent(self):
         _r, s, _fake, _out = self.collect("a", tag="stars")
         self.assertEqual(s["stars"]["spent"], 265)

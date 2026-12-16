@@ -164,11 +164,21 @@ def _row_message(row):
     else:
         rx = [(r.get("emoji"), int(r.get("count") or 0), bool(r.get("mine"))) if isinstance(r, dict)
               else (r[0], int(r[1]), False) for r in rx]
+    text, media, sticker = str(row.get("text") or ""), row.get("media"), row.get("sticker_emoji")
+    tag = re.match(r"\[([^\]\n]{1,40})\](?::?\s*)", text) if not media else None
+    if tag:                                              # Dictator writes media as text: "[photo] caption"
+        label = tag.group(1).lower()
+        found = next((name for word, name in _MEDIA if word in label), None)
+        if found:
+            media, text = found, text[tag.end():]
+            if found == "sticker" and not sticker:
+                sticker = (EMOJI.findall(tag.group(1)) or [None])[0]
+    links = int(row.get("links") or 0) or len(re.findall(r"https?://|(?<![\w.])t\.me/", text))
     m.update(
-        me=bool(row.get("from_me", True)) or kind == "saved", text=str(row.get("text") or ""),
-        media=row.get("media"), dur=int(row.get("duration") or 0), sticker=row.get("sticker_emoji"),
+        me=bool(row.get("from_me", True)) or kind == "saved", text=text,
+        media=media, dur=int(row.get("duration") or 0), sticker=sticker,
         fwd=bool(row.get("forwarded")), edited=bool(row.get("edited")), reply=bool(row.get("reply")),
-        links=int(row.get("links") or 0), reactions=rx,
+        links=links, reactions=rx,
     )
     return m
 
@@ -2177,6 +2187,8 @@ def _media(msg):
 
 def _reactions(msg):
     rx = _get(msg, "reactions")
+    if isinstance(rx, str):                              # Dictator: "👍 3, ❤️ 1, custom 2, ⭐️ 5"
+        rx = [part for part in rx.split(", ") if part.strip()]
     if isinstance(rx, dict):
         rx = _records(rx, "reactions", "items") or [{"emoji": k, "count": v} for k, v in rx.items()
                                                     if isinstance(v, (int, float)) and not isinstance(v, bool)]
