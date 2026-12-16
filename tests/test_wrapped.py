@@ -614,7 +614,7 @@ class Collecting(Base):
         top = s["packs"]["top"][0]
         self.assertEqual((top["name"], top["usage"], top["installed"], top["total_usage"]), ("Gram", 4000000, 3000, 4249427))
         sent = [t for t in fake.stickers_chat if t["outgoing"]]
-        self.assertEqual([t["text"] for t in sent], ["/packstats", "gramset", "2026"])
+        self.assertEqual([t["text"] for t in sent], ["/packtop 5", "/packstats", "gramset", "2026"])
 
     def test_all_years_then_all_time(self):
         server, fake = fake_dictator.serve("a")

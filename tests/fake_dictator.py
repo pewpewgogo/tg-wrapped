@@ -94,12 +94,16 @@ class Fake:
         if name == "my_sticker_sets":
             return {"sets": [{"title": "Gram", "short_name": "gramset", "stickers": 10, "kind": "emoji",
                               "link": "https://t.me/addemoji/gramset"},
+                             {"title": "Rarely used", "short_name": "rare", "stickers": 2, "kind": "stickers"},
                              {"title": "Quotes", "short_name": "Quotes_by_fStikBot", "stickers": 3, "kind": "stickers"}]}
         if name == "send_message" and a.get("chat") == "@Stickers":
             box = self.__dict__.setdefault("stickers_chat", [])
             text = a["text"]
             box.append({"id": 1000 + len(box), "text": text, "outgoing": True, "from": "me"})
-            if text == "/packstats":
+            if text.startswith("/packtop"):
+                reply = ("#1 Gram\nInstalled today: 11\nRemoved today: 1\n\n#2 Not mine\nInstalled today: 1\n\n"
+                         "You can use '/packtop N' to get N results (max. 100).")
+            elif text == "/packstats":
                 reply = "Choose a sticker set."
             elif text == "gramset":
                 reply = ("Stats for the emoji set Gram:\n\nUsage today: 10246\nInstalled today: 8\nRemoved today: 1\n\n"

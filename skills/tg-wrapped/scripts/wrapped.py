@@ -2296,6 +2296,9 @@ def _line_count(path):
         return sum(1 for _ in f)
 
 
+PACK_TOP = 5
+
+
 class Collector:
     """One resumable pass over the year. Everything it learns is cached per chat, so a run that hits
     its time limit loses nothing and the next run carries on."""
@@ -2869,6 +2872,16 @@ class Collector:
                 return True
             shared.write_text(json.dumps(listed, ensure_ascii=False), encoding="utf-8")
         sets = _records(listed, "sets", "items")
+        # Only the user's top sets: @Stickers ranks them itself (/packtop), so a few messages, not three per set.
+        if "top" not in done:
+            ranked = self.ask_stickers([f"/packtop {PACK_TOP}"], "#1")
+            done["top"] = [t.strip() for t in re.findall(r"^#\d+\s+(.+)$", ranked or "", re.M)]
+            self.save("packs.json", done)
+        if done["top"]:
+            by_title = {(_get(st, "title") or "").strip(): st for st in sets}
+            sets = [by_title[t] for t in done["top"] if t in by_title]
+        else:
+            sets = sets[:PACK_TOP]
         for st in sets:
             short = _get(st, "short_name", "name")
             if not short or short in done["sets"]:
