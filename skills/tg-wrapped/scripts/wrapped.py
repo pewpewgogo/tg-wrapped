@@ -2482,12 +2482,15 @@ class Collector:
         # Scrolling its chat list to the bottom loads the rest.
         shown = sum(len(_records(page, "chats", "items")) for page in main)
         # It can't tell how many it hasn't loaded, so the list is always scrolled to its end once.
-        if shown and self.scroll_in(shown):
+        # Small list_chats pages reach the whole list (CHAT_PAGE), so the chat list on screen is no longer
+        # scrolled: that drove the user's Telegram window while they used it. A list that still ends on a
+        # round hundred is the only case left for it.
+        if shown and shown % 100 == 0 and shown <= 100 and self.scroll_in(shown):
             main = self.listing()
             shown = sum(len(_records(page, "chats", "items")) for page in main)
         lists = main + self.listing(archived=True)
         scrolled = getattr(self, "scrolled", False)
-        complete = scrolled and not (shown and shown % 100 == 0)
+        complete = not (shown and shown % 100 == 0 and shown <= 100) or scrolled
         self.save("paged.json", complete)
         mark = self.cache.parent / "chats-3.complete"
         mark.touch() if complete else mark.unlink(missing_ok=True)
