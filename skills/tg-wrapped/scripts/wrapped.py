@@ -2303,7 +2303,7 @@ class Collector:
         """Every chat the account has, with the day of its last message. Shared by all years and both
         modes, and refreshed after six hours."""
         import time
-        shared = self.cache.parent / "chats.json"
+        shared = self.cache.parent / "chats-2.json"            # -2: chat lists cut at 100 before
         if shared.exists() and time.time() - shared.stat().st_mtime < 6 * 3600:
             got = json.loads(shared.read_text(encoding="utf-8"))
             if got:
@@ -2868,7 +2868,7 @@ def collect(argv):
     if a.fresh:
         import shutil
         shutil.rmtree(out.parent / ".collect" / (f"{year}-quick" if a.quick else str(year)), ignore_errors=True)
-        (out.parent / ".collect" / "chats.json").unlink(missing_ok=True)
+        (out.parent / ".collect" / "chats-2.json").unlink(missing_ok=True)
     report = Collector(year, out, _zone(a.tz), a.minutes, a.coverage, quick=a.quick).run()
     print(json.dumps(report, ensure_ascii=False))
     return 0 if report["messages"] else 1
