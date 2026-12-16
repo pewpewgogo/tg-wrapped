@@ -2296,7 +2296,7 @@ def _line_count(path):
         return sum(1 for _ in f)
 
 
-CHAT_PAGE = 10           # list_chats page size: 100 stops at the loaded part of the list, 10 keeps going
+CHAT_PAGE = 10           # list_chats page size: 100 stops at the loaded part (100 chats); 10 reaches all
 PACK_TOP = 100           # /packtop's maximum: some people have hundreds of popular sets
 PACK_MIN_INSTALLS = 100  # a set installed fewer times than this, ever, is not worth three messages
 
