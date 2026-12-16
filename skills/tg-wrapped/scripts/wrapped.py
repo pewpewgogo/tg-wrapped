@@ -2184,11 +2184,12 @@ class Collector:
     """One resumable pass over the year. Everything it learns is cached per chat, so a run that hits
     its time limit loses nothing and the next run carries on."""
 
-    def __init__(self, year, out, tz=None, minutes=2.5, coverage=0.8, max_messages=60000, say=None, quick=False):
+    def __init__(self, year, out, tz=None, minutes=2.5, coverage=0.8, max_messages=60000, say=None, quick=False,
+                 since=None):
         import time
         self.year, self.tz, self.quick = year, tz, quick
         self.out = Path(out).expanduser()
-        self.cache = self.out.parent / ".collect" / (f"{year}-quick" if quick else str(year))
+        self.cache = self.out.parent / ".collect" / ((f"{year}-quick" if quick else str(year)) + (f"-{since}" if since else ""))
         self.cache.mkdir(parents=True, exist_ok=True)
         self.clock, self.deadline = time.monotonic, time.monotonic() + minutes * 60
         if quick:                                        # the basic card only: the biggest chats, read in part
@@ -2198,7 +2199,7 @@ class Collector:
         self.say = say or (lambda text: print(text, file=sys.stderr, flush=True))
         today = dt.date.today()
         self.last_day = min(today, dt.date(year, 12, 31)).isoformat()
-        self.since, self.until = f"{year}-01-01", f"{year + 1}-01-01"
+        self.since, self.until = since or f"{year}-01-01", f"{year + 1}-01-01"
 
     # -- plumbing
     def left(self):
@@ -2231,8 +2232,9 @@ class Collector:
         if self.tz is not None or not (getattr(self, "utc_source", False) or self.load("utc.json")):
             return {}
         stamps, tally = [], collections.Counter()
+        local = self.load("local_days.json") or {}
         for chat in sorted(talk, key=lambda c: -((counts.get(str(c["id"])) or {}).get("sent") or 0)):
-            known = counts.get(str(chat["id"])) or {}
+            known = {"days": local["days"]} if local.get("chat") == chat["id"] else {}
             path = self.cache / f"full_{chat['id']}.jsonl"
             if chat["id"] not in done_ids or not known.get("days") or not path.exists():
                 continue
@@ -2529,14 +2531,14 @@ class Collector:
                 if when is None:
                     continue
                 oldest = when if oldest is None or when < oldest else oldest
-                if when.year == self.year:
+                if when.year == self.year and when.date().isoformat() >= self.since:
                     page.append((when, m))
             n += len(page)
             before = _get(result, "next_before") if isinstance(result, dict) else None
             known = [i for i in ids if i is not None]
             before = before if before is not None else (min(known) if known else None)
             yield page, before
-            if before is None or oldest is None or oldest.year < self.year or (limit and n >= limit):
+            if before is None or oldest is None or oldest.date().isoformat() < self.since or (limit and n >= limit):
                 return
             arguments = {"chat": chat_id, "limit": 100, "before": before}
 
@@ -2679,11 +2681,9 @@ class Collector:
 
         todo = {"counting": 0, "channels": 0, "reading": 0}
         counts = {}
-        for chat in talk:                                # 1. exact day counts, no text read
-            if not self.left():
-                todo["counting"] += 1
-                continue
-            counts[str(chat["id"])] = self.count_chat(chat, me_ref)
+        for chat in talk:                                # 1. nothing counted by search: every chat is read
+            counts[str(chat["id"])] = self.load(f"count2_{chat['id']}.json") or \
+                {"sent": None, "days": {}, "others": None, "dateless": True}
         if self.left():
             self.small_extras()                          # 2. calls, gifts, stories
         for chat in channels:                            # 3. channels read, own posts
@@ -2727,7 +2727,7 @@ class Collector:
                 read_rows += (known["sent"] or 0) + (known["others"] or 0)
             self.say(f"read {chat['kind']} chat {len(done_ids)}: {covered()} of {sent_total} messages covered")
 
-        if self.quick and not any(todo.values()):
+        if not any(todo.values()):
             self.calibrate(talk, counts, done_ids, me_ref)
         return self.assemble(me_info, talk, channels, counts, done_ids, todo)
 
@@ -2742,24 +2742,27 @@ class Collector:
         return known["sent"]
 
     def calibrate(self, talk, counts, done_ids, me_ref):
-        """Quick mode keeps no day counts, and they are what tells UTC from the user's clock. Count the
-        days of the two busiest months in the biggest chat read: two calls instead of a time zone."""
-        if self.tz is not None or not (getattr(self, "utc_source", False) or self.load("utc.json")):
+        """Messages come in UTC; message_counts counts by the user's own days. In a chat whose counts
+        follow the dates (groups mostly; private chats answer every month with one total), the day
+        counts of its two busiest months tell UTC from the user's clock, without asking a time zone."""
+        if self.tz is not None or self.load("local_days.json"):
             return
-        read = [c for c in talk if c["id"] in done_ids and (counts.get(str(c["id"])) or {}).get("sent")]
-        if not read:
-            return
-        chat = max(read, key=lambda c: counts[str(c["id"])]["sent"])
-        known = counts[str(chat["id"])]
-        if known.get("days"):
-            return
-        rows = [json.loads(line) for line in (self.cache / f"full_{chat['id']}.jsonl").read_text(encoding="utf-8").splitlines()]
-        busy = collections.Counter(r["date"][:7] for r in rows if r["from_me"])
-        for month, _n in busy.most_common(2):
-            y, m = int(month[:4]), int(month[5:7])
-            end = f"{y + (m == 12)}-{m % 12 + 1:02d}-01"
-            known["days"].update(self.by_period("day", chat=chat["id"], since=month + "-01", until=end, **{"from": me_ref}))
-        self.save(f"count2_{chat['id']}.json", known)
+        read = sorted((c for c in talk if c["id"] in done_ids and (counts.get(str(c["id"])) or {}).get("sent")),
+                      key=lambda c: -counts[str(c["id"])]["sent"])
+        for chat in read[:6]:
+            rows = [json.loads(line) for line in (self.cache / f"full_{chat['id']}.jsonl").read_text(encoding="utf-8").splitlines()]
+            busy = collections.Counter(r["date"][:7] for r in rows if r["from_me"])
+            months = self.by_period("month", chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
+            if len(set(months.values())) < 2:            # one total for every month: its dates are ignored
+                continue
+            days = {}
+            for month, _n in busy.most_common(2):
+                y, m = int(month[:4]), int(month[5:7])
+                end = f"{y + (m == 12)}-{m % 12 + 1:02d}-01"
+                days.update(self.by_period("day", chat=chat["id"], since=month + "-01", until=end, **{"from": me_ref}))
+            if days:
+                self.save("local_days.json", {"chat": chat["id"], "days": days})
+                return
 
     def assemble(self, me_info, talk, channels, counts, done_ids, todo):
         lines, sent, detailed = [], 0, 0
@@ -2980,6 +2983,7 @@ def collect(argv):
     ap.add_argument("--minutes", type=float, default=2.5, help="stop after this long; run again to continue")
     ap.add_argument("--coverage", type=float, default=0.8, help="share of sent messages to read in full")
     ap.add_argument("--fresh", action="store_true", help="forget what earlier runs collected")
+    ap.add_argument("--since", help="start on this day (YYYY-MM-DD) instead of January 1: a short test run")
     ap.add_argument("--quick", action="store_true",
                     help="the main card in a few minutes: one count per chat, the biggest chats read in part")
     a = ap.parse_args(argv)
@@ -2996,7 +3000,7 @@ def collect(argv):
         (out.parent / ".collect" / "chats-2.json").unlink(missing_ok=True)
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.touch()
-    report = Collector(year, out, _zone(a.tz), a.minutes, a.coverage, quick=a.quick).run()
+    report = Collector(year, out, _zone(a.tz), a.minutes, a.coverage, quick=a.quick, since=a.since).run()
     print(json.dumps(report, ensure_ascii=False))
     return 0 if report["messages"] else 1
 
