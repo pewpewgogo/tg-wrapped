@@ -3014,9 +3014,6 @@ class Collector:
         for chat in channels:                            # 3. channels read, own posts
             if not self.left() or not self.channel(chat, own_only=self.quick):
                 todo["channels"] += 1
-        if self.pack_stats_on and self.left():           # 3b. @Stickers' numbers for the user's own sets
-            if not self.pack_stats():
-                todo["channels"] += 1
 
         # 4. full reads, biggest chats first, until enough of the year is covered
         sized = sorted(talk, key=lambda c: -((counts.get(str(c["id"])) or {}).get("sent") or 0))
@@ -3054,6 +3051,10 @@ class Collector:
             else:
                 read_rows += (known["sent"] or 0) + (known["others"] or 0)
             self.say(f"read {chat['kind']} chat {len(done_ids)}: {covered()} of {sent_total} messages covered")
+        # 5. @Stickers' numbers for the user's own sets: last, since each message waits for the user's approval
+        if self.pack_stats_on and not todo["reading"] and self.left():
+            if not self.pack_stats():
+                todo["channels"] += 1
 
         return self.assemble(me_info, talk, channels, counts, done_ids, todo)
 
