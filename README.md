@@ -28,9 +28,16 @@ there is nothing to export. Send your AI Assistant one message:
 Install this plugin: https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md
 ```
 
-Then send `/wrapped night`. The agent counts your year with its own Telegram tools, inside its
-VM, and sends back the card. Reading messages has to be set to Allow in Dictator, or it will ask
-for every chat.
+Then send `/wrapped`. First the agent looks at your account for about 15 seconds and says how
+long each way takes:
+
+- **Quick**: this year's main card in a few minutes. Every message is counted, the biggest chats
+  are read for the details. `/wrapped quick`
+- **Full**: any year since 2013, every card, exact days and streaks. Takes longer (the agent says
+  how long up front); you can leave it running. `/wrapped full`, `/wrapped 2024`
+
+Everything is counted with Dictator's own Telegram tools, inside its VM, on your Mac. Reading
+messages has to be set to Allow in Dictator, or it will ask for every chat.
 
 **Without an agent**, from a Telegram Desktop export:
 

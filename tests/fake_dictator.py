@@ -2,7 +2,9 @@
 
 Nobody knows the exact shape of the real results from outside Dictator, so the collector is tested
 against two spellings of the same data and has to count both the same way."""
-import datetime as dt, http.server, json, random, sys, threading
+import datetime as dt, http.server, json, os, random, sys, threading
+
+DELAY = float(os.environ.get("FAKE_DELAY") or 0)
 
 def build(seed=3):
     rnd = random.Random(seed)
@@ -16,11 +18,12 @@ def build(seed=3):
         {"id": -501, "title": "Pixel Weather", "type": "channel", "unread": 4},
         {"id": -502, "title": "Tiny Deploys", "type": "channel", "unread": 30},
         {"id": -503, "title": "Alex Ships", "type": "channel", "unread": 0},
+        {"id": 203, "title": "Old Friend", "type": "user", "unread": 0},     # quiet since 2024
     ]
     history = {}
     for c in chats:
-        n = {100: 40, 201: 900, 202: 120, -301: 1500, -302: 200, 401: 30, -501: 300, -502: 500, -503: 46}[c["id"]]
-        msgs, t = [], dt.datetime(2025, 11, 1, 9, 0, tzinfo=dt.timezone.utc)
+        n = {100: 40, 201: 900, 202: 120, -301: 1500, -302: 200, 401: 30, -501: 300, -502: 500, -503: 46, 203: 50}[c["id"]]
+        msgs, t = [], dt.datetime(2025 if c["id"] != 203 else 2023, 11, 1, 9, 0, tzinfo=dt.timezone.utc)
         for i in range(1, n + 1):
             t += dt.timedelta(minutes=rnd.randint(20, 60 * 24 * 400 // n))
             mine = c["type"] == "saved" or (c["type"] not in ("channel",) and rnd.random() < (0.5 if c["id"] > 0 else 0.25))
@@ -65,7 +68,8 @@ class Fake:
         if name == "my_profile": return {"id": 42, "username": "secret_handle", "first_name": "Alex"}
         if name == "list_chats":
             if a.get("archived") or a.get("folder"): return {"chats": []}
-            rows = [dict(c) for c in self.chats]
+            rows = [dict(c, last_message={"from_me": False, "date": self.history[c["id"]][-1]["date"].isoformat()})
+                    for c in self.chats]
             if v == "b": rows = [{"chat_id": c["id"], "name": c["title"], "kind": c["type"], "unread_count": c["unread"]} for c in self.chats]
             return {"chats": rows} if v == "a" else rows
         if name == "list_folders": return {"folders": []}
@@ -115,6 +119,10 @@ def serve(variant="a", port=0, offset=0):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
             tool = self.path.rsplit("/", 1)[-1]
             fake.calls.append((tool, body))
+            if DELAY:                                    # FAKE_DELAY=0.3: seconds per Telegram search, like the real one
+                import time
+                spans = {"day": 31, "week": 5, "month": 12}
+                time.sleep(DELAY * (spans.get(body.get("by"), 1) if tool == "message_counts" else 1))
             try: reply = {"ok": True, "result": fake.tool(tool, body)}
             except KeyError as e: reply = {"ok": False, "error": str(e)}
             data = json.dumps(reply).encode()
