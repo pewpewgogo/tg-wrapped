@@ -2501,7 +2501,8 @@ class Collector:
             cursor = _get(got, "next_cursor", "cursor") if isinstance(got, dict) else None
             if not cursor:
                 break
-        lists.append({"chats": [dict(c, last_message=None) for c in
+        # last_active is the account's own last activity there: no outgoing message is newer.
+        lists.append({"chats": [dict(c, last_message=c.get("last_active")) for c in
                                 _records(self.call("inactive_chats"), "chats", "items") if isinstance(c, dict)]})
         for listing in lists:
             for chat in _records(listing, "chats", "items"):
