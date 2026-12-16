@@ -105,6 +105,9 @@ class Fake:
             off, lim = a.get("offset", 0), a.get("limit", 20)
             page = ms[off:off + lim]
             out = {"results": [self.msg(m) for m in page]}
+            if getattr(self, "stop_early", False) and len(ms) > off + lim:   # Dictator's scan ran out
+                out["paging_note"] = "The search stopped before the end"
+                return out
             if len(ms) > off + lim:
                 out["more"] = True
                 if off + lim <= int(getattr(self, "search_cap", 1000)): out["next_offset"] = off + len(page)

@@ -2620,18 +2620,24 @@ class Collector:
             if not self.left():
                 self.save(f"mine_{chat['id']}.json", state)
                 return False
-            got, offset, capped = [], 0, False
+            got, offset, capped, short = [], 0, False, 0
             while True:
                 result = self.call("search_messages", chat=chat["id"], **{"from": me_ref}, since=since, until=until,
                                    limit=50, offset=offset)
                 if not isinstance(result, dict):
                     self.save(f"mine_{chat['id']}.json", state)
                     return False
-                got += result.get("results") or []
+                page = result.get("results") or []
+                got += page
                 if result.get("more") and result.get("next_offset"):
                     offset = result["next_offset"]
                     continue
                 capped = bool(result.get("more"))
+                # Dictator stops a page early when its scan or time runs out: that is not the end
+                if not capped and result.get("paging_note") and page and short < 20:
+                    short += 1
+                    offset += len(page)
+                    continue
                 break
             a, b = dt.date.fromisoformat(since), dt.date.fromisoformat(until)
             if capped and (b - a).days > 1:              # over 1000 in the window: halve it
@@ -2643,10 +2649,9 @@ class Collector:
             for m in got:
                 when = self.when(_get(m, "date", "time", "timestamp"))
                 if when and when.year == self.year and when.date().isoformat() >= self.since and \
-                        not _get(m, "service", "action", "is_service"):
-                    row = self.row(chat, when, m, me)
-                    row["from_me"] = True
-                    state["rows"].append(row)
+                        not _get(m, "service", "action", "is_service") and _from_me(m, me):
+                    # a linked channel's posts come up under its owner too, but outgoing is false on them
+                    state["rows"].append(self.row(chat, when, m, me))
             state["done"].append(f"{since}/{until}")
             self.save(f"mine_{chat['id']}.json", state)
         rows = sorted({json.dumps(r, ensure_ascii=False, sort_keys=True) for r in state["rows"]},

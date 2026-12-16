@@ -599,6 +599,18 @@ class Collecting(Base):
         self.assertFalse(any(tool == "message_counts" for tool, _a in fake.calls))
         self.assertTrue(any(tool == "search_messages" for tool, _a in fake.calls))
 
+    def test_quick_mode_pages_past_an_early_stop(self):
+        real = fake_dictator.Fake.__init__
+        def init(self, *a, **k):
+            real(self, *a, **k)
+            self.stop_early = True
+        fake_dictator.Fake.__init__ = init
+        try:
+            reports, s, fake, _out = self.collect("a", tag="quickstop", quick=True)
+        finally:
+            fake_dictator.Fake.__init__ = real
+        self.assertEqual(s["messages"], self.truth(fake)["sent"])
+
     def test_quick_mode_finds_the_users_clock(self):
         reports, s, _fake, _out = self.collect("a", offset=3, tag="quick3", quick=True)
         self.assertEqual(reports[-1]["utc_offset_hours"], 3)
