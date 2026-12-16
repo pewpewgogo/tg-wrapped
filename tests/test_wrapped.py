@@ -744,19 +744,21 @@ class DatelessTest(unittest.TestCase):
         from pathlib import Path
         self.tmp = tempfile.TemporaryDirectory()
         c = wrapped.Collector(2026, Path(self.tmp.name) / "m.jsonl", say=lambda t: None)
-        c.call = lambda tool, **kw: {"count": answer(kw)}
+        c.call = lambda tool, **kw: answer(kw) if kw.get("by") else {"count": answer(kw)}
         return c
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def test_a_private_chat_that_ignores_dates_is_read_not_counted(self):
-        c = self.collector(lambda kw: 9344)              # every range that holds a message: the whole history
+        c = self.collector(lambda kw: {"periods": [{"month": "2026-03", "count": 9344}, {"month": "2026-07", "count": 9344}]}
+                           if kw.get("by") else 9344)  # every range that holds a message: the whole history
         got = c.count_chat({"id": 1, "kind": "person", "last": "2026-12-15"}, "me")
         self.assertIsNone(got["sent"])
         self.assertTrue(got["dateless"])
 
     def test_counts_that_follow_the_dates_are_kept(self):
-        c = self.collector(lambda kw: 0 if kw.get("since") == "2026-12-15" else (400 if "since" in kw else 900))
+        c = self.collector(lambda kw: {"periods": [{"month": "2026-03", "count": 150}, {"month": "2026-07", "count": 250}]}
+                           if kw.get("by") else (400 if "since" in kw else 400))
         got = c.count_chat({"id": 2, "kind": "person", "last": "2026-12-15"}, "me")
         self.assertNotIn("dateless", got)

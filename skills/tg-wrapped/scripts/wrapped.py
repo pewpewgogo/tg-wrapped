@@ -36,7 +36,7 @@ __version__ = "0.4.0"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
-QUICK_COVERAGE, QUICK_ROWS, QUICK_SAMPLE = 0.6, 15000, 500  # quick mode reads the biggest chats until this share or this many rows
+QUICK_COVERAGE, QUICK_ROWS = 0.6, 15000  # quick mode reads the biggest chats until this share or this many rows
 LIVE_GAP = 15 * 60                     # you wrote less than this ago: a live chat, not a reply to time
 REPLY_WINDOW = 12 * 3600               # an answer later than this is a new conversation
 FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
@@ -2491,11 +2491,10 @@ class Collector:
             return False
         if self.total(chat=chat["id"], **{"from": me_ref}) != mine:
             return False
-        day = chat.get("last")
-        if not day or day < self.since:
-            return False
-        nxt = (dt.date.fromisoformat(day) + dt.timedelta(days=1)).isoformat()
-        return self.total(chat=chat["id"], since=day, until=nxt, **{"from": me_ref}) == mine
+        # Months that hold the user's messages all answer with the same total when the dates are ignored.
+        months = self.by_period("month", chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
+        counts = [n for n in months.values() if n]
+        return len(counts) >= 2 and len(set(counts)) == 1 and counts[0] == mine
 
     def newest_id(self, chat_id, day):
         msgs = _records(self.call("read_messages", chat=chat_id, date=day, limit=1), "messages", "items")
@@ -2711,11 +2710,11 @@ class Collector:
             if chat["id"] in done_ids or known is None or known["sent"] == 0:
                 continue
             enough = sent_total and covered() >= self.coverage * sent_total
-            if enough and known["sent"] is not None or read_rows >= self.max_messages:
+            if known["sent"] is not None and (enough or read_rows >= self.max_messages):
                 break
             limit = self.max_messages - read_rows if self.quick else None
-            if self.quick and known.get("dateless"):     # a sample of each, so that many chats get one
-                limit = min(limit, QUICK_SAMPLE)
+            if known.get("dateless"):                    # no count to trust: read it all, however long
+                limit = None
             if not self.left() or not self.read_chat(chat, me, limit=limit):
                 todo["reading"] += 1
                 break
@@ -2739,18 +2738,6 @@ class Collector:
         known["sent"] = sum(1 for r in rows if r.get("from_me"))
         known["others"] = len(rows) - known["sent"]
         known["days"] = dict(collections.Counter(r["date"][:10] for r in rows if r.get("from_me")))
-        first = min((r["date"][:10] for r in rows), default=None)
-        if self.quick and first and first > self.since and known["sent"]:
-            # Read only from `first` on: scale by the months with the user's messages, which Telegram
-            # can tell even here (a month without any answers 0).
-            months = self.by_period("month", chat=chat["id"], since=self.since, until=self.until,
-                                    **{"from": getattr(self, "me_ref", "me")})
-            active = {k[:7] for k in months}
-            seen = {m for m in active if m >= first[:7]}
-            if active and seen:
-                share = len(active) / len(seen)
-                known["sent"] = int(known["sent"] * share)
-                known["others"] = int(known["others"] * share)
         self.save(f"count2_{chat['id']}.json", known)
         return known["sent"]
 
@@ -2961,7 +2948,7 @@ def estimate(argv):
     # A chat's day counts take one call per month it has messages in; small chats have few such months.
     day_months = busy_share * sum(min(12.0, 1 + n / 25) for n in sizes)
     rows_full = min(60000, 0.8 * guess * 2.5)
-    rows_quick = min(QUICK_ROWS, QUICK_COVERAGE * guess * 2.5)
+    rows_quick = guess * 2          # private chats are read in full: both sides of the year
     lists = 2 + len(everything) // 100
     quick = (lists + len(talk)) * per_call + 6 * per_call + rows_quick / 100 * page_call + 2 * 31 * per_search
     full = (lists + len(talk)) * per_call + busy * (per_month_call + per_call) + day_months * 31 * per_search \
