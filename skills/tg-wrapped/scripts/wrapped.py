@@ -3436,7 +3436,7 @@ def collect_all(a, today):
             continue
         out = root / f"messages-{year}{suffix}.jsonl"
         r = Collector(year, out, _zone(a.tz), max(0.25, left / 60), a.coverage, quick=a.quick,
-                      pack_stats=a.pack_stats).run()
+                      pack_stats=a.pack_stats and year == today.year).run()   # set totals are all-time: ask once
         if not r["done"]:
             report.update(year=year, current=r)
             break
