@@ -3381,6 +3381,34 @@ def _run_name(args):
     return year + ("-quick" if "--quick" in args else "")
 
 
+def pagetest(argv):
+    """tg-wrapped pagetest [SIZES]: how far list_chats reaches at each page size, main list and archive.
+    Prints one line per list and size: calls, distinct chats, oldest last message, seconds, last note."""
+    import time
+    sizes = [int(x) for x in argv] or [5, 10, 20, 50]
+    for archived in (False, True):
+        for size in sizes:
+            cursor, ids, calls, oldest, began, result = "start", set(), 0, "", time.time(), {}
+            while cursor and calls < 2000:
+                arguments = {"limit": size, "cursor": cursor, **({"archived": True} if archived else {})}
+                try:
+                    result = harness("list_chats", arguments) or {}
+                except Exception as error:
+                    result = {"note": str(error)}
+                    break
+                calls += 1
+                for chat in _records(result, "chats", "items"):
+                    ids.add(str(_get(chat, "id", "chat_id")))
+                    last = _get(chat, "last_message")
+                    day = str(_get(last, "date") if isinstance(last, dict) else last or "")
+                    oldest = day if day and (not oldest or day < oldest) else oldest
+                cursor = None if result.get("done") else result.get("next_cursor")
+            print(json.dumps({"list": "archive" if archived else "main", "page": size, "calls": calls,
+                              "chats": len(ids), "oldest": oldest, "seconds": int(time.time() - began),
+                              "note": str(result.get("note") or "")[:120]}, ensure_ascii=False), flush=True)
+    return 0
+
+
 def start(argv):
     """tg-wrapped start [collect options]: collect in the background until done, then write the summary.
     The agent's terminal stops a command after a minute; this keeps going on its own."""
@@ -3557,6 +3585,8 @@ def main(argv=None):
         return stats(argv[1:])
     if argv[:1] == ["summary"]:
         return summary(argv[1:])
+    if argv[:1] == ["pagetest"]:
+        return pagetest(argv[1:])
     if argv[:1] == ["start"]:
         return start(argv[1:])
     if argv[:1] == ["_loop"]:
