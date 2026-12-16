@@ -2309,10 +2309,14 @@ class Collector:
             if got:
                 return got
         found = {}
-        lists = self.listing() + self.listing(archived=True)
+        main = self.listing()
+        lists = main + self.listing(archived=True)
         paged = any(isinstance(page, dict) and page.get("next_cursor") for page in lists)
-        self.save("paged.json", paged)
-        if not paged:                                    # an older Dictator gives 100 chats a list: add every folder's
+        # Telegram pages only the chats it has loaded: a main list ending on a round hundred was cut there.
+        shown = sum(len(_records(page, "chats", "items")) for page in main)
+        complete = paged and not (shown and shown % 100 == 0)
+        self.save("paged.json", complete)
+        if not complete:                                    # an older Dictator gives 100 chats a list: add every folder's
             for folder in _records(self.call("list_folders"), "folders"):
                 ref = _get(folder, "id", "title", "name")
                 if ref is not None:
@@ -2773,11 +2777,14 @@ def estimate(argv):
     ap.add_argument("--year", type=int, default=None)
     ap.add_argument("--out", default="~/tg-wrapped/messages.jsonl")
     ap.add_argument("--lang", default="en")
+    ap.add_argument("--fresh", action="store_true", help="read the chat list again")
     a = ap.parse_args(argv)
     today = dt.date.today()
     year = a.year or (today.year - 1 if today.month == 1 else today.year)
     out = Path(a.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
+    if a.fresh:
+        (out.parent / ".collect" / "chats-2.json").unlink(missing_ok=True)
     c = Collector(year, out, minutes=3, say=lambda text: None)
     started = time.monotonic()
     me_info = c.profile()
@@ -2840,11 +2847,10 @@ def estimate(argv):
          "took_seconds": round(time.monotonic() - started, 1)}
     e["chat_list_complete"] = bool(c.load("paged.json"))
     e["say"] = _say_estimate(e, a.lang)
-    if not e["chat_list_complete"] and e["chats_total"] >= 150:
-        e["say"] += (" Эта версия Dictator отдаёт только последние ~100 чатов и архив: чтобы посчитать все, "
-                     "обновите Dictator (Updates) и запустите снова." if a.lang == "ru" else
-                     " This Dictator build lists only the latest ~100 chats and the archive: to count them all, "
-                     "update Dictator (Updates) and run again.")
+    if not e["chat_list_complete"]:
+        e["say"] += (" Telegram загрузил пока не все ваши чаты: долистаю список до конца и пересчитаю."
+                     if a.lang == "ru" else
+                     " Telegram hasn't loaded all your chats yet: I will scroll the list to the end and count again.")
     print(json.dumps(e, ensure_ascii=False))
     return 0
 
