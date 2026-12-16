@@ -2651,12 +2651,17 @@ class Collector:
                 if when and when.year == self.year and when.date().isoformat() >= self.since and \
                         not _get(m, "service", "action", "is_service") and _from_me(m, me):
                     # a linked channel's posts come up under its owner too, but outgoing is false on them
-                    state["rows"].append(self.row(chat, when, m, me))
+                    row = self.row(chat, when, m, me)
+                    state["rows"].append([_get(m, "id", "message_id"), row])
             state["done"].append(f"{since}/{until}")
             self.save(f"mine_{chat['id']}.json", state)
-        rows = sorted({json.dumps(r, ensure_ascii=False, sort_keys=True) for r in state["rows"]},
-                      key=lambda line: json.loads(line)["date"])
-        (self.cache / f"full_{chat['id']}.jsonl").write_text("".join(line + "\n" for line in rows), encoding="utf-8")
+        # one row per message id: an album's parts share their second and their text
+        by_id = {}
+        for n, (mid, row) in enumerate(state["rows"]):
+            by_id[mid if mid is not None else ("?", n)] = row
+        rows = sorted(by_id.values(), key=lambda r: r["date"])
+        (self.cache / f"full_{chat['id']}.jsonl").write_text(
+            "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
         self.save(f"count2_{chat['id']}.json", {"sent": len(rows), "days": {}, "others": None, "mine_only": True})
         return True
 
