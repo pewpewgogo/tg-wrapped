@@ -2310,7 +2310,9 @@ class Collector:
                 return got
         found = {}
         lists = self.listing() + self.listing(archived=True)
-        if sum(len(_records(page, "chats", "items")) for page in lists) < 100:
+        paged = any(isinstance(page, dict) and page.get("next_cursor") for page in lists)
+        self.save("paged.json", paged)
+        if not paged:                                    # an older Dictator gives 100 chats a list: add every folder's
             for folder in _records(self.call("list_folders"), "folders"):
                 ref = _get(folder, "id", "title", "name")
                 if ref is not None:
@@ -2787,7 +2789,8 @@ def estimate(argv):
     channels = len(active) - len(talk)
 
     # A handful of chats along the list (it is sorted by the last message): exact counts and timings.
-    picks = sorted({0, 1, 2, len(talk) // 8, len(talk) // 4, len(talk) // 2, (3 * len(talk)) // 4} & set(range(len(talk))))
+    n = len(talk)
+    picks = sorted(({0, 1, 2, 3, 4, 6, 9} | {n * k // 16 for k in range(1, 16)}) & set(range(n)))
     sample, spent = [], []
     for i in picks:
         t0 = time.monotonic()
@@ -2835,7 +2838,13 @@ def estimate(argv):
     e = {"year": year, "chats_total": len(everything), "chats_active": len(talk), "channels_active": channels,
          "messages_guess": int(guess), "seconds_per_call": round(per_call, 2), "quick": mode(quick), "full": mode(full),
          "took_seconds": round(time.monotonic() - started, 1)}
+    e["chat_list_complete"] = bool(c.load("paged.json"))
     e["say"] = _say_estimate(e, a.lang)
+    if not e["chat_list_complete"] and e["chats_total"] >= 150:
+        e["say"] += (" Эта версия Dictator отдаёт только последние ~100 чатов и архив: чтобы посчитать все, "
+                     "обновите Dictator (Updates) и запустите снова." if a.lang == "ru" else
+                     " This Dictator build lists only the latest ~100 chats and the archive: to count them all, "
+                     "update Dictator (Updates) and run again.")
     print(json.dumps(e, ensure_ascii=False))
     return 0
 
