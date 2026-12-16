@@ -1869,6 +1869,36 @@ def to_png(html_path, png_path, scale=1.5):
 
 # --------------------------------------------------------------------------- dictator
 
+def check_chat(argv):
+    """tg-wrapped check CHAT: how Telegram counts one chat, to see whether a number is right."""
+    if not argv:
+        print("usage: tg-wrapped check @username|chat_id [year]")
+        return 2
+    chat, year = argv[0], int(argv[1]) if len(argv) > 1 else dt.date.today().year
+    span = {"since": f"{year}-01-01", "until": f"{year + 1}-01-01"}
+    out = {"chat": chat, "year": year}
+    try:
+        out["info"] = harness("chat_info", {"chat": chat}, timeout=60)
+    except Exception as error:
+        out["info"] = str(error)[:200]
+    for label, extra in (("from_me", {"from": "me"}), ("from_them", {"from": chat}),
+                         ("text_all", {"type": "text"}), ("all_time_from_me", {"from": "me", "_all": 1})):
+        arguments = {"chat": chat, **({} if extra.pop("_all", None) else span), **extra}
+        try:
+            out[label] = harness("message_counts", arguments, timeout=90)
+        except Exception as error:
+            out[label] = str(error)[:200]
+    try:
+        page = harness("read_messages", {"chat": chat, "limit": 50}, timeout=60)
+        rows = _records(page, "messages", "items")
+        out["last_50_from_me"] = sum(1 for m in rows if _get(m, "from_me", "out", "outgoing"))
+        out["last_50"] = len(rows)
+    except Exception as error:
+        out["read"] = str(error)[:200]
+    print(json.dumps(out, ensure_ascii=False, indent=1)[:6000])
+    return 0
+
+
 def harness(tool, arguments=None, service="telegram", timeout=180):
     """Call one of Dictator's tools from inside its VM.
 
@@ -2932,6 +2962,8 @@ def main(argv=None):
         return collect(argv[1:])
     if argv[:1] == ["estimate"]:
         return estimate(argv[1:])
+    if argv[:1] == ["check"]:
+        return check_chat(argv[1:])
     if argv[:1] == ["call"]:                             # tg-wrapped call message_counts '{"chat": "me"}'
         print(json.dumps(harness(argv[1], json.loads(argv[2]) if len(argv) > 2 else {}), ensure_ascii=False))
         return 0
