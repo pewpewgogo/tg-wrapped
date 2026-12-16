@@ -608,6 +608,45 @@ class Collecting(Base):
         self.assertEqual(m["media"], "voice_message")
         self.assertEqual([r["count"] for r in w._reactions({"reactions": "👍 3, custom 2"})], [3, 2])
 
+    def test_pack_stats_come_from_the_stickers_bot(self):
+        _r, s, fake, _out = self.collect("a", tag="packs", quick=True, pack_stats=True)
+        self.assertEqual(s["packs"]["count"], 1)
+        top = s["packs"]["top"][0]
+        self.assertEqual((top["name"], top["usage"], top["installed"], top["total_usage"]), ("Gram", 4000000, 3000, 4249427))
+        sent = [t for t in fake.stickers_chat if t["outgoing"]]
+        self.assertEqual([t["text"] for t in sent], ["/packstats", "gramset", "2026"])
+
+    def test_all_years_then_all_time(self):
+        server, fake = fake_dictator.serve("a")
+        old_url, old_home = os.environ.get("HARNESS_URL"), os.environ.get("HOME")
+        os.environ["HARNESS_URL"] = f"http://127.0.0.1:{server.server_address[1]}/harness/"
+        os.environ["HOME"] = str(self.dir / "home")
+        try:
+            import contextlib, io
+            for _ in range(80):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    wrapped.main(["collect", "--all-years", "--quick", "--minutes", "5"])
+                report = json.loads(buf.getvalue().strip().splitlines()[-1])
+                if report["done"]:
+                    break
+            self.assertTrue(report["done"])
+            self.assertEqual(sorted(report["years"]), ["2023", "2024", "2025", "2026"])
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wrapped.main(["summary", str(self.dir / "home" / "tg-wrapped" / "messages-*-quick.jsonl"), "--all"])
+            s = json.loads(buf.getvalue())
+            self.assertEqual(s["year"], "all")
+            self.assertEqual(sum(r["messages"] for r in s["years"]), s["messages"])
+            self.assertEqual([r["year"] for r in s["years"]], [2023, 2024, 2025, 2026])
+        finally:
+            server.shutdown()
+            os.environ["HOME"] = old_home
+            if old_url is None:
+                del os.environ["HARNESS_URL"]
+            else:
+                os.environ["HARNESS_URL"] = old_url
+
     def test_stars_count_every_kind_spent(self):
         _r, s, _fake, _out = self.collect("a", tag="stars")
         self.assertEqual(s["stars"]["spent"], 265)

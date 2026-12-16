@@ -667,7 +667,12 @@ class Year:
         }
         s["stars"] = {"spent": self.stars["spent"], "earned": self.stars["earned"],
                       "transactions": self.stars["count"], "spent_on": _top(self.stars_kinds, 3)}
-        packs = sorted(self.packs, key=lambda p: -p["usage"])
+        by_name = {}
+        for p in self.packs:                             # all time: one row per set, the latest totals
+            by_name[p["name"]] = {**p, "usage": by_name.get(p["name"], {}).get("usage", 0) + p["usage"],
+                                  "installed": by_name.get(p["name"], {}).get("installed", 0) + p["installed"],
+                                  "total_usage": max(p["total_usage"], by_name.get(p["name"], {}).get("total_usage", 0))}
+        packs = sorted(by_name.values(), key=lambda p: -p["usage"])
         s["packs"] = {"count": len(packs), "usage": sum(p["usage"] for p in packs),
                       "installed": sum(p["installed"] for p in packs),
                       "total_usage": sum(p["total_usage"] for p in packs),
@@ -745,6 +750,62 @@ def count(messages, year=None):
     for m in undated:                                    # rows with no date describe the year being drawn
         years[year].extra(m)
     return years[year].result(first_seen, has_older=oldest is not None and oldest < year), with_data
+
+
+def all_time(messages):
+    """Every year at once: the same counters over the whole history, plus one row per year."""
+    messages = list(messages)
+    years = sorted({m["dt"].year for m in messages if "x" not in m and m.get("dt") is not None})
+    if not years:
+        raise SystemExit("No dated messages in this data.")
+    rows = []
+    for y in years:
+        try:
+            s_y, _ = count(messages, y)
+        except SystemExit:
+            continue
+        rows.append({"year": y, "messages": s_y["messages"], "received": s_y["received"],
+                     "active_days": s_y["active_days"], "top_person": (s_y.get("top_person") or {}).get("name"),
+                     "top_group": (s_y.get("top_group") or {}).get("name"),
+                     "posts": s_y["posts"]["count"], "stars_spent": s_y["stars"]["spent"],
+                     "persona": s_y["persona"]["key"]})
+    acc = Year(years[-1])
+    for m in messages:
+        if "x" in m:
+            acc.extra(m)
+        else:
+            acc.add(m)
+    s = acc.result()
+    if s is None:
+        raise SystemExit("No messages from you in this data.")
+    first, last = (dt.date.fromisoformat(d) for d in s["range"])
+    s.update(year="all", span_days=(last - first).days + 1, years=rows, first_message=s["range"][0],
+             best_year=max(rows, key=lambda r: r["messages"])["year"] if rows else None)
+    s.pop("weeks", None)
+    s.pop("new_chats", None)
+    return s
+
+
+def summary(argv):
+    """tg-wrapped summary FILE... [--year Y | --all]: the numbers behind the cards, as JSON, drawing nothing."""
+    ap = argparse.ArgumentParser(prog="tg-wrapped summary")
+    ap.add_argument("input", nargs="+", help="messages-YEAR.jsonl files from collect (globs work), or an export")
+    ap.add_argument("--year", type=int)
+    ap.add_argument("--all", action="store_true", help="the whole history: every file given, every year in them")
+    ap.add_argument("--lang", choices=sorted(TEXT), default="en")
+    ap.add_argument("--out", help="also write the JSON here")
+    a = ap.parse_args(argv)
+    import glob, itertools
+    paths = [p for pattern in a.input for p in (sorted(glob.glob(os.path.expanduser(pattern))) or [pattern])]
+    messages = itertools.chain.from_iterable(read(p)[1] for p in paths)
+    s = all_time(messages) if a.all else count(messages, a.year)[0]
+    name, emoji, why = Words(a.lang).persona(s)
+    s["persona"].update(name=name, emoji=emoji, reason=why)
+    text = json.dumps(s, ensure_ascii=False, default=str)
+    if a.out:
+        Path(a.out).expanduser().write_text(text, encoding="utf-8")
+    print(text)
+    return 0
 
 
 # --------------------------------------------------------------------------- wording
@@ -2810,7 +2871,7 @@ class Collector:
                 self.save("packs.json", done)
                 return False
             total = self.ask_stickers(["/packstats", short], "Total usage")
-            year = self.ask_stickers([str(self.year)], f"for {self.year}") if total else None
+            year = self.ask_stickers([str(self.year)], str(self.year)) if total else None
             if total is None:
                 self.warn(f"@Stickers gave no numbers for the set {short}")
                 done["sets"].append(short)
@@ -2831,22 +2892,24 @@ class Collector:
         return True
 
     def ask_stickers(self, texts, wanted):
-        """Send texts to @Stickers one by one and return the bot's reply that contains wanted."""
+        """Send texts to @Stickers one by one; return the bot's answer to the last one if it contains wanted.
+        Only replies newer than the newest message before sending count, so an old answer is never reused."""
         import time
+        def newest():
+            got = _records(self.call("read_messages", chat="@Stickers", limit=5), "messages", "items")
+            return max([_int(_get(m, "id", "message_id")) or 0 for m in got] or [0]), got
         reply = None
         for text in texts:
-            sent = self.call("send_message", chat="@Stickers", text=text)
-            if sent is None:
+            before, _ = newest()
+            if self.call("send_message", chat="@Stickers", text=text) is None:
                 return None
-            mine = _get(sent, "id", "message_id") if isinstance(sent, dict) else None
             reply = None
-            for _ in range(12):
+            for _ in range(15):
                 time.sleep(1.5)
-                got = _records(self.call("read_messages", chat="@Stickers", limit=3), "messages", "items")
-                later = [m for m in got if not _from_me(m, {"me"}) and
-                         (mine is None or (_int(_get(m, "id", "message_id")) or 0) > _int(mine))]
+                _top_id, got = newest()
+                later = [m for m in got if not _get(m, "outgoing") and (_int(_get(m, "id", "message_id")) or 0) > before]
                 if later:
-                    reply = str(_get(later[-1], "text") or "")
+                    reply = str(_get(max(later, key=lambda m: _int(_get(m, "id", "message_id")) or 0), "text") or "")
                     break
             if reply is None:
                 return None
@@ -3025,6 +3088,8 @@ class Collector:
                                         ensure_ascii=False) + "\n")
         for row in self.load("extras-2.json") or []:
             lines.append(local(json.dumps(row, ensure_ascii=False)))
+        for row in (self.load("packs.json") or {}).get("rows", []):
+            lines.append(local(json.dumps(row, ensure_ascii=False)))
         posts = followed = 0
         for chat in channels:
             for row in self.load(f"channel_{chat['id']}.json") or []:
@@ -3192,8 +3257,12 @@ def collect(argv):
                     help="ask @Stickers for the numbers of the user's own sets (sends it three messages per set)")
     ap.add_argument("--quick", action="store_true",
                     help="exact counts sooner: your messages in groups found by search, private chats read whole")
+    ap.add_argument("--all-years", action="store_true",
+                    help="every year with your messages, newest first, one file per year; run again to continue")
     a = ap.parse_args(argv)
     today = dt.date.today()
+    if a.all_years:
+        return collect_all(a, today)
     year = a.year or (today.year - 1 if today.month == 1 else today.year)
     out = Path(a.out or f"~/tg-wrapped/messages-{year}{'-quick' if a.quick else ''}.jsonl").expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -3213,6 +3282,54 @@ def collect(argv):
     return 0 if report["messages"] else 1
 
 
+def collect_all(a, today):
+    """Collect year after year, newest first, until two years in a row hold nothing of yours.
+    A year Telegram's search finds no message of yours in is skipped without reading."""
+    import time as _time
+    root = Path("~/tg-wrapped").expanduser()
+    suffix = "-quick" if a.quick else ""
+    state_path = root / ".collect" / f"all-years{suffix}.json"
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state = json.loads(state_path.read_text()) if state_path.exists() else {"done": {}, "empty": []}
+    started, budget = _time.time(), a.minutes * 60
+    report = {"done": False, "mode": "quick" if a.quick else "full"}
+    year, quiet = today.year, 0
+    while True:
+        if year < 2013 or quiet >= 2:
+            report["done"] = True
+            break
+        key = str(year)
+        if key in state["done"] or year in state["empty"]:
+            quiet = 0 if state["done"].get(key) else quiet + 1
+            year -= 1
+            continue
+        left = budget - (_time.time() - started)
+        if left < 15:
+            break
+        try:
+            hit = harness("search_messages", {"from": "me", "since": f"{year}-01-01", "until": f"{year}-12-31", "limit": 1})
+        except Exception:
+            hit = None
+        if hit is not None and not _records(hit, "results", "messages", "items"):
+            state["empty"].append(year)
+            state_path.write_text(json.dumps(state))
+            continue
+        out = root / f"messages-{year}{suffix}.jsonl"
+        r = Collector(year, out, _zone(a.tz), max(0.25, left / 60), a.coverage, quick=a.quick,
+                      pack_stats=a.pack_stats).run()
+        if not r["done"]:
+            report.update(year=year, current=r)
+            break
+        state["done"][key] = r["messages"]
+        state_path.write_text(json.dumps(state))
+    report["years"] = state["done"]
+    report["files"] = [str(root / f"messages-{y}{suffix}.jsonl") for y, n in sorted(state["done"].items()) if n]
+    report["next"] = (f"tg-wrapped summary ~/tg-wrapped/messages-*{suffix}.jsonl --all" if report["done"]
+                      else "Run the same command again; it continues where it stopped.")
+    print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
 # --------------------------------------------------------------------------- cli
 
 def main(argv=None):
@@ -3225,6 +3342,8 @@ def main(argv=None):
         return estimate(argv[1:])
     if argv[:1] == ["stats"]:
         return stats(argv[1:])
+    if argv[:1] == ["summary"]:
+        return summary(argv[1:])
     if argv[:1] == ["call"]:                             # tg-wrapped call message_counts '{"chat": "me"}'
         print(json.dumps(harness(argv[1], json.loads(argv[2]) if len(argv) > 2 else {}), ensure_ascii=False))
         return 0
