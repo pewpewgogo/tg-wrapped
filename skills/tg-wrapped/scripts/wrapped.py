@@ -3395,6 +3395,16 @@ def _loop(argv):
             summary([a for a in args if a] + ["--lang", lang, "--out", str(summary_path)])
         except SystemExit as e:
             print(json.dumps({"summary_failed": str(e)}))
+    listed = root / ".collect" / "chats-3.json"
+    if "--all-years" in argv and summary_path.exists() and listed.exists():
+        try:   # all-time extras: how many chats the account lists, scrolled back to the oldest year read
+            card = json.loads(summary_path.read_text(encoding="utf-8"))
+            chats = json.loads(listed.read_text(encoding="utf-8")).get("chats") or []
+            card["chats_listed"] = len(chats)
+            card["chats_listed_reach"] = json.loads(listed.read_text(encoding="utf-8")).get("reach")
+            summary_path.write_text(json.dumps(card, ensure_ascii=False, indent=1), encoding="utf-8")
+        except (ValueError, OSError):
+            pass
     print(json.dumps({"finished": True, "run": name, "summary": str(summary_path)}))
     return 0
 
