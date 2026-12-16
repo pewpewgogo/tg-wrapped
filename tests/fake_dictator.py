@@ -37,6 +37,7 @@ def build(seed=3):
             if r < .08: m["media"] = {"type": "voice", "duration": rnd.randint(3, 90)}
             elif r < .2: m["media"] = {"type": "sticker", "emoji": rnd.choice("🫡😂")}
             if rnd.random() < .2: m["reactions"] = [{"emoji": "🔥", "count": rnd.randint(1, 3), "mine": not mine and rnd.random() < .5}]
+            if c["id"] == -503: m["from_me"] = i % 7 != 3          # your channel; every seventh post by another admin
             if c["type"] == "channel": m.update(views=rnd.randint(100, 9000), forwards=rnd.randint(0, 20), comments=rnd.randint(0, 9))
             msgs.append(m)
         history[c["id"]] = msgs

@@ -518,7 +518,7 @@ class Collecting(Base):
             "sent": sum(1 for c, m in year if c["type"] != "channel" and m["from_me"] and m["text"] != "[service message]"),
             "crew": sum(1 for c, m in year if c["id"] == -301 and m["text"] != "[service message]"),
             "mira": sum(1 for c, m in year if c["id"] == 201 and m["text"] != "[service message]"),
-            "own": sum(1 for c, m in year if c["id"] == -503),
+            "own": sum(1 for c, m in year if c["id"] == -503 and m["from_me"]),
             "pixel": sum(1 for c, m in year if c["id"] == -501),
         }
 

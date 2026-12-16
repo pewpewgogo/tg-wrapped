@@ -2917,7 +2917,7 @@ class Collector:
 
     def channel(self, chat, own_only=False):
         """A followed channel: posts this year and how many are still unread. An own channel: its posts."""
-        name = f"channel_{chat['id']}.json"
+        name = f"channel2_{chat['id']}.json"
         if self.load(name) is not None:
             return True
         if self.call("admin_log", chat=chat["id"], limit=1) is not None:          # the user runs this channel
@@ -2926,7 +2926,9 @@ class Collector:
                 if page is None:
                     return False
                 for when, m in page:
-                    if _get(m, "service", "action", "is_service"):
+                    if _get(m, "service", "action", "is_service") or _service(m):
+                        continue
+                    if _get(m, "outgoing", "out", "from_me") is False:   # an admin's channel: only your own posts
                         continue
                     rows.append({"post": chat["title"], "date": when.isoformat(timespec="seconds"),
                                  "views": _int(_get(m, "views")) or 0, "forwards": _int(_get(m, "forwards", "shares")) or 0,
@@ -3092,7 +3094,7 @@ class Collector:
             lines.append(local(json.dumps(row, ensure_ascii=False)))
         posts = followed = 0
         for chat in channels:
-            for row in self.load(f"channel_{chat['id']}.json") or []:
+            for row in self.load(f"channel2_{chat['id']}.json") or []:
                 lines.append(local(json.dumps(row, ensure_ascii=False)))
                 posts += "post" in row
                 followed += "channel" in row
