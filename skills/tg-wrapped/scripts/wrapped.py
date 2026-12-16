@@ -2461,13 +2461,15 @@ class Collector:
         """Every chat the account has, with the day of its last message. Shared by all years and both
         modes, and refreshed after six hours."""
         import time
-        shared = self.cache.parent / "chats-2.json"            # -2: chat lists cut at 100 before
-        # A list Telegram cut short is kept only briefly, so the next run scrolls it in again.
-        keep = 6 * 3600 if (self.cache.parent / "chats-2.complete").exists() else 10 * 60
+        shared = self.cache.parent / "chats-3.json"            # -3: remembers how far back the list reaches
+        # A list Telegram cut short is kept only briefly, so the next run scrolls it in again. A list scrolled
+        # only down to this year's start serves this year and later ones, never an earlier year.
+        keep = 6 * 3600 if (self.cache.parent / "chats-3.complete").exists() else 10 * 60
         if shared.exists() and time.time() - shared.stat().st_mtime < keep:
             got = json.loads(shared.read_text(encoding="utf-8"))
-            if got:
-                return got
+            if got.get("chats") and got.get("reach", "9999") <= self.since:
+                return got["chats"]
+        self.reach = "0000"
         found = {}
         main = self.listing()
         # Telegram pages only the chats it has loaded: a main list ending on a round hundred was cut there.
@@ -2481,7 +2483,7 @@ class Collector:
         scrolled = getattr(self, "scrolled", False)
         complete = scrolled and not (shown and shown % 100 == 0)
         self.save("paged.json", complete)
-        mark = self.cache.parent / "chats-2.complete"
+        mark = self.cache.parent / "chats-3.complete"
         mark.touch() if complete else mark.unlink(missing_ok=True)
         if True:                                         # folders hold chats the main list may not have loaded
             for folder in _records(self.call("list_folders"), "folders"):
@@ -2502,7 +2504,7 @@ class Collector:
             raise SystemExit("list_chats returned no chats. Run `tg-wrapped probe` to see what the tools return, "
                              "then follow references/collect.md by hand.")
         got = list(found.values())
-        shared.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+        shared.write_text(json.dumps({"reach": self.reach, "chats": got}, ensure_ascii=False), encoding="utf-8")
         return got
 
     def scroll_in(self, shown):
@@ -2543,6 +2545,7 @@ class Collector:
             oldest = [_get(ch, "last_message") for page in pages[-1:] for ch in _records(page, "chats", "items")[-5:]]
             oldest = [_local(_get(x, "date") if isinstance(x, dict) else x) for x in oldest if x]
             if oldest and all(d and d.date().isoformat() < self.since for d in oldest):
+                self.reach = self.since                  # deep enough for this year, not for earlier ones
                 best = max(best, now)                    # the list has reached chats quiet all year
                 break
             still = still + 1 if now <= best else 0
