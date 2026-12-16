@@ -2747,11 +2747,11 @@ def _say_estimate(e, lang):
         lo, hi = m["minutes_low"], m["minutes_high"]
         return f"{lo}" if lo == hi else f"{lo}–{hi}"
     if lang == "ru":
-        return (f"В {e['year']} году вы переписывались в {e['chats_active']} чатах и отправили примерно "
+        return (f"В {e['year']} году переписка шла в {e['chats_active']} чатах, вы отправили примерно "
                 f"{_round_up(e['messages_guess'])} сообщений. Быстрые итоги (главная карточка) — около {span(q)} мин. "
                 f"Подробные (все карточки, точные дни и серии) — около {span(f)} мин: можно заниматься своими "
                 f"делами, я пришлю, когда будет готово. Всё считается на этом Маке, наружу ничего не уходит.")
-    return (f"In {e['year']} you wrote in {e['chats_active']} chats and sent roughly "
+    return (f"In {e['year']} {e['chats_active']} of your chats had messages, and you sent roughly "
             f"{_round_up(e['messages_guess'])} messages. Quick wrapped (the main card) takes about {span(q)} min. "
             f"The full one (every card, exact days and streaks) about {span(f)} min: carry on with your day, "
             f"I will send it when it is ready. Everything is counted on this Mac and nothing is uploaded.")
@@ -2807,21 +2807,25 @@ def estimate(argv):
         page_call = time.monotonic() - t0
     per_search = max(per_call, per_month_call / 12)
 
-    # Messages sent: the sampled counts, joined along the list and summed over every chat.
-    guess = 0.0
+    # Messages sent per chat: the sampled counts, joined along the list (it runs from the latest chat).
+    sizes = [0.0] * len(talk)
     if sample:
         points = sample + ([(len(talk) - 1, 0)] if sample[-1][0] < len(talk) - 1 else [])
         for (i0, n0), (i1, n1) in zip(points, points[1:]):
-            guess += (n0 + n1) / 2 * (i1 - i0)
-        guess += points[0][1] if len(points) == 1 else 0
-        guess = max(guess, sum(n for _i, n in sample))
+            for i in range(i0, i1 + 1):
+                sizes[i] = n0 + (n1 - n0) * (i - i0) / max(1, i1 - i0)
+        for i, n in sample:
+            sizes[i] = n
+    guess = sum(sizes)
     busy_share = sum(1 for _i, n in sample if n) / len(sample) if sample else 0.5
     busy = len(talk) * busy_share
+    # A chat's day counts take one call per month it has messages in; small chats have few such months.
+    day_months = busy_share * sum(min(12.0, 1 + n / 25) for n in sizes)
     rows_full = min(60000, 0.8 * guess * 2.5)
     rows_quick = min(QUICK_ROWS, QUICK_COVERAGE * guess * 2.5)
     lists = 2 + len(everything) // 100
     quick = (lists + len(talk)) * per_call + 6 * per_call + rows_quick / 100 * page_call + 2 * 31 * per_search
-    full = (lists + len(talk)) * per_call + busy * (per_month_call + 6 * 31 * per_search + per_call) \
+    full = (lists + len(talk)) * per_call + busy * (per_month_call + per_call) + day_months * 31 * per_search \
         + channels * 3 * per_call + 6 * per_call + rows_full / 100 * page_call
     turn = 25                                            # the agent's own turn between runs
     def mode(seconds):
