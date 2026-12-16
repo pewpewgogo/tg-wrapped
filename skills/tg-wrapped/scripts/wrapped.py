@@ -2296,7 +2296,8 @@ def _line_count(path):
         return sum(1 for _ in f)
 
 
-PACK_TOP = 5
+PACK_TOP = 100           # /packtop's maximum: some people have hundreds of popular sets
+PACK_MIN_INSTALLS = 100  # a set installed fewer times than this, ever, is not worth three messages
 
 
 class Collector:
@@ -2873,13 +2874,13 @@ class Collector:
             shared.write_text(json.dumps(listed, ensure_ascii=False), encoding="utf-8")
         sets = _records(listed, "sets", "items")
         # Only the user's top sets: @Stickers ranks them itself (/packtop), so a few messages, not three per set.
-        if "top" not in done:
+        if "ranked" not in done:
             ranked = self.ask_stickers([f"/packtop {PACK_TOP}"], "#1")
-            done["top"] = [t.strip() for t in re.findall(r"^#\d+\s+(.+)$", ranked or "", re.M)]
+            done["ranked"] = [t.strip() for t in re.findall(r"^#\d+\s+(.+)$", ranked or "", re.M)]
             self.save("packs.json", done)
-        if done["top"]:
+        if done["ranked"]:
             by_title = {(_get(st, "title") or "").strip(): st for st in sets}
-            sets = [by_title[t] for t in done["top"] if t in by_title]
+            sets = [by_title[t] for t in done["ranked"] if t in by_title]
         else:
             sets = sets[:PACK_TOP]
         for st in sets:
@@ -2891,8 +2892,9 @@ class Collector:
             if not self.left():
                 self.save("packs.json", done)
                 return False
+            if done.get("small", 0) >= 3:      # the ranking went below the threshold three times running: stop
+                break
             total = self.ask_stickers(["/packstats", short], "Total usage")
-            year = self.ask_stickers([str(self.year)], str(self.year)) if total else None
             if total is None:
                 self.warn(f"@Stickers gave no numbers for the set {short}")
                 done["sets"].append(short)
@@ -2901,6 +2903,13 @@ class Collector:
             def num(text, label):
                 hit = re.search(label + r":\s*([\d,\s]+)", text or "")
                 return int(re.sub(r"\D", "", hit.group(1))) if hit and re.sub(r"\D", "", hit.group(1)) else 0
+            if num(total, "Total installed") < PACK_MIN_INSTALLS:
+                done["small"] = done.get("small", 0) + 1
+                done["sets"].append(short)
+                self.save("packs.json", done)
+                continue
+            done["small"] = 0
+            year = self.ask_stickers([str(self.year)], str(self.year))
             done["rows"].append({"pack": _get(st, "title") or short, "kind": _get(st, "kind") or "stickers",
                                  "stickers": _int(_get(st, "stickers", "count")) or 0,
                                  "usage": num(year, "Usage"), "installed": num(year, "Installed"),

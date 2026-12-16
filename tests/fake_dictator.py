@@ -101,13 +101,15 @@ class Fake:
             text = a["text"]
             box.append({"id": 1000 + len(box), "text": text, "outgoing": True, "from": "me"})
             if text.startswith("/packtop"):
-                reply = ("#1 Gram\nInstalled today: 11\nRemoved today: 1\n\n#2 Not mine\nInstalled today: 1\n\n"
+                reply = ("#1 Gram\nInstalled today: 11\nRemoved today: 1\n\n#2 Not mine\nInstalled today: 1\n\n#3 Rarely used\nInstalled today: 0\n\n"
                          "You can use '/packtop N' to get N results (max. 100).")
             elif text == "/packstats":
                 reply = "Choose a sticker set."
             elif text == "gramset":
                 reply = ("Stats for the emoji set Gram:\n\nUsage today: 10246\nInstalled today: 8\nRemoved today: 1\n\n"
                          "Total usage: 4249427\nTotal installed: 3500\nTotal removed: 168")
+            elif text == "rare":
+                reply = "Stats for the sticker set Rarely used:\n\nTotal usage: 12\nTotal installed: 7\nTotal removed: 1"
             elif text.isdigit():
                 reply = (f"Stats for the emoji set Gram for {text}:\n\nUsage: {4000000 if text == '2026' else 249427}\n"
                          f"Installed: {3000 if text == '2026' else 500}\nRemoved: 100")
