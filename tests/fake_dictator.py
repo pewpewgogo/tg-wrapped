@@ -93,7 +93,8 @@ class Fake:
             return {"count": len(ms), "periods": [{"start": k, "count": n} for k, n in sorted(tally.items())]} if v == "a" else {"total": len(ms), "by_" + by: tally}
         if name == "my_sticker_sets":
             return {"sets": [{"title": "Gram", "short_name": "gramset", "stickers": 10, "kind": "emoji",
-                              "link": "https://t.me/addemoji/gramset"}]}
+                              "link": "https://t.me/addemoji/gramset"},
+                             {"title": "Quotes", "short_name": "Quotes_by_fStikBot", "stickers": 3, "kind": "stickers"}]}
         if name == "send_message" and a.get("chat") == "@Stickers":
             box = self.__dict__.setdefault("stickers_chat", [])
             text = a["text"]

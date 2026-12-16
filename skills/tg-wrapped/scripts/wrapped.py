@@ -2867,6 +2867,8 @@ class Collector:
             short = _get(st, "short_name", "name")
             if not short or short in done["sets"]:
                 continue
+            if re.search(r"_by_\w+bot$", short, re.I):   # made through another bot: @Stickers has no stats for it
+                continue
             if not self.left():
                 self.save("packs.json", done)
                 return False
