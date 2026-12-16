@@ -36,7 +36,7 @@ __version__ = "0.4.0"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
-QUICK_COVERAGE, QUICK_ROWS = 0.6, 6000  # quick mode reads the biggest chats until this share or this many rows
+QUICK_COVERAGE, QUICK_ROWS = 0.6, 15000  # quick mode reads the biggest chats until this share or this many rows
 LIVE_GAP = 15 * 60                     # you wrote less than this ago: a live chat, not a reply to time
 REPLY_WINDOW = 12 * 3600               # an answer later than this is a new conversation
 FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
@@ -1869,44 +1869,6 @@ def to_png(html_path, png_path, scale=1.5):
 
 # --------------------------------------------------------------------------- dictator
 
-def check_chat(argv):
-    """tg-wrapped check CHAT: how Telegram counts one chat, to see whether a number is right."""
-    if not argv:
-        print("usage: tg-wrapped check @username|chat_id [year]")
-        return 2
-    chat, year = argv[0], int(argv[1]) if len(argv) > 1 else dt.date.today().year
-    span = {"since": f"{year}-01-01", "until": f"{year + 1}-01-01"}
-    out = {"chat": chat, "year": year}
-    try:
-        out["info"] = harness("chat_info", {"chat": chat}, timeout=60)
-    except Exception as error:
-        out["info"] = str(error)[:200]
-    them = _get(out["info"], "id") if isinstance(out["info"], dict) else None
-    for label, extra in (("from_me", {"from": "me"}), ("from_them_id", {"from": str(them or chat)}),
-                         ("links", {"type": "link"}), ("photos", {"type": "photo"}),
-                         ("all_time_from_me", {"from": "me", "_all": 1}),
-                         ("me_by_month", {"from": "me", "by": "month", "since": f"{year - 1}-01-01"}),
-                         ("photos_by_month", {"type": "photo", "by": "month", "since": f"{year - 1}-01-01"})):
-        arguments = {"chat": chat, **({} if extra.pop("_all", None) else span), **extra}
-        if "by" in arguments:
-            arguments.pop("until", None)
-        try:
-            out[label] = harness("message_counts", arguments, timeout=90)
-        except Exception as error:
-            out[label] = str(error)[:200]
-    try:
-        page = harness("read_messages", {"chat": chat, "limit": 50}, timeout=60)
-        rows = _records(page, "messages", "items")
-        out["last_50_from_me"] = sum(1 for m in rows if _get(m, "from_me", "out", "outgoing"))
-        out["last_50"] = len(rows)
-        out["last_50_dates"] = [str(_get(rows[0], "date"))[:10], str(_get(rows[-1], "date"))[:10]] if rows else []
-        out["message_keys"] = sorted(rows[0].keys()) if rows and isinstance(rows[0], dict) else None
-    except Exception as error:
-        out["read"] = str(error)[:200]
-    print(json.dumps(out, ensure_ascii=False)[:8000])
-    return 0
-
-
 def harness(tool, arguments=None, service="telegram", timeout=180):
     """Call one of Dictator's tools from inside its VM.
 
@@ -2448,17 +2410,21 @@ class Collector:
         """Day-by-day tallies of what the user sent in one chat, plus how much the others sent.
 
         In quick mode only the year's total: one call per chat instead of up to fifteen."""
-        name = f"count_{chat['id']}.json"
+        name = f"count2_{chat['id']}.json"
         got = self.load(name)
         if got is not None:
             return got
+        mine = self.total(chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
+        if self.dateless(chat, me_ref, mine):
+            # Telegram's search ignores the dates here: read the chat instead of trusting its counts.
+            got = {"sent": None, "days": {}, "others": None, "dateless": True}
+            self.save(name, got)
+            return got
         if self.quick:
-            mine = self.total(chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
             got = {"sent": mine, "days": {}, "others": None}
             if mine is not None:
                 self.save(name, got)
             return got
-        mine = self.total(chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
         got = {"sent": mine, "days": {}, "others": None}
         if mine:
             months = self.by_period("month", chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
@@ -2482,6 +2448,19 @@ class Collector:
         if mine == 0 or (mine and got["days"]):          # an answer that failed is asked again next run
             self.save(name, got)
         return got
+
+    def dateless(self, chat, me_ref, mine):
+        """True when Telegram answers this chat's counts without its dates: in private chats its search
+        gives the whole history's total for any range that holds a message, and 0 for the rest."""
+        if not mine or mine < 30:
+            return False
+        if self.total(chat=chat["id"], **{"from": me_ref}) != mine:
+            return False
+        day = chat.get("last")
+        if not day or day < self.since:
+            return False
+        nxt = (dt.date.fromisoformat(day) + dt.timedelta(days=1)).isoformat()
+        return self.total(chat=chat["id"], since=day, until=nxt, **{"from": me_ref}) == mine
 
     def newest_id(self, chat_id, day):
         msgs = _records(self.call("read_messages", chat=chat_id, date=day, limit=1), "messages", "items")
@@ -2685,6 +2664,10 @@ class Collector:
         def covered():
             return sum((counts.get(str(i)) or {}).get("sent") or 0 for i in done_ids)
 
+        for chat in talk:                                # read in an earlier run: count what was read
+            known = counts.get(str(chat["id"]))
+            if chat["id"] in done_ids and known and known.get("dateless") and known["sent"] is None:
+                sent_total += self.count_read(chat, known)
         read_rows = sum(_line_count(self.cache / f"full_{i}.jsonl")
                         for i in done_ids) if self.quick else 0
         for chat in unknown + [c for c in sized if c not in unknown]:
@@ -2699,6 +2682,8 @@ class Collector:
                 todo["reading"] += 1
                 break
             done_ids.add(chat["id"])
+            if known.get("dateless"):
+                sent_total += self.count_read(chat, known)
             if self.quick:
                 read_rows += _line_count(self.cache / f"full_{chat['id']}.jsonl")
             else:
@@ -2708,6 +2693,16 @@ class Collector:
         if self.quick and not any(todo.values()):
             self.calibrate(talk, counts, done_ids, me_ref)
         return self.assemble(me_info, talk, channels, counts, done_ids, todo)
+
+    def count_read(self, chat, known):
+        """A chat whose counts Telegram can't give: what it holds, from its messages as read."""
+        rows = [json.loads(line) for line in
+                (self.cache / f"full_{chat['id']}.jsonl").read_text(encoding="utf-8").splitlines()]
+        known["sent"] = sum(1 for r in rows if r.get("from_me"))
+        known["others"] = len(rows) - known["sent"]
+        known["days"] = dict(collections.Counter(r["date"][:10] for r in rows if r.get("from_me")))
+        self.save(f"count2_{chat['id']}.json", known)
+        return known["sent"]
 
     def calibrate(self, talk, counts, done_ids, me_ref):
         """Quick mode keeps no day counts, and they are what tells UTC from the user's clock. Count the
@@ -2727,7 +2722,7 @@ class Collector:
             y, m = int(month[:4]), int(month[5:7])
             end = f"{y + (m == 12)}-{m % 12 + 1:02d}-01"
             known["days"].update(self.by_period("day", chat=chat["id"], since=month + "-01", until=end, **{"from": me_ref}))
-        self.save(f"count_{chat['id']}.json", known)
+        self.save(f"count2_{chat['id']}.json", known)
 
     def assemble(self, me_info, talk, channels, counts, done_ids, todo):
         lines, sent, detailed = [], 0, 0
@@ -2883,6 +2878,10 @@ def estimate(argv):
         t0 = time.monotonic()
         n = c.total(chat=talk[i]["id"], since=c.since, until=c.until, **{"from": me_ref})
         spent.append(time.monotonic() - t0)
+        if c.dateless(talk[i], me_ref, n):              # the whole history's count: share it by active months
+            months = c.by_period("month", chat=talk[i]["id"], since=f"{year - 1}-01-01", **{"from": me_ref})
+            this = sum(1 for k in months if k.startswith(str(year)))
+            n = int(n * this / max(1, len(months)) * 0.7)
         sample.append((i, n or 0))
     per_call = statistics.median(spent) if spent else 1.0
     busiest = max(sample, key=lambda x: x[1], default=None)
@@ -2970,8 +2969,6 @@ def main(argv=None):
         return collect(argv[1:])
     if argv[:1] == ["estimate"]:
         return estimate(argv[1:])
-    if argv[:1] == ["check"]:
-        return check_chat(argv[1:])
     if argv[:1] == ["call"]:                             # tg-wrapped call message_counts '{"chat": "me"}'
         print(json.dumps(harness(argv[1], json.loads(argv[2]) if len(argv) > 2 else {}), ensure_ascii=False))
         return 0
