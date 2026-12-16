@@ -3378,6 +3378,8 @@ def collect(argv):
 
 
 def _run_name(args):
+    if "--fast" in args:
+        return "fast"
     if "--all-years" in args:
         return "all-years" + ("-quick" if "--quick" in args else "")
     year = args[args.index("--year") + 1] if "--year" in args else str(dt.date.today().year)
@@ -3415,6 +3417,85 @@ def pagetest(argv):
     return 0
 
 
+def fast(argv):
+    """tg-wrapped _fast: the whole history in one pass, counts only, one call per chat.
+
+    Telegram's search counts the user's messages in a chat on the server without sending them, and in private
+    chats it ignores dates anyway, so one count per chat is the all-time total. No reading, so no hours, words
+    or peak day: the totals, the top contacts and groups, and own channels' posts. Resumable: every answer is
+    kept in .collect/fast.json."""
+    import time
+    root = Path("~/tg-wrapped").expanduser()
+    c = Collector(dt.date.today().year, root / "fast.jsonl", quick=True, minutes=600)
+    me_info = c.profile()
+    me = {str(x).lstrip("@") for x in (me_info["id"], me_info["username"], me_info["name"], "me") if x}
+    me_ref = me_info["id"] if me_info["id"] is not None else (me_info["username"] or "me")
+    chats = c.chats(me)
+    store = root / ".collect" / "fast.json"
+    done = json.loads(store.read_text(encoding="utf-8")) if store.exists() else {}
+    order = sorted(chats, key=lambda ch: ch.get("last") or "", reverse=True)   # recent chats first, channels last
+    order.sort(key=lambda ch: ch["kind"] == "channel")
+    began, calls0, asked = time.time(), c.calls_made, 0
+
+    def report(final=False):
+        mine = sum((r.get("mine") or 0) for r in done.values())
+        left = sum(1 for ch in order if str(ch["id"]) not in done)
+        took = time.time() - began
+        print(json.dumps({"done": final, "current": {"run": "fast", "messages": mine, "left": {"chats": left}},
+                          "chats_asked": asked, "calls": c.calls_made - calls0, "seconds": int(took),
+                          "per_second": round((c.calls_made - calls0) / took, 2) if took else None},
+                         ensure_ascii=False), flush=True)
+
+    for n, chat in enumerate(order):
+        key = str(chat["id"])
+        if key in done:
+            continue
+        got = {"title": chat["title"], "kind": chat["kind"], "last": chat.get("last")}
+        if chat["kind"] == "channel":
+            if c.call("admin_log", chat=chat["id"], limit=1) is not None:
+                got["own"], got["posts"] = True, c.total(chat=chat["id"])
+        else:
+            got["mine"] = c.total(chat=chat["id"], **{"from": me_ref})
+            if got["mine"] is None:                      # no answer: asked again next run
+                continue
+        done[key] = got
+        asked += 1
+        if asked % 50 == 0:
+            store.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
+            report()
+    # the others' side, only for the chats that matter: top contacts by the whole conversation
+    people = sorted((k for k, r in done.items() if r["kind"] in ("person", "bot") and r.get("mine")),
+                    key=lambda k: -done[k]["mine"])[:40]
+    for key in people:
+        if "theirs" not in done[key]:
+            done[key]["theirs"] = c.total(chat=int(key) if key.lstrip("-").isdigit() else key, **{"from": key})
+    store.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
+
+    def top(kind, n=10, by="mine"):
+        rows = [r for r in done.values() if r["kind"] in kind and (r.get(by) or 0) > 0]
+        rows.sort(key=lambda r: -(r.get(by) or 0))
+        return [{"title": r["title"], "mine": r.get("mine"), "theirs": r.get("theirs"), "posts": r.get("posts"),
+                 "last": r.get("last")} for r in rows[:n]]
+
+    by_kind = {}
+    for r in done.values():
+        if r.get("mine"):
+            k = by_kind.setdefault(r["kind"], {"chats": 0, "messages": 0})
+            k["chats"] += 1
+            k["messages"] += r["mine"]
+    out = {"mode": "fast", "messages": sum(v["messages"] for v in by_kind.values()), "by_kind": by_kind,
+           "chats_listed": len(chats), "chats_with_mine": sum(v["chats"] for v in by_kind.values()),
+           "failed": sum(1 for r in done.values() if r["kind"] != "channel" and r.get("mine") is None),
+           "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
+           "own_channels": top(("channel",), 10, by="posts"),
+           "top_conversations": sorted(top(("person", "bot"), 40), key=lambda r: -((r["mine"] or 0) + (r["theirs"] or 0)))[:10],
+           "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
+    (root / "summary-fast.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    report(final=True)
+    print(json.dumps({"finished": True, "run": "fast", "summary": str(root / "summary-fast.json")}), flush=True)
+    return 0
+
+
 def start(argv):
     """tg-wrapped start [collect options]: collect in the background until done, then write the summary.
     The agent's terminal stops a command after a minute; this keeps going on its own."""
@@ -3432,7 +3513,8 @@ def start(argv):
         except (OSError, ValueError):
             pass
     with open(log, "a", encoding="utf-8") as out:
-        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_loop", *argv], stdout=out,
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_fast" if "--fast" in argv else "_loop",
+                                 *argv], stdout=out,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     pid_file.write_text(str(proc.pid))
     print(json.dumps({"started": True, "run": name, "pid": proc.pid, "log": str(log),
@@ -3595,6 +3677,8 @@ def main(argv=None):
         return pagetest(argv[1:])
     if argv[:1] == ["start"]:
         return start(argv[1:])
+    if argv[:1] == ["_fast"]:
+        return fast(argv[1:])
     if argv[:1] == ["_loop"]:
         return _loop(argv[1:])
     if argv[:1] == ["status"]:
