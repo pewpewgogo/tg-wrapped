@@ -2495,7 +2495,7 @@ class Collector:
         # the account has gone quiet in. Their last message is unknown, so every year looks in them.
         cursor = None
         for _page in range(50):
-            got = self.call("list_contacts", limit=1000, **({"cursor": cursor} if cursor else {}))
+            got = self.call("list_contacts", limit=10000, **({"cursor": cursor} if cursor else {}))
             lists.append({"chats": [dict(c, type=c.get("type") or "private", last_message=None)
                                     for c in _records(got, "contacts", "users", "items") if isinstance(c, dict)]})
             cursor = _get(got, "next_cursor", "cursor") if isinstance(got, dict) else None
