@@ -2379,22 +2379,27 @@ class Collector:
             text = result.get("outline") if isinstance(result, dict) else None
             text = text if isinstance(text, str) else json.dumps(result, ensure_ascii=False)
             rows = re.findall(r"\[(s\d+e\d+)\] (list|table|scroll)([^\n{]*)\{([^}]*)\}", text)
-            rows = [(i, label) for i, _role, label, acts in rows if "scroll" in acts]
-            chats = [i for i, label in rows if re.search(r"chat|чат", label, re.I)]
-            return (chats or [i for i, _label in rows] or [None])[0]
+            rows = [(i, role, label) for i, role, label, acts in rows if "scroll" in acts]
+            chats = [i for i, _role, label in rows if re.search(r"chat|чат", label, re.I)]
+            lists = [i for i, role, _label in rows if role in ("list", "table")]
+            return (chats or lists or [i for i, _r, _l in rows] or [None])[0]
 
         self.call("show_folder", folder="all")
+        time.sleep(1.5)                                  # the list redraws after the switch
         target = list_id(self.call("ui_snapshot") or {})
         if target is None:
             return False
         self.scrolled = True
-        start, best, still = shown, shown, 0
+        start, best, still, misses = shown, shown, 0, 0
         for _round in range(80):
-            if not self.left() or still >= 3:
+            if not self.left() or still >= 3 or misses >= 4:
                 break
             after = self.call("ui_scroll", id=target, direction="bottom")
-            if after is None:
-                break
+            if after is None or (isinstance(after, dict) and after.get("error")):
+                misses += 1                              # ids go stale when the screen changes: look again
+                time.sleep(1)
+                target = list_id(self.call("ui_snapshot") or {}) or target
+                continue
             time.sleep(1.5)
             target = list_id(after) or target
             now = sum(len(_records(page, "chats", "items")) for page in self.listing())
