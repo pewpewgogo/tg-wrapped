@@ -91,6 +91,10 @@ class Fake:
                 tally[key] = tally.get(key, 0) + 1
             return {"count": len(ms), "periods": [{"start": k, "count": n} for k, n in sorted(tally.items())]} if v == "a" else {"total": len(ms), "by_" + by: tally}
         if name == "read_messages":
+            hole = getattr(self, "hole", None)                       # older history not loaded yet, a few times
+            if hole and a.get("chat") == hole[0] and a.get("before") and a["before"] <= hole[1] and self.hole_left > 0:
+                self.hole_left -= 1
+                return {"messages": [], "older_not_loaded": "Older messages are not loaded yet."}
             ms = self.history[a["chat"]]
             if a.get("before"): ms = [m for m in ms if m["id"] < a["before"]]
             elif a.get("date"):

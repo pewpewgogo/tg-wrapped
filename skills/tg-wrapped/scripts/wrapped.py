@@ -2533,7 +2533,28 @@ class Collector:
             if not self.left():
                 yield None, arguments.get("before")
                 return
-            result = self.call("read_messages", **arguments)
+            result, tries = None, 0
+            while tries < 4:                             # Telegram loads older history from its servers
+                result = self.call("read_messages", **arguments)
+                if isinstance(result, (dict, list)) and (_records(result, "messages", "items") or
+                                                         not _get(result if isinstance(result, dict) else {}, "older_not_loaded")):
+                    break
+                tries += 1
+                import time
+                time.sleep(2)
+            if result is None or (isinstance(result, dict) and result.get("older_not_loaded")
+                                  and not _records(result, "messages", "items")):
+                # not loaded yet: not the start of the chat. Keep the place; a later run tries again,
+                # and after a few runs the chat is taken as far as it loaded, with a warning
+                misses = self.load("unloaded.json") or {}
+                key = str(chat_id)
+                misses[key] = misses.get(key, 0) + 1
+                self.save("unloaded.json", misses)
+                if misses[key] < 4:
+                    yield None, arguments.get("before")
+                    return
+                self.warn(f"Telegram did not load the older history of one chat (id {chat_id}): it may count short")
+                return
             msgs = _records(result, "messages", "items")
             ids = [_int(_get(m, "id", "message_id")) for m in msgs]
             fresh = [(m, i) for m, i in zip(msgs, ids) if i is None or i not in seen]

@@ -599,6 +599,19 @@ class Collecting(Base):
         self.assertFalse(any(tool == "message_counts" for tool, _a in fake.calls))
         self.assertTrue(any(tool == "search_messages" for tool, _a in fake.calls))
 
+    def test_history_not_loaded_yet_is_not_the_start_of_a_chat(self):
+        real = fake_dictator.Fake.__init__
+        def init(self, *a, **k):
+            real(self, *a, **k)
+            self.hole, self.hole_left = (201, 400), 6                 # Mira's older half arrives late
+        fake_dictator.Fake.__init__ = init
+        try:
+            reports, s, fake, _out = self.collect("a", tag="hole")
+        finally:
+            fake_dictator.Fake.__init__ = real
+        self.assertTrue(reports[-1]["done"])
+        self.assertEqual(s["top_person"]["messages"], self.truth(fake)["mira"])
+
     def test_quick_mode_pages_past_an_early_stop(self):
         real = fake_dictator.Fake.__init__
         def init(self, *a, **k):
