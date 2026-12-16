@@ -2490,6 +2490,19 @@ class Collector:
                 ref = _get(folder, "id", "title", "name")
                 if ref is not None:
                     lists.append(self.call("list_chats", limit=100, folder=str(ref)))
+        # list_chats pages only the chats this client has loaded (often ~100 plus folders). Telegram's own
+        # server lists reach further: every contact (a private chat to look in) and the groups and channels
+        # the account has gone quiet in. Their last message is unknown, so every year looks in them.
+        cursor = None
+        for _page in range(50):
+            got = self.call("list_contacts", limit=1000, **({"cursor": cursor} if cursor else {}))
+            lists.append({"chats": [dict(c, type=c.get("type") or "private", last_message=None)
+                                    for c in _records(got, "contacts", "users", "items") if isinstance(c, dict)]})
+            cursor = _get(got, "next_cursor", "cursor") if isinstance(got, dict) else None
+            if not cursor:
+                break
+        lists.append({"chats": [dict(c, last_message=None) for c in
+                                _records(self.call("inactive_chats"), "chats", "items") if isinstance(c, dict)]})
         for listing in lists:
             for chat in _records(listing, "chats", "items"):
                 cid = _get(chat, "id", "chat_id")
