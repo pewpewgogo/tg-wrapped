@@ -2402,7 +2402,13 @@ class Collector:
                 continue
             time.sleep(1.5)
             target = list_id(after) or target
-            now = sum(len(_records(page, "chats", "items")) for page in self.listing())
+            pages = self.listing()
+            now = sum(len(_records(page, "chats", "items")) for page in pages)
+            oldest = [_get(ch, "last_message") for page in pages[-1:] for ch in _records(page, "chats", "items")[-5:]]
+            oldest = [_local(_get(x, "date") if isinstance(x, dict) else x) for x in oldest if x]
+            if oldest and all(d and d.date().isoformat() < self.since for d in oldest):
+                best = max(best, now)                    # the list has reached chats quiet all year
+                break
             still = still + 1 if now <= best else 0
             best = max(best, now)
             self.say(f"loading the chat list: {best} chats")
