@@ -229,7 +229,7 @@ def embedded():
              'packed = base64.b85decode("".join(sys.stdin.read().split()))',
              "for name, text in json.loads(lzma.decompress(packed).decode()).items():",
              "    pathlib.Path(sys.argv[1], name).write_bytes(text.encode())' \"$D\" <<'TG_WRAPPED_PAYLOAD'",
-             "\n".join(textwrap.wrap(payload, 100)),
+             "\n".join(textwrap.wrap(payload, 1000)),
              "TG_WRAPPED_PAYLOAD",
              f'ok {hashlib.sha256(slim(SCRIPT.read_text(encoding="utf-8")).encode()).hexdigest()} "$D/scripts/wrapped.py" || {{ echo "tg-wrapped: wrapped.py is damaged"; exit 1; }}',
              "",

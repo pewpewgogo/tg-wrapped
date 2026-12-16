@@ -2306,10 +2306,9 @@ class Collector:
     its time limit loses nothing and the next run carries on."""
 
     def __init__(self, year, out, tz=None, minutes=2.5, coverage=0.8, max_messages=60000, say=None, quick=False,
-                 since=None, pack_stats=False, type_folders=False):
+                 since=None, pack_stats=False):
         import time
         self.year, self.tz, self.quick, self.pack_stats_on = year, tz, quick, pack_stats
-        self.type_folders = type_folders
         self.out = Path(out).expanduser()
         self.cache = self.out.parent / ".collect" / ((f"{year}-quick" if quick else str(year)) + (f"-{since}" if since else ""))
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -2499,8 +2498,6 @@ class Collector:
                 ref = _get(folder, "id", "title", "name")
                 if ref is not None:
                     lists.append(self.call("list_chats", limit=100, folder=str(ref)))
-        if self.type_folders:
-            lists += self.type_folder_lists(lists)
         # list_chats pages only the chats this client has loaded (often ~100 plus folders). Telegram's own
         # server lists reach further: every contact (a private chat to look in) and the groups and channels
         # the account has gone quiet in. Their last message is unknown, so every year looks in them.
@@ -2530,33 +2527,6 @@ class Collector:
                              "then follow references/collect.md by hand.")
         got = list(found.values())
         shared.write_text(json.dumps({"reach": self.reach, "chats": got}, ensure_ascii=False), encoding="utf-8")
-        return got
-
-    TYPE_FOLDER = "tgw scan"
-
-    def type_folder_lists(self, lists):
-        """Dictator gives at most 100 chats per list, but a folder's list is its own hundred: one temporary
-        folder, switched through each chat type, reaches the newest 100 bots, groups, channels and people
-        apart. Asks to create it, to change it once per type and to delete it."""
-        seed = next((_get(c, "id", "chat_id") for l in lists for c in _records(l, "chats", "items")), None)
-        if seed is None:
-            return []
-        made = self.call("create_folder", title=self.TYPE_FOLDER, chats=[str(seed)])
-        if made is None:
-            self.warnings.append("type folders: the folder was not created, so lists stop at 100 chats")
-            return []
-        ref = str(_get(made, "id", "folder_id", "folder") or self.TYPE_FOLDER) if isinstance(made, dict) else self.TYPE_FOLDER
-        got = []
-        try:
-            for kind in ("contacts", "non_contacts", "groups", "channels", "bots"):
-                if not self.left():
-                    break
-                if self.call("edit_folder", folder=ref, include_types=[kind], remove_chats=[str(seed)],
-                             exclude_muted=False, exclude_read=False, exclude_archived=False) is None:
-                    continue
-                got += self.listing(folder=ref)
-        finally:
-            self.call("delete_folder", folder=ref)
         return got
 
     def scroll_in(self, shown):
@@ -3349,9 +3319,6 @@ def collect(argv):
                     help="ask @Stickers for the numbers of the user's own sets (sends it three messages per set)")
     ap.add_argument("--quick", action="store_true",
                     help="exact counts sooner: your messages in groups found by search, private chats read whole")
-    ap.add_argument("--type-folders", action="store_true",
-                    help="reach past Dictator's 100-chat lists: a temporary folder per chat type (asks to create, "
-                         "edit and delete one folder)")
     ap.add_argument("--all-years", action="store_true",
                     help="every year with your messages, newest first, one file per year; run again to continue")
     a = ap.parse_args(argv)
@@ -3372,7 +3339,7 @@ def collect(argv):
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.touch()
     report = Collector(year, out, _zone(a.tz), a.minutes, a.coverage, quick=a.quick, since=a.since,
-                       pack_stats=a.pack_stats, type_folders=a.type_folders).run()
+                       pack_stats=a.pack_stats).run()
     print(json.dumps(report, ensure_ascii=False))
     return 0 if report["messages"] else 1
 
@@ -3385,36 +3352,6 @@ def _run_name(args):
     year = args[args.index("--year") + 1] if "--year" in args else str(dt.date.today().year)
     return year + ("-quick" if "--quick" in args else "")
 
-
-def pagetest(argv):
-    """tg-wrapped pagetest [SIZES]: how far list_chats reaches at each page size, main list and archive.
-    Prints one line per list and size: calls, distinct chats, oldest last message, seconds, last note."""
-    import time
-    sizes = [int(x) for x in argv] or [5, 10, 20, 50]
-    for archived in (False, True):
-        for size in sizes:
-            cursor, ids, calls, oldest, began, result, kinds = "start", set(), 0, "", time.time(), {}, {}
-            while cursor and calls < 2000:
-                arguments = {"limit": size, "cursor": cursor, **({"archived": True} if archived else {})}
-                try:
-                    result = harness("list_chats", arguments) or {}
-                except Exception as error:
-                    result = {"note": str(error)}
-                    break
-                calls += 1
-                for chat in _records(result, "chats", "items"):
-                    key = str(_get(chat, "id", "chat_id"))
-                    if key not in ids:
-                        kinds[str(_get(chat, "type", "kind") or "?")] = kinds.get(str(_get(chat, "type", "kind") or "?"), 0) + 1
-                    ids.add(key)
-                    last = _get(chat, "last_message")
-                    day = str(_get(last, "date") if isinstance(last, dict) else last or "")
-                    oldest = day if day and (not oldest or day < oldest) else oldest
-                cursor = None if result.get("done") else result.get("next_cursor")
-            print(json.dumps({"list": "archive" if archived else "main", "page": size, "calls": calls,
-                              "chats": len(ids), "kinds": kinds, "oldest": oldest, "seconds": int(time.time() - began),
-                              "note": str(result.get("note") or "")[:120]}, ensure_ascii=False), flush=True)
-    return 0
 
 
 def fast(argv):
@@ -3644,8 +3581,7 @@ def collect_all(a, today):
             continue
         out = root / f"messages-{year}{suffix}.jsonl"
         r = Collector(year, out, _zone(a.tz), max(0.25, left / 60), a.coverage, quick=a.quick,
-                      pack_stats=a.pack_stats and year == today.year,
-                      type_folders=a.type_folders).run()   # set totals are all-time: ask once
+                      pack_stats=a.pack_stats and year == today.year).run()   # set totals are all-time: ask once
         if not r["done"]:
             report.update(year=year, current=r)
             break
@@ -3673,8 +3609,6 @@ def main(argv=None):
         return stats(argv[1:])
     if argv[:1] == ["summary"]:
         return summary(argv[1:])
-    if argv[:1] == ["pagetest"]:
-        return pagetest(argv[1:])
     if argv[:1] == ["start"]:
         return start(argv[1:])
     if argv[:1] == ["_fast"]:
