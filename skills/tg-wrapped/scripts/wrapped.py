@@ -2881,8 +2881,8 @@ class Collector:
         if done["ranked"]:
             by_title = {(_get(st, "title") or "").strip(): st for st in sets}
             sets = [by_title[t] for t in done["ranked"] if t in by_title]
-        else:
-            sets = sets[:PACK_TOP]
+        else:                                   # no ranking: only a handful, not every set
+            sets = sets[:10]
         for st in sets:
             short = _get(st, "short_name", "name")
             if not short or short in done["sets"]:
@@ -2926,7 +2926,7 @@ class Collector:
         Only replies newer than the newest message before sending count, so an old answer is never reused."""
         import time
         def newest():
-            got = _records(self.call("read_messages", chat="@Stickers", limit=5), "messages", "items")
+            got = _records(self.call("read_messages", chat="@Stickers", limit=10), "messages", "items")
             return max([_int(_get(m, "id", "message_id")) or 0 for m in got] or [0]), got
         reply = None
         for text in texts:
@@ -2938,8 +2938,12 @@ class Collector:
                 time.sleep(1.5)
                 _top_id, got = newest()
                 later = [m for m in got if not _get(m, "outgoing") and (_int(_get(m, "id", "message_id")) or 0) > before]
-                if later:
-                    reply = str(_get(max(later, key=lambda m: _int(_get(m, "id", "message_id")) or 0), "text") or "")
+                if later:                        # a long answer (/packtop 100) comes as several messages
+                    time.sleep(2)
+                    _top_id, got = newest()
+                    later = [m for m in got if not _get(m, "outgoing") and (_int(_get(m, "id", "message_id")) or 0) > before]
+                    later.sort(key=lambda m: _int(_get(m, "id", "message_id")) or 0)
+                    reply = "\n".join(str(_get(m, "text") or "") for m in later)
                     break
             if reply is None:
                 return None
