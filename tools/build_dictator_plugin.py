@@ -178,21 +178,33 @@ def bootstrap(ref, setup_text, repo=REPO):
     ])
 
 
+def slim(text):
+    """The script without # comments: the plugin file must stay under 64 KB. Strings are untouched."""
+    import io, tokenize
+    lines = text.splitlines(keepends=True)
+    for tok in reversed(list(tokenize.generate_tokens(io.StringIO(text).readline))):
+        if tok.type == tokenize.COMMENT and tok.start[0] > 1:
+            row, col = tok.start
+            line = lines[row - 1]
+            lines[row - 1] = line[:col].rstrip() + "\n"
+    return "".join(l for l in lines if l.strip() or l == "\n")
+
+
 def embedded():
     """One self-contained plugin file: wrapped.py travels inside it."""
-    files = {"scripts/wrapped.py": SCRIPT.read_text(encoding="utf-8")}   # collect.md stays out: 64 KB
+    files = {"scripts/wrapped.py": slim(SCRIPT.read_text(encoding="utf-8"))}   # collect.md stays out: 64 KB
     packed = lzma.compress(json.dumps(files, ensure_ascii=False).encode(), preset=9 | lzma.PRESET_EXTREME)
     payload = base64.b85encode(packed).decode()
     lines = [HEAD.rstrip(), "",
-             "# wrapped.py, as JSON, xz + base85. The unpacked script must match the SHA-256",
-             "# below, which is the hash of skills/tg-wrapped/scripts/wrapped.py in the repository.",
+             "# wrapped.py without its comments, as JSON, xz + base85. The unpacked script must match",
+             "# the SHA-256 below (skills/tg-wrapped/scripts/wrapped.py with # comments cut).",
              "python3 -c 'import base64, json, lzma, pathlib, sys",
              'packed = base64.b85decode("".join(sys.stdin.read().split()))',
              "for name, text in json.loads(lzma.decompress(packed).decode()).items():",
              "    pathlib.Path(sys.argv[1], name).write_bytes(text.encode())' \"$D\" <<'TG_WRAPPED_PAYLOAD'",
              "\n".join(textwrap.wrap(payload, 100)),
              "TG_WRAPPED_PAYLOAD",
-             f'ok {sha(SCRIPT)} "$D/scripts/wrapped.py" || {{ echo "tg-wrapped: wrapped.py is damaged"; exit 1; }}',
+             f'ok {hashlib.sha256(slim(SCRIPT.read_text(encoding="utf-8")).encode()).hexdigest()} "$D/scripts/wrapped.py" || {{ echo "tg-wrapped: wrapped.py is damaged"; exit 1; }}',
              "",
              "# Fonts (Unbounded and Onest, SIL Open Font License) from the npm registry. Optional:",
              "# without them the card still renders, in a system font.",

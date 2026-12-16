@@ -121,6 +121,12 @@ def _row_extra(row):
                  comments=num("comments"), forwards=num("forwards"))
     elif row.get("story") is not None:
         m.update(x="story", views=num("views"), reactions=num("reactions"))
+    elif row.get("stars_tx") is not None:
+        m.update(x="stars", kind=str(row["stars_tx"] or "other"), amount=int(row.get("amount") or 0),
+                 who=str(row.get("with") or ""))
+    elif row.get("pack") is not None:
+        m.update(x="pack", name=str(row["pack"]), kind=str(row.get("kind") or "stickers"),
+                 **{k: num(k) for k in ("stickers", "usage", "installed", "removed", "total_usage", "total_installed")})
     else:
         side = "sent" if str(row["gift"]).lower() in ("sent", "out", "outgoing", "given") else "received"
         who = row.get("to") if side == "sent" else row.get("from")
@@ -131,7 +137,7 @@ def _row_extra(row):
 
 def _row_message(row):
     """One line of the JSONL format (see SKILL.md) -> the dict Year.add() expects."""
-    if any(row.get(key) is not None for key in ("channel", "post", "story", "gift")):
+    if any(row.get(key) is not None for key in ("channel", "post", "story", "gift", "stars_tx", "pack")):
         return _row_extra(row)
     when = _when(row["date"])
     chat = str(row.get("chat") or "Unknown")
@@ -388,6 +394,10 @@ class Year:
         self.stories = collections.Counter()             # count, views, reactions
         self.gifts = {side: {"n": 0, "stars": 0, "collectibles": 0, "who": collections.Counter()}
                       for side in ("received", "sent")}
+        self.stars = collections.Counter()               # spent, earned, and spent by kind
+        self.stars_kinds = collections.Counter()
+        self.packs = []                                  # your sticker and emoji sets with @Stickers' numbers
+        self.made = collections.Counter()                # bots, mini apps and sets made this year
 
     def extra(self, m):
         kind = m["x"]
@@ -403,6 +413,15 @@ class Year:
             if self.top_post is None or m["views"] > self.top_post["views"]:
                 self.top_post = {"chat": m["chat"], "date": m["dt"].date().isoformat() if m["dt"] else None,
                                  "views": m["views"], "reactions": m["reactions"]}
+        elif kind == "stars":
+            if m["amount"] < 0:
+                self.stars["spent"] += -m["amount"]
+                self.stars_kinds[m["kind"]] += -m["amount"]
+            else:
+                self.stars["earned"] += m["amount"]
+            self.stars["count"] += 1
+        elif kind == "pack":
+            self.packs.append(m)
         elif kind == "story":
             self.stories["count"] += 1
             self.stories["views"] += m["views"]
@@ -466,6 +485,15 @@ class Year:
                 self.received += m["n"]
                 chat[3] += m["n"]
             return
+        text = (m.get("text") or "").strip()
+        if not m["me"] and chat[0] == "BotFather" and "Congratulations on your new bot" in text:
+            self.made["bots"] += 1
+        if m["me"] and text.startswith("/"):
+            command = text.split()[0].split("@")[0].lower()
+            if chat[0] == "BotFather" and command == "/newapp":
+                self.made["apps"] += 1
+            if chat[0] == "Stickers" and command in ("/newpack", "/newemojipack", "/newvideo", "/newanimated", "/newmasks"):
+                self.made["sets"] += 1
         if not m["me"]:
             self.received += 1
             chat[3] += 1
@@ -627,6 +655,15 @@ class Year:
                              "top": _top(g["who"], 1)[0] if g["who"] else None}
                       for side, g in self.gifts.items()},
         }
+        s["stars"] = {"spent": self.stars["spent"], "earned": self.stars["earned"],
+                      "transactions": self.stars["count"], "spent_on": _top(self.stars_kinds, 3)}
+        packs = sorted(self.packs, key=lambda p: -p["usage"])
+        s["packs"] = {"count": len(packs), "usage": sum(p["usage"] for p in packs),
+                      "installed": sum(p["installed"] for p in packs),
+                      "total_usage": sum(p["total_usage"] for p in packs),
+                      "top": [{"name": p["name"], "kind": p["kind"], "usage": p["usage"], "installed": p["installed"],
+                               "total_usage": p["total_usage"]} for p in packs[:5]]}
+        s["made"] = {"bots": self.made["bots"], "apps": self.made["apps"], "sets": self.made["sets"]}
         s["gifts"]["received"]["list"] = [{"stars": stars, "from": who, "collectible": bool(rare)} for stars, who, rare
                                           in sorted(self.gift_list, key=lambda g: (-g[2], -g[0]))[:6]]
         s["persona"] = persona(s)
@@ -2191,9 +2228,9 @@ class Collector:
     its time limit loses nothing and the next run carries on."""
 
     def __init__(self, year, out, tz=None, minutes=2.5, coverage=0.8, max_messages=60000, say=None, quick=False,
-                 since=None):
+                 since=None, pack_stats=False):
         import time
-        self.year, self.tz, self.quick = year, tz, quick
+        self.year, self.tz, self.quick, self.pack_stats_on = year, tz, quick, pack_stats
         self.out = Path(out).expanduser()
         self.cache = self.out.parent / ".collect" / ((f"{year}-quick" if quick else str(year)) + (f"-{since}" if since else ""))
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -2694,7 +2731,7 @@ class Collector:
 
     # -- the rest of Telegram
     def small_extras(self):
-        if self.load("extras.json") is not None:
+        if self.load("extras-2.json") is not None:
             return
         rows = []
         calls = self.call("recent_calls", limit=100) or self.call("recent_calls")
@@ -2724,13 +2761,17 @@ class Collector:
                              or "unique" in label or "t.me/nft" in label})
         offset = 0
         for _page in range(30):
-            page = self.call("stars_history", direction="outgoing", from_date=self.since,
+            page = self.call("stars_history", direction="all", from_date=self.since,
                              until_date=f"{self.year}-12-31", limit=100, offset=offset)
             for t in _records(page, "transactions", "items"):
                 when = self.when(_get(t, "date", "time"))
-                if when and when.year == self.year and "gift" in str(_get(t, "kind", "type") or "").lower():
-                    rows.append({"gift": "sent", "date": when.date().isoformat(),
-                                 "stars": abs(_int(_get(t, "amount", "stars")) or 0), "to": _who(t)})
+                if not when or when.year != self.year:
+                    continue
+                kind = str(_get(t, "kind", "type") or "other").lower()
+                amount = _int(_get(t, "amount", "stars")) or 0
+                rows.append({"stars_tx": kind, "amount": amount, "date": when.date().isoformat(), "with": _who(t)})
+                if "gift" in kind and amount < 0:
+                    rows.append({"gift": "sent", "date": when.date().isoformat(), "stars": -amount, "to": _who(t)})
             offset = _get(page, "next_offset") if isinstance(page, dict) else None
             if not offset or not _get(page, "more"):
                 break
@@ -2739,9 +2780,67 @@ class Collector:
             if when and when.year == self.year:
                 rows.append({"story": True, "date": when.date().isoformat(), "views": _int(_get(st, "views")) or 0,
                              "reactions": _int(_get(st, "reactions")) or 0})
-        self.save("extras.json", rows)
+        self.save("extras-2.json", rows)
 
-    def channel(self, chat):
+    def pack_stats(self):
+        """Usage of the user's own sticker and emoji sets, from @Stickers: /packstats, the set, then the
+        year. It sends three messages per set to @Stickers, so it runs only when asked (--pack-stats)."""
+        done = self.load("packs.json") or {"rows": [], "sets": []}
+        listed = self.call("my_sticker_sets", action="list")
+        if listed is None:
+            return True
+        sets = _records(listed, "sets", "items")
+        for st in sets:
+            short = _get(st, "short_name", "name")
+            if not short or short in done["sets"]:
+                continue
+            if not self.left():
+                self.save("packs.json", done)
+                return False
+            total = self.ask_stickers(["/packstats", short], "Total usage")
+            year = self.ask_stickers([str(self.year)], f"for {self.year}") if total else None
+            if total is None:
+                self.warn(f"@Stickers gave no numbers for the set {short}")
+                done["sets"].append(short)
+                continue
+
+            def num(text, label):
+                hit = re.search(label + r":\s*([\d,\s]+)", text or "")
+                return int(re.sub(r"\D", "", hit.group(1))) if hit and re.sub(r"\D", "", hit.group(1)) else 0
+            done["rows"].append({"pack": _get(st, "title") or short, "kind": _get(st, "kind") or "stickers",
+                                 "stickers": _int(_get(st, "stickers", "count")) or 0,
+                                 "usage": num(year, "Usage"), "installed": num(year, "Installed"),
+                                 "removed": num(year, "Removed"), "total_usage": num(total, "Total usage"),
+                                 "total_installed": num(total, "Total installed"),
+                                 "date": f"{self.year}-12-31"})
+            done["sets"].append(short)
+            self.save("packs.json", done)
+        self.save("packs.json", done)
+        return True
+
+    def ask_stickers(self, texts, wanted):
+        """Send texts to @Stickers one by one and return the bot's reply that contains wanted."""
+        import time
+        reply = None
+        for text in texts:
+            sent = self.call("send_message", chat="@Stickers", text=text)
+            if sent is None:
+                return None
+            mine = _get(sent, "id", "message_id") if isinstance(sent, dict) else None
+            reply = None
+            for _ in range(12):
+                time.sleep(1.5)
+                got = _records(self.call("read_messages", chat="@Stickers", limit=3), "messages", "items")
+                later = [m for m in got if not _from_me(m, {"me"}) and
+                         (mine is None or (_int(_get(m, "id", "message_id")) or 0) > _int(mine))]
+                if later:
+                    reply = str(_get(later[-1], "text") or "")
+                    break
+            if reply is None:
+                return None
+        return reply if wanted.lower() in reply.lower() else None
+
+    def channel(self, chat, own_only=False):
         """A followed channel: posts this year and how many are still unread. An own channel: its posts."""
         name = f"channel_{chat['id']}.json"
         if self.load(name) is not None:
@@ -2761,6 +2860,9 @@ class Collector:
             self.save(name, rows)
             return True
 
+        if own_only:                                     # quick mode leaves followed channels out
+            self.save(name, [])
+            return True
         row = {"channel": chat["title"], "unread": chat["unread"]}
         span = self.id_span(chat["id"])
         if span is not None:
@@ -2778,7 +2880,7 @@ class Collector:
         everything = self.chats(me)
         chats = self.in_year(everything)
         talk = [c for c in chats if c["kind"] != "channel"]
-        channels = [c for c in chats if c["kind"] == "channel"] if not self.quick else []
+        channels = [c for c in chats if c["kind"] == "channel"]   # quick mode: only the user's own
         self.say(f"{len(chats)} of {len(everything)} chats were active in {self.year}, "
                  f"{sum(c['kind'] == 'channel' for c in chats)} of them channels")
 
@@ -2799,7 +2901,10 @@ class Collector:
         if self.left():
             self.small_extras()                          # 2. calls, gifts, stories
         for chat in channels:                            # 3. channels read, own posts
-            if not self.left() or not self.channel(chat):
+            if not self.left() or not self.channel(chat, own_only=self.quick):
+                todo["channels"] += 1
+        if self.pack_stats_on and self.left():           # 3b. @Stickers' numbers for the user's own sets
+            if not self.pack_stats():
                 todo["channels"] += 1
 
         # 4. full reads, biggest chats first, until enough of the year is covered
@@ -2906,7 +3011,7 @@ class Collector:
                 first = min(known["days"])
                 lines.append(json.dumps(dict(base, date=first, from_me=False, count=known["others"]),
                                         ensure_ascii=False) + "\n")
-        for row in self.load("extras.json") or []:
+        for row in self.load("extras-2.json") or []:
             lines.append(local(json.dumps(row, ensure_ascii=False)))
         posts = followed = 0
         for chat in channels:
@@ -3071,8 +3176,10 @@ def collect(argv):
     ap.add_argument("--coverage", type=float, default=0.8, help="share of sent messages to read in full")
     ap.add_argument("--fresh", action="store_true", help="forget what earlier runs collected")
     ap.add_argument("--since", help="start on this day (YYYY-MM-DD) instead of January 1: a short test run")
+    ap.add_argument("--pack-stats", action="store_true",
+                    help="ask @Stickers for the numbers of the user's own sets (sends it three messages per set)")
     ap.add_argument("--quick", action="store_true",
-                    help="the main card in a few minutes: one count per chat, the biggest chats read in part")
+                    help="exact counts sooner: your messages in groups found by search, private chats read whole")
     a = ap.parse_args(argv)
     today = dt.date.today()
     year = a.year or (today.year - 1 if today.month == 1 else today.year)
@@ -3088,7 +3195,8 @@ def collect(argv):
         (out.parent / ".collect" / "chats-2.json").unlink(missing_ok=True)
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.touch()
-    report = Collector(year, out, _zone(a.tz), a.minutes, a.coverage, quick=a.quick, since=a.since).run()
+    report = Collector(year, out, _zone(a.tz), a.minutes, a.coverage, quick=a.quick, since=a.since,
+                       pack_stats=a.pack_stats).run()
     print(json.dumps(report, ensure_ascii=False))
     return 0 if report["messages"] else 1
 

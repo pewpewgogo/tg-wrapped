@@ -591,13 +591,19 @@ class Collecting(Base):
         self.assertEqual(s["calls"]["longest_sec"], 3047)
         self.assertGreater(s["active_days"], full["active_days"] * 0.5)
         self.assertEqual(reports[-1].get("utc_offset_hours", 0), 0)
-        self.assertFalse(any(tool == "admin_log" for tool, _a in fake.calls))  # channels wait for the full run
+        followed = [a for tool, a in fake.calls if tool == "read_messages" and str(a.get("chat", "")).startswith("-100")]
+        self.assertFalse(followed and not any(tool == "admin_log" for tool, _a in fake.calls))  # only own channels are read
 
     def test_quick_mode_finds_groups_by_search_without_counts(self):
         reports, s, fake, _out = self.collect("a", tag="quicksearch", quick=True)
         self.assertEqual(s["messages"], self.truth(fake)["sent"])
         self.assertFalse(any(tool == "message_counts" for tool, _a in fake.calls))
         self.assertTrue(any(tool == "search_messages" for tool, _a in fake.calls))
+
+    def test_stars_count_every_kind_spent(self):
+        _r, s, _fake, _out = self.collect("a", tag="stars")
+        self.assertEqual(s["stars"]["spent"], 265)
+        self.assertEqual(s["gifts"]["sent"]["stars"], 250)
 
     def test_history_not_loaded_yet_is_not_the_start_of_a_chat(self):
         real = fake_dictator.Fake.__init__
