@@ -89,11 +89,25 @@ class Fake:
             ms = self.history[a["chat"]]
             if a.get("before"): ms = [m for m in ms if m["id"] < a["before"]]
             elif a.get("date"):
-                end = dt.datetime.fromisoformat(a["date"]).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
+                end = dt.datetime.fromisoformat(a["date"]).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1) \
+                    - dt.timedelta(hours=self.offset)                # the end of the day on the user's Mac
                 ms = [m for m in ms if m["date"] < end]
             page = ms[-a.get("limit", 20):]
             out = {"messages": [self.msg(m) for m in page]}
             if len(page) == a.get("limit", 20) and len(ms) > len(page): out["next_before"] = page[0]["id"]
+            return out
+        if name == "search_messages":                                 # since/until are UTC days, like Dictator's
+            ms = [m for m in self.history[a["chat"]]
+                  if str(a.get("from")) == "42" and m["from_me"]
+                  and (not a.get("since") or m["date"] >= dt.datetime.fromisoformat(a["since"]).replace(tzinfo=dt.timezone.utc))
+                  and (not a.get("until") or m["date"] < dt.datetime.fromisoformat(a["until"]).replace(tzinfo=dt.timezone.utc))]
+            ms = ms[::-1]
+            off, lim = a.get("offset", 0), a.get("limit", 20)
+            page = ms[off:off + lim]
+            out = {"results": [self.msg(m) for m in page]}
+            if len(ms) > off + lim:
+                out["more"] = True
+                if off + lim <= int(getattr(self, "search_cap", 1000)): out["next_offset"] = off + len(page)
             return out
         if name == "admin_log":
             if a["chat"] != -503: raise KeyError("you are not an admin there")

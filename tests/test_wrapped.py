@@ -593,13 +593,19 @@ class Collecting(Base):
         self.assertEqual(reports[-1].get("utc_offset_hours", 0), 0)
         self.assertFalse(any(tool == "admin_log" for tool, _a in fake.calls))  # channels wait for the full run
 
+    def test_quick_mode_finds_groups_by_search_without_counts(self):
+        reports, s, fake, _out = self.collect("a", tag="quicksearch", quick=True)
+        self.assertEqual(s["messages"], self.truth(fake)["sent"])
+        self.assertFalse(any(tool == "message_counts" for tool, _a in fake.calls))
+        self.assertTrue(any(tool == "search_messages" for tool, _a in fake.calls))
+
     def test_quick_mode_finds_the_users_clock(self):
         reports, s, _fake, _out = self.collect("a", offset=3, tag="quick3", quick=True)
         self.assertEqual(reports[-1]["utc_offset_hours"], 3)
 
     def test_chats_quiet_all_year_are_not_counted(self):
         _reports, _s, fake, _out = self.collect("a")
-        counted = {a.get("chat") for tool, a in fake.calls if tool == "message_counts"}
+        counted = {a.get("chat") for tool, a in fake.calls if tool in ("read_messages", "search_messages")}
         self.assertNotIn(203, counted)
         self.assertIn(201, counted)
 

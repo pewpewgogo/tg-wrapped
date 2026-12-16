@@ -2224,54 +2224,68 @@ class Collector:
         return _local(value, self.tz)
 
     def shift(self, talk, counts, done_ids):
-        """Hours to add to UTC times so they match the user's days.
+        """Hours to add to UTC times so they match the user's days, per month (summer time).
 
-        message_counts counts by the user's local days. Sliding the messages read from the biggest
-        chats until their days line up with those counts gives the user's offset, per month so that
-        summer time is followed, without asking anyone for a time zone."""
+        read_messages with date=D returns the newest message before midnight at the end of D on the
+        user's Mac. Against the UTC times of the messages around it, that midnight pins the offset:
+        a few probes per month in the chats read in full, no time zone asked."""
         if self.tz is not None or not (getattr(self, "utc_source", False) or self.load("utc.json")):
             return {}
-        stamps, tally = [], collections.Counter()
-        local = self.load("local_days.json") or {}
-        for chat in sorted(talk, key=lambda c: -((counts.get(str(c["id"])) or {}).get("sent") or 0)):
-            known = {"days": local["days"]} if local.get("chat") == chat["id"] else {}
+        cached = self.load("offset.json")
+        if cached:
+            return {("all" if k == "all" else int(k)): v for k, v in cached.items()}
+        stamps = {}                                      # chat -> sorted UTC times, chats read whole only
+        for chat in talk:
+            known = counts.get(str(chat["id"])) or {}
             path = self.cache / f"full_{chat['id']}.jsonl"
-            if chat["id"] not in done_ids or not known.get("days") or not path.exists():
-                continue
-            months = {day[:7] for day in known["days"]}  # quick mode counts days in two months only
-            for line in path.read_text(encoding="utf-8").splitlines():
-                row = json.loads(line)
-                if row["from_me"] and row["date"][:7] in months and row["date"][5:10] not in ("01-01", "12-31"):
-                    stamps.append((chat["id"], dt.datetime.fromisoformat(row["date"])))
-            for day, n in known["days"].items():
-                tally[(chat["id"], day)] += n
-            if len(stamps) > 20000:
-                break
-
-        def fits(pairs, days):
-            """Every offset, in half hours, that explains the day counts as well as the best one does."""
-            scores = {}
-            for half in range(-24, 29):
-                seen = collections.Counter((cid, (t + dt.timedelta(minutes=30 * half)).date().isoformat()) for cid, t in pairs)
-                scores[half] = sum(abs(seen[k] - days[k]) for k in set(seen) | set(days))
-            low = min(scores.values())
-            return [half for half in scores if scores[half] == low]
-
-        if len(stamps) < 50:
+            if chat["id"] in done_ids and path.exists() and not known.get("mine_only"):
+                times = sorted(dt.datetime.fromisoformat(json.loads(line)["date"])
+                               for line in path.read_text(encoding="utf-8").splitlines())
+                if len(times) >= 20:
+                    stamps[chat["id"]] = times
+        by_month = {}
+        for month in sorted({t.month for times in stamps.values() for t in times}):
+            low, high, probes = -12.0, 14.0, 0
+            days = []                                    # (gap around UTC midnight, chat, day)
+            for cid, times in stamps.items():
+                for a, b in zip(times, times[1:]):
+                    if a.month != month or (b - a) > dt.timedelta(hours=3):
+                        continue
+                    days.append(((b - a).total_seconds(), cid, a))
+            days.sort(key=lambda x: x[0])
+            tried = set()
+            for _gap, cid, a in days:
+                if high - low <= 0.5 or probes >= 8 or not self.left():
+                    break
+                times = stamps[cid]
+                for day in (a.date() - dt.timedelta(days=1), a.date()):
+                    midnight = dt.datetime.combine(day + dt.timedelta(days=1), dt.time())
+                    if (cid, day) in tried or not (midnight - dt.timedelta(hours=14) <= a <= midnight + dt.timedelta(hours=12)):
+                        continue
+                    tried.add((cid, day))
+                    probes += 1
+                    got = self.call("read_messages", chat=cid, date=day.isoformat(), limit=1)
+                    msgs = got if isinstance(got, list) else _get(got or {}, "messages", "results", "items") or []
+                    last = max((self.when(_get(m, "date", "time")) for m in msgs if _get(m, "date", "time")), default=None)
+                    if last is None:
+                        continue
+                    last = last.replace(tzinfo=None)
+                    after = next((t for t in times if t > last), None)
+                    # the user's midnight lies in (last, after]: offset = midnight - that instant
+                    high = min(high, (midnight - last).total_seconds() / 3600)
+                    if after is not None:
+                        low = max(low, (midnight - after).total_seconds() / 3600)
+                    break
+            if probes and low <= high:
+                halves = [h / 2 for h in range(int(low * 2) - 1, int(high * 2) + 2) if low - 1e-9 <= h / 2 < high + 1e-9]
+                whole = [h for h in halves if h == int(h)] or halves
+                if whole:
+                    by_month[month] = min(whole, key=lambda h: abs(h - (low + high) / 2))
+        if not by_month:
             return {}
-        found = fits(stamps, tally)
-        whole = [half for half in found if half % 2 == 0] or found
-        overall = min(whole, key=lambda half: (abs(half - (found[0] + found[-1]) / 2), abs(half)))
-        hours = {"all": overall / 2}
-        for month in range(1, 13):                       # summer time: a month may sit an hour off the rest
-            pairs = [(cid, t) for cid, t in stamps if (t + dt.timedelta(hours=overall / 2)).month == month]
-            days = collections.Counter({k: n for k, n in tally.items() if int(k[1][5:7]) == month})
-            if len(pairs) < 150:
-                continue
-            near = [half for half in fits(pairs, days) if abs(half - overall) <= 2]
-            if near and overall not in near:
-                near = [half for half in near if half % 2 == 0] or near
-                hours[month] = min(near, key=lambda half: abs(half - overall)) / 2
+        overall = collections.Counter(by_month.values()).most_common(1)[0][0]
+        hours = {"all": overall, **{m: h for m, h in by_month.items() if h != overall}}
+        self.save("offset.json", {str(k): v for k, v in hours.items()})
         return hours
 
     def warn(self, text):
@@ -2555,33 +2569,90 @@ class Collector:
             for when, m in page:
                 if _get(m, "service", "action", "is_service"):
                     continue
-                kind, seconds, emoji = _media(m)
-                row = {"date": when.isoformat(timespec="seconds"), "chat": chat["title"], "chat_id": chat["id"],
-                       "chat_type": chat["kind"], "from_me": _from_me(m, me)}
-                text = _get(m, "text", "caption", "message")
-                if isinstance(text, str):
-                    row["text"] = text
-                if kind:
-                    row["media"] = kind
-                if seconds:
-                    row["duration"] = seconds
-                if emoji:
-                    row["sticker_emoji"] = emoji
-                for key, names in (("forwarded", ("forwarded", "forward", "forwarded_from", "forward_from", "fwd_from")),
-                                   ("edited", ("edited", "edit_date", "edited_at")),
-                                   ("reply", ("reply_to", "reply", "reply_to_message_id", "replies_to"))):
-                    if _get(m, *names):
-                        row[key] = True
-                rx = _reactions(m)
-                if rx:
-                    row["reactions"] = rx
-                rows.append(row)
+                rows.append(self.row(chat, when, m, me))
         rows.sort(key=lambda r: r["date"])
         path = self.cache / f"full_{chat['id']}.jsonl"
         path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
         for name in (part, self.cache / f"part_{chat['id']}.json"):
             if name.exists():
                 name.unlink()
+        return True
+
+    def row(self, chat, when, m, me):
+        kind, seconds, emoji = _media(m)
+        row = {"date": when.isoformat(timespec="seconds"), "chat": chat["title"], "chat_id": chat["id"],
+               "chat_type": chat["kind"], "from_me": _from_me(m, me)}
+        text = _get(m, "text", "caption", "message")
+        if isinstance(text, str):
+            row["text"] = text
+        if kind:
+            row["media"] = kind
+        if seconds:
+            row["duration"] = seconds
+        if emoji:
+            row["sticker_emoji"] = emoji
+        for key, names in (("forwarded", ("forwarded", "forward", "forwarded_from", "forward_from", "fwd_from")),
+                           ("edited", ("edited", "edit_date", "edited_at")),
+                           ("reply", ("reply_to", "reply", "reply_to_message_id", "replies_to"))):
+            if _get(m, *names):
+                row[key] = True
+        rx = _reactions(m)
+        if rx:
+            row["reactions"] = rx
+        return row
+
+    def read_mine(self, chat, me, me_ref):
+        """The user's own messages in a group, every one of them, through Telegram's search by sender:
+        real messages with their times, a month at a time (search pages stop at 1000), no totals trusted.
+        False if time ran out; the months done are kept."""
+        state = self.load(f"mine_{chat['id']}.json") or {"done": [], "rows": []}
+        start = dt.date.fromisoformat(self.since)
+        end = min(dt.date.fromisoformat(self.last_day) + dt.timedelta(days=2), dt.date(self.year + 1, 1, 1))
+        windows, day = [], start
+        while day < end:
+            nxt = min(dt.date(day.year + (day.month == 12), day.month % 12 + 1, 1), end)
+            windows.append((day.isoformat(), nxt.isoformat()))
+            day = nxt
+        while windows:
+            since, until = windows.pop(0)
+            if f"{since}/{until}" in state["done"]:
+                continue
+            if not self.left():
+                self.save(f"mine_{chat['id']}.json", state)
+                return False
+            got, offset, capped = [], 0, False
+            while True:
+                result = self.call("search_messages", chat=chat["id"], **{"from": me_ref}, since=since, until=until,
+                                   limit=50, offset=offset)
+                if not isinstance(result, dict):
+                    self.save(f"mine_{chat['id']}.json", state)
+                    return False
+                got += result.get("results") or []
+                if result.get("more") and result.get("next_offset"):
+                    offset = result["next_offset"]
+                    continue
+                capped = bool(result.get("more"))
+                break
+            a, b = dt.date.fromisoformat(since), dt.date.fromisoformat(until)
+            if capped and (b - a).days > 1:              # over 1000 in the window: halve it
+                mid = (a + (b - a) / 2).isoformat()
+                windows[:0] = [(since, mid), (mid, until)]
+                continue
+            if capped:
+                self.warn(f"over 1000 messages of yours in {chat['title']} on {since}: the rest of that day is not counted")
+            for m in got:
+                when = self.when(_get(m, "date", "time", "timestamp"))
+                if when and when.year == self.year and when.date().isoformat() >= self.since and \
+                        not _get(m, "service", "action", "is_service"):
+                    row = self.row(chat, when, m, me)
+                    row["from_me"] = True
+                    state["rows"].append(row)
+            state["done"].append(f"{since}/{until}")
+            self.save(f"mine_{chat['id']}.json", state)
+        rows = sorted({json.dumps(r, ensure_ascii=False, sort_keys=True) for r in state["rows"]},
+                      key=lambda line: json.loads(line)["date"])
+        (self.cache / f"full_{chat['id']}.jsonl").write_text("".join(line + "\n" for line in rows), encoding="utf-8")
+        self.save(f"count2_{chat['id']}.json", {"sent": len(rows), "days": {}, "others": None, "mine_only": True})
         return True
 
     # -- the rest of Telegram
@@ -2676,14 +2747,18 @@ class Collector:
 
         todo = {"counting": 0, "channels": 0, "reading": 0}
         counts = {}
-        for chat in talk:                                # 1. exact counts: groups by search, private chats read
-            if chat["kind"] in ("person", "bot"):        # Telegram's search ignores dates in private chats
-                counts[str(chat["id"])] = self.load(f"count2_{chat['id']}.json") or \
-                    {"sent": None, "days": {}, "others": None, "dateless": True}
-            elif not self.left():
-                todo["counting"] += 1
-            else:
-                counts[str(chat["id"])] = self.count_chat(chat, me_ref)
+        for chat in talk:                                # 1. exact counts from real messages only
+            counts[str(chat["id"])] = self.load(f"count2_{chat['id']}.json") or \
+                {"sent": None, "days": {}, "others": None, "dateless": True}
+        if self.quick:                                   # groups: the user's own messages by search, not read whole
+            for chat in talk:
+                if chat["kind"] in ("person", "bot") or (self.cache / f"full_{chat['id']}.jsonl").exists():
+                    continue
+                if not self.read_mine(chat, me, me_ref):
+                    todo["counting"] += 1
+                    break
+                counts[str(chat["id"])] = self.load(f"count2_{chat['id']}.json")
+                self.say(f"searched group {chat['title']}: {counts[str(chat['id'])]['sent']} of yours")
         if self.left():
             self.small_extras()                          # 2. calls, gifts, stories
         for chat in channels:                            # 3. channels read, own posts
@@ -2727,8 +2802,6 @@ class Collector:
                 read_rows += (known["sent"] or 0) + (known["others"] or 0)
             self.say(f"read {chat['kind']} chat {len(done_ids)}: {covered()} of {sent_total} messages covered")
 
-        if not any(todo.values()):
-            self.calibrate(talk, counts, done_ids, me_ref)
         return self.assemble(me_info, talk, channels, counts, done_ids, todo)
 
     def count_read(self, chat, known):
@@ -2740,29 +2813,6 @@ class Collector:
         known["days"] = dict(collections.Counter(r["date"][:10] for r in rows if r.get("from_me")))
         self.save(f"count2_{chat['id']}.json", known)
         return known["sent"]
-
-    def calibrate(self, talk, counts, done_ids, me_ref):
-        """Messages come in UTC; message_counts counts by the user's own days. In a chat whose counts
-        follow the dates (groups mostly; private chats answer every month with one total), the day
-        counts of its two busiest months tell UTC from the user's clock, without asking a time zone."""
-        if self.tz is not None or self.load("local_days.json"):
-            return
-        read = sorted((c for c in talk if c["id"] in done_ids and (counts.get(str(c["id"])) or {}).get("sent")),
-                      key=lambda c: -counts[str(c["id"])]["sent"])
-        for chat in read[:6]:
-            rows = [json.loads(line) for line in (self.cache / f"full_{chat['id']}.jsonl").read_text(encoding="utf-8").splitlines()]
-            busy = collections.Counter(r["date"][:7] for r in rows if r["from_me"])
-            months = self.by_period("month", chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
-            if len(set(months.values())) < 2:            # one total for every month: its dates are ignored
-                continue
-            days = {}
-            for month, _n in busy.most_common(2):
-                y, m = int(month[:4]), int(month[5:7])
-                end = f"{y + (m == 12)}-{m % 12 + 1:02d}-01"
-                days.update(self.by_period("day", chat=chat["id"], since=month + "-01", until=end, **{"from": me_ref}))
-            if days:
-                self.save("local_days.json", {"chat": chat["id"], "days": days})
-                return
 
     def assemble(self, me_info, talk, channels, counts, done_ids, todo):
         lines, sent, detailed = [], 0, 0
