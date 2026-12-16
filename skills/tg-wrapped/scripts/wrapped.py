@@ -2457,11 +2457,6 @@ class Collector:
             got = {"sent": None, "days": {}, "others": None, "dateless": True}
             self.save(name, got)
             return got
-        if self.quick:
-            got = {"sent": mine, "days": {}, "others": None}
-            if mine is not None:
-                self.save(name, got)
-            return got
         got = {"sent": mine, "days": {}, "others": None}
         if mine:
             months = self.by_period("month", chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
@@ -2681,9 +2676,14 @@ class Collector:
 
         todo = {"counting": 0, "channels": 0, "reading": 0}
         counts = {}
-        for chat in talk:                                # 1. nothing counted by search: every chat is read
-            counts[str(chat["id"])] = self.load(f"count2_{chat['id']}.json") or \
-                {"sent": None, "days": {}, "others": None, "dateless": True}
+        for chat in talk:                                # 1. exact counts: groups by search, private chats read
+            if chat["kind"] in ("person", "bot"):        # Telegram's search ignores dates in private chats
+                counts[str(chat["id"])] = self.load(f"count2_{chat['id']}.json") or \
+                    {"sent": None, "days": {}, "others": None, "dateless": True}
+            elif not self.left():
+                todo["counting"] += 1
+            else:
+                counts[str(chat["id"])] = self.count_chat(chat, me_ref)
         if self.left():
             self.small_extras()                          # 2. calls, gifts, stories
         for chat in channels:                            # 3. channels read, own posts
@@ -2710,8 +2710,8 @@ class Collector:
             if chat["id"] in done_ids or known is None or known["sent"] == 0:
                 continue
             enough = sent_total and covered() >= self.coverage * sent_total
-            if known["sent"] is not None and (enough or read_rows >= self.max_messages):
-                break
+            if known["sent"] is not None and (self.quick or enough or read_rows >= self.max_messages):
+                continue                                 # counted exactly; quick mode reads only what it must
             limit = self.max_messages - read_rows if self.quick else None
             if known.get("dateless"):                    # no count to trust: read it all, however long
                 limit = None

@@ -579,14 +579,14 @@ class Collecting(Base):
         self.assertNotIn("utc_offset_hours", reports[-1])
         self.assertLess(sum(abs(a - b) for a, b in zip(s["hours"], utc["hours"][-3:] + utc["hours"][:-3])), 8)
 
-    def test_quick_mode_reads_every_message(self):
+    def test_quick_mode_counts_every_message_exactly(self):
         _r, full, fake, _o = self.collect("a")
         reports, s, fake, out = self.collect("b", tag="quick", quick=True)
         t = self.truth(fake)
         self.assertTrue(reports[-1]["done"])
         self.assertEqual(reports[-1]["mode"], "quick")
-        self.assertEqual(s["messages"], t["sent"])                       # every chat read: no guessing
-        self.assertEqual(s["detail_coverage"], 1)
+        self.assertEqual(s["messages"], t["sent"])                       # exact: groups counted, private chats read
+        self.assertGreater(s["detail_coverage"], 0.3)
         self.assertEqual(s["top_group"]["name"], "Ship It Crew")
         self.assertEqual(s["calls"]["longest_sec"], 3047)
         self.assertGreater(s["active_days"], full["active_days"] * 0.5)
