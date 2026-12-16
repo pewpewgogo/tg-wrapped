@@ -96,8 +96,9 @@ uploads nothing. LANG is ru if the user writes Russian, else en.
    Add `--cards basic` after a quick run. It prints `cards`, each with its `png`. The look is
    random among `chat`, `stickers`, `wire`, `plane`; `--style NAME` if the user names one.
    `--private` hides chat names, only when asked.
-4. If `png` is null, call mcp__harness__install_packages with apt ["chromium",
-   "fonts-noto-color-emoji"], say the VM restarts, then run step 3 again.
+4. If `png` is null, call the tool mcp__harness__install_packages with apt ["chromium",
+   "fonts-noto-color-emoji"], say the VM restarts, then run step 3 again. Never pip, npm or
+   playwright install: the VM has no network for them.
 5. Send every png with send_file, the main card first, as drawn. Add two or three facts from
    the json beside it (top words, top emoji). After quick, offer the full version with its time.
 

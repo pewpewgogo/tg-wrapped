@@ -2304,7 +2304,9 @@ class Collector:
         modes, and refreshed after six hours."""
         import time
         shared = self.cache.parent / "chats-2.json"            # -2: chat lists cut at 100 before
-        if shared.exists() and time.time() - shared.stat().st_mtime < 6 * 3600:
+        # A list Telegram cut short is kept only briefly, so the next run scrolls it in again.
+        keep = 6 * 3600 if (self.cache.parent / "chats-2.complete").exists() else 10 * 60
+        if shared.exists() and time.time() - shared.stat().st_mtime < keep:
             got = json.loads(shared.read_text(encoding="utf-8"))
             if got:
                 return got
@@ -2320,6 +2322,8 @@ class Collector:
         paged = any(isinstance(page, dict) and page.get("next_cursor") for page in lists)
         complete = not (shown and shown % 100 == 0) and (paged or shown < 100)
         self.save("paged.json", complete)
+        mark = self.cache.parent / "chats-2.complete"
+        mark.touch() if complete else mark.unlink(missing_ok=True)
         if not complete:                                    # an older Dictator gives 100 chats a list: add every folder's
             for folder in _records(self.call("list_folders"), "folders"):
                 ref = _get(folder, "id", "title", "name")
@@ -2997,8 +3001,8 @@ def main(argv=None):
             shot = png.with_name(f"{png.stem}-{kind}.png")
             card["png"] = str(shot) if used and to_png(page, shot, a.scale) else None
         if not used:
-            report["png_hint"] = ("No headless browser found. Install one (pip install playwright && "
-                                  "playwright install chromium), or open the HTML and screenshot the card.")
+            report["png_hint"] = ("No headless browser in the VM: call mcp__harness__install_packages with apt "
+                                  "[\"chromium\", \"fonts-noto-color-emoji\"], then draw again. Not pip or playwright.")
     print(json.dumps(report, ensure_ascii=False))
     return 0
 
