@@ -180,12 +180,11 @@ def bootstrap(ref, setup_text, repo=REPO):
 
 def embedded():
     """One self-contained plugin file: wrapped.py travels inside it."""
-    files = {"scripts/wrapped.py": SCRIPT.read_text(encoding="utf-8"),
-             "references/collect.md": COLLECT.read_text(encoding="utf-8")}
+    files = {"scripts/wrapped.py": SCRIPT.read_text(encoding="utf-8")}   # collect.md stays out: 64 KB
     packed = lzma.compress(json.dumps(files, ensure_ascii=False).encode(), preset=9 | lzma.PRESET_EXTREME)
     payload = base64.b85encode(packed).decode()
     lines = [HEAD.rstrip(), "",
-             "# wrapped.py and collect.md, as JSON, xz + base85. The unpacked script must match the SHA-256",
+             "# wrapped.py, as JSON, xz + base85. The unpacked script must match the SHA-256",
              "# below, which is the hash of skills/tg-wrapped/scripts/wrapped.py in the repository.",
              "python3 -c 'import base64, json, lzma, pathlib, sys",
              'packed = base64.b85decode("".join(sys.stdin.read().split()))',

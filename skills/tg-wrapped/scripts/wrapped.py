@@ -36,7 +36,7 @@ __version__ = "0.4.0"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
-QUICK_COVERAGE, QUICK_ROWS = 0.6, 15000  # quick mode reads the biggest chats until this share or this many rows
+QUICK_COVERAGE, QUICK_ROWS, QUICK_SAMPLE = 0.6, 15000, 500  # quick mode reads the biggest chats until this share or this many rows
 LIVE_GAP = 15 * 60                     # you wrote less than this ago: a live chat, not a reply to time
 REPLY_WINDOW = 12 * 3600               # an answer later than this is a new conversation
 FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
@@ -2637,6 +2637,7 @@ class Collector:
         me_info = self.profile()
         me = {str(x).lstrip("@") for x in (me_info["id"], me_info["username"], me_info["name"], "me") if x}
         me_ref = me_info["id"] if me_info["id"] is not None else (me_info["username"] or "me")
+        self.me_ref = me_ref
         everything = self.chats(me)
         chats = self.in_year(everything)
         talk = [c for c in chats if c["kind"] != "channel"]
@@ -2680,6 +2681,8 @@ class Collector:
             if enough and known["sent"] is not None or read_rows >= self.max_messages:
                 break
             limit = self.max_messages - read_rows if self.quick else None
+            if self.quick and known.get("dateless"):     # a sample of each, so that many chats get one
+                limit = min(limit, QUICK_SAMPLE)
             if not self.left() or not self.read_chat(chat, me, limit=limit):
                 todo["reading"] += 1
                 break
@@ -2703,6 +2706,18 @@ class Collector:
         known["sent"] = sum(1 for r in rows if r.get("from_me"))
         known["others"] = len(rows) - known["sent"]
         known["days"] = dict(collections.Counter(r["date"][:10] for r in rows if r.get("from_me")))
+        first = min((r["date"][:10] for r in rows), default=None)
+        if self.quick and first and first > self.since and known["sent"]:
+            # Read only from `first` on: scale by the months with the user's messages, which Telegram
+            # can tell even here (a month without any answers 0).
+            months = self.by_period("month", chat=chat["id"], since=self.since, until=self.until,
+                                    **{"from": getattr(self, "me_ref", "me")})
+            active = {k[:7] for k in months}
+            seen = {m for m in active if m >= first[:7]}
+            if active and seen:
+                share = len(active) / len(seen)
+                known["sent"] = int(known["sent"] * share)
+                known["others"] = int(known["others"] * share)
         self.save(f"count2_{chat['id']}.json", known)
         return known["sent"]
 
