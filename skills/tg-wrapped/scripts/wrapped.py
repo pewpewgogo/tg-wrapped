@@ -1881,9 +1881,15 @@ def check_chat(argv):
         out["info"] = harness("chat_info", {"chat": chat}, timeout=60)
     except Exception as error:
         out["info"] = str(error)[:200]
-    for label, extra in (("from_me", {"from": "me"}), ("from_them", {"from": chat}),
-                         ("text_all", {"type": "text"}), ("all_time_from_me", {"from": "me", "_all": 1})):
+    them = _get(out["info"], "id") if isinstance(out["info"], dict) else None
+    for label, extra in (("from_me", {"from": "me"}), ("from_them_id", {"from": str(them or chat)}),
+                         ("links", {"type": "link"}), ("photos", {"type": "photo"}),
+                         ("all_time_from_me", {"from": "me", "_all": 1}),
+                         ("me_by_month", {"from": "me", "by": "month", "since": f"{year - 1}-01-01"}),
+                         ("photos_by_month", {"type": "photo", "by": "month", "since": f"{year - 1}-01-01"})):
         arguments = {"chat": chat, **({} if extra.pop("_all", None) else span), **extra}
+        if "by" in arguments:
+            arguments.pop("until", None)
         try:
             out[label] = harness("message_counts", arguments, timeout=90)
         except Exception as error:
@@ -1893,9 +1899,11 @@ def check_chat(argv):
         rows = _records(page, "messages", "items")
         out["last_50_from_me"] = sum(1 for m in rows if _get(m, "from_me", "out", "outgoing"))
         out["last_50"] = len(rows)
+        out["last_50_dates"] = [str(_get(rows[0], "date"))[:10], str(_get(rows[-1], "date"))[:10]] if rows else []
+        out["message_keys"] = sorted(rows[0].keys()) if rows and isinstance(rows[0], dict) else None
     except Exception as error:
         out["read"] = str(error)[:200]
-    print(json.dumps(out, ensure_ascii=False, indent=1)[:6000])
+    print(json.dumps(out, ensure_ascii=False)[:8000])
     return 0
 
 
