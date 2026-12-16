@@ -2859,9 +2859,15 @@ class Collector:
         """Usage of the user's own sticker and emoji sets, from @Stickers: /packstats, the set, then the
         year. It sends three messages per set to @Stickers, so it runs only when asked (--pack-stats)."""
         done = self.load("packs.json") or {"rows": [], "sets": []}
-        listed = self.call("my_sticker_sets", action="list")
-        if listed is None:
-            return True
+        import time
+        shared = self.cache.parent / "sticker-sets.json"    # one listing a day for every year and run
+        if shared.exists() and time.time() - shared.stat().st_mtime < 86400:
+            listed = json.loads(shared.read_text(encoding="utf-8"))
+        else:
+            listed = self.call("my_sticker_sets", action="list")
+            if listed is None:
+                return True
+            shared.write_text(json.dumps(listed, ensure_ascii=False), encoding="utf-8")
         sets = _records(listed, "sets", "items")
         for st in sets:
             short = _get(st, "short_name", "name")
