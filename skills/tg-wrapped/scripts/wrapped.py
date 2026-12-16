@@ -2991,12 +2991,13 @@ def collect(argv):
     year = a.year or (today.year - 1 if today.month == 1 else today.year)
     out = Path(a.out or f"~/tg-wrapped/messages-{year}{'-quick' if a.quick else ''}.jsonl").expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
-    mark = out.parent / ".collect" / ("fresh-%s%s" % (year, "-quick" if a.quick else ""))
+    run_name = (f"{year}-quick" if a.quick else str(year)) + (f"-{a.since}" if a.since else "")
+    mark = out.parent / ".collect" / f"fresh-{run_name}-{out.stem}"
     import time as _time
     if a.fresh and not (mark.exists() and _time.time() - mark.stat().st_mtime < 3600):
         # An agent repeats the very same command to continue: a fresh start counts once an hour.
         import shutil
-        shutil.rmtree(out.parent / ".collect" / (f"{year}-quick" if a.quick else str(year)), ignore_errors=True)
+        shutil.rmtree(out.parent / ".collect" / run_name, ignore_errors=True)
         (out.parent / ".collect" / "chats-2.json").unlink(missing_ok=True)
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.touch()
