@@ -3333,6 +3333,7 @@ def fast(argv):
     me_info = c.profile()
     me = {str(x).lstrip("@") for x in (me_info["id"], me_info["username"], me_info["name"], "me") if x}
     me_ref = me_info["id"] if me_info["id"] is not None else (me_info["username"] or "me")
+    (root / "profile.json").write_text(json.dumps(me_info, ensure_ascii=False), encoding="utf-8")  # the card's header
     chats = c.chats(me)
     store = root / ".collect" / "fast.json"
     done = json.loads(store.read_text(encoding="utf-8")) if store.exists() else {}
@@ -3418,16 +3419,19 @@ def fast_year(year, done, me, me_ref, root):
             if row["mine"] is None:
                 continue
         else:
-            row, last = {"mine": 0, "theirs": 0}, None
-            for page, _cursor in c.pages(ref):
-                if page is None:
+            row, last, cursor = {"mine": 0, "theirs": 0}, None, None
+            for _try in range(6):                        # old history still loading: wait, go on from there
+                for page, cursor in c.pages(ref, before=cursor):
+                    if page is None:
+                        break
+                    for when, m in page:
+                        if not _service(m):
+                            row["mine" if _from_me(m, me) else "theirs"] += 1
+                            last = max(last or when, when)
+                else:
+                    row["last"] = last and last.date().isoformat()
                     break
-                for when, m in page:
-                    if not _service(m):
-                        row["mine" if _from_me(m, me) else "theirs"] += 1
-                        last = max(last or when, when)
-            else:
-                row["last"] = last and last.date().isoformat()
+                time.sleep(5)
             if "last" not in row:                        # time ran out or no answer: asked next run
                 continue
         got[key] = dict(row, title=r["title"], kind=r["kind"])
