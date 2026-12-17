@@ -981,8 +981,8 @@ class Recap(Base):
         data = next(v for v in seen if isinstance(v, dict) and "pages" in v)
         labels = [[t["l"] for t in data[key]] for key in ("final", "story", "pairs")]
         said = ["people you wrote to", "groups you wrote in", "bots you messaged", "posts in your channels"]
-        self.assertEqual(labels, [["messages sent", *said, "messages all time"],
-                                  [*said, "messages all time", "messages per day"], said])
+        self.assertEqual(labels, [["messages sent", *said, "messages all time"],                # the card is small:
+                                  [*said, "messages all time", "messages per day"], ["people", "groups", "bots", "posts"]])
         self.assertTrue(all(t["i"] and t["c"].startswith("#") for t in data["final"]))   # an SF Symbol and its colour
         self.assertEqual((data["head"], data["pages"][-2:]), ("Alex’s", ["more", "final"]))
         page = (self.dir / "widgets" / "tg-recap-story" / "widget.loom").read_text(encoding="utf-8")

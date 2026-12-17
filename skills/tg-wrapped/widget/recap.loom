@@ -6,7 +6,7 @@ title "Telegram Recap"
 // A poster ("story" 9:16, "card" 16:9) is the last page standing still, to share as a picture.
 // Every corner is square: a picture of the widget is drawn on white, and the chat rounds the bubble itself.
 
-state data = ["head": "Alex’s", "year": "2026", "big": "2026", "sep": ",", "id": "42", "pages": ["sent", "split", "people", "groups", "channels", "stickers", "more", "final"], "messages": 12345, "v": ["messages": "12,345", "people": "213", "groups": "48", "posts": "120", "uses": "1,048,576"], "chips": [["i": "paperplane.fill", "v": "12,345"], ["i": "person.2.fill", "v": "213"], ["i": "megaphone.fill", "v": "120"]], "sentTiles": [["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"], ["v": "35", "l": "messages per day", "s": "", "i": "calendar", "c": "#34c759"], ["v": "267", "l": "chats with your messages", "s": "", "i": "bubble.left.and.bubble.right.fill", "c": "#5e8bff"]], "split": [["id": "person", "count": 9000, "color": "#2f80ff", "v": "9,000", "l": "to people", "s": "213 chats"], ["id": "group", "count": 3000, "color": "#8e5bff", "v": "3,000", "l": "in groups", "s": "48 chats"], ["id": "bot", "count": 345, "color": "#1fc7a5", "v": "345", "l": "to bots", "s": "6 chats"]], "topPeople": [["name": "Anna", "n": 2345, "v": "2,345"], ["name": "Mom", "n": 1210, "v": "1,210"], ["name": "Sam", "n": 512, "v": "512"]], "topGroups": [["name": "Design Team", "n": 812, "v": "812"], ["name": "Climbing club", "n": 133, "v": "133"]], "topChannels": [["name": "Alex Daily", "n": 120, "v": "120"]], "topSets": [["name": "Alex’s Cats", "n": 900000, "v": "900,000"], ["name": "Tiny Ships", "n": 148576, "v": "148,576"]], "more": [["v": "48,200", "l": "views in your channels", "s": "since 16 Sep", "i": "eye.fill", "c": "#2f80ff"], ["v": "3", "l": "bots you made", "s": "1 mini app", "i": "hammer.fill", "c": "#1fc7a5"], ["v": "12", "l": "gifts received", "s": "worth 3,400 Stars", "i": "gift.fill", "c": "#ff4f8b"], ["v": "1,250", "l": "Stars on balance", "s": "", "i": "star.fill", "c": "#ffb300"], ["v": "Weather Bot", "l": "favorite bot", "s": "345 messages", "i": "heart.fill", "c": "#ff5a5f"], ["v": "4", "l": "sticker sets", "s": "2 new in 2026", "i": "face.smiling.inverse", "c": "#8e5bff"]], "final": [["v": "12,345", "l": "messages sent", "s": "", "i": "paperplane.fill", "c": "#2f80ff"], ["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"], ["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"]], "story": [["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"], ["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"], ["v": "35", "l": "messages per day", "s": "", "i": "calendar", "c": "#34c759"]], "pairs": [["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"]], "t": ["recap": "Telegram Recap", "open": "Open", "sent": "You sent", "messagesIn": "messages in 2026", "wrote": "You wrote to", "people": "people", "groupsIn": "You wrote in", "groups": "groups", "split": "Where your messages went", "posted": "You posted", "postsIn": "posts in your channels", "packsTop": "Your stickers and emoji were used", "usesIn": "times in 2026", "more": "And also", "again": "Play Recap", "story": "Stories", "chat": "Send to a chat", "askStory": "Post my Telegram Recap to Stories", "askChat": "Send my Telegram Recap to a chat"]]
+state data = ["head": "Alex’s", "year": "2026", "big": "2026", "sep": ",", "cw": 0.53, "id": "42", "pages": ["sent", "split", "people", "groups", "channels", "stickers", "more", "final"], "messages": 12345, "v": ["messages": "12,345", "people": "213", "groups": "48", "posts": "120", "uses": "1,048,576"], "chips": [["i": "paperplane.fill", "v": "12,345"], ["i": "person.2.fill", "v": "213"], ["i": "megaphone.fill", "v": "120"]], "sentTiles": [["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"], ["v": "35", "l": "messages per day", "s": "", "i": "calendar", "c": "#34c759"], ["v": "267", "l": "chats with your messages", "s": "", "i": "bubble.left.and.bubble.right.fill", "c": "#5e8bff"]], "split": [["id": "person", "count": 9000, "color": "#2f80ff", "v": "9,000", "l": "to people", "s": "213 chats"], ["id": "group", "count": 3000, "color": "#8e5bff", "v": "3,000", "l": "in groups", "s": "48 chats"], ["id": "bot", "count": 345, "color": "#1fc7a5", "v": "345", "l": "to bots", "s": "6 chats"]], "topPeople": [["name": "Anna", "n": 2345, "v": "2,345"], ["name": "Mom", "n": 1210, "v": "1,210"], ["name": "Sam", "n": 512, "v": "512"]], "topGroups": [["name": "Design Team", "n": 812, "v": "812"], ["name": "Climbing club", "n": 133, "v": "133"]], "topChannels": [["name": "Alex Daily", "n": 120, "v": "120"]], "topSets": [["name": "Alex’s Cats", "n": 900000, "v": "900,000"], ["name": "Tiny Ships", "n": 148576, "v": "148,576"]], "more": [["v": "48,200", "l": "views in your channels", "s": "since 16 Sep", "i": "eye.fill", "c": "#2f80ff"], ["v": "3", "l": "bots you made", "s": "1 mini app", "i": "hammer.fill", "c": "#1fc7a5"], ["v": "12", "l": "gifts received", "s": "worth 3,400 Stars", "i": "gift.fill", "c": "#ff4f8b"], ["v": "1,250", "l": "Stars on balance", "s": "", "i": "star.fill", "c": "#ffb300"], ["v": "Weather Bot", "l": "favorite bot", "s": "345 messages", "i": "heart.fill", "c": "#ff5a5f"], ["v": "4", "l": "sticker sets", "s": "2 new in 2026", "i": "face.smiling.inverse", "c": "#8e5bff"]], "final": [["v": "12,345", "l": "messages sent", "s": "", "i": "paperplane.fill", "c": "#2f80ff"], ["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"], ["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"]], "story": [["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"], ["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"], ["v": "35", "l": "messages per day", "s": "", "i": "calendar", "c": "#34c759"]], "pairs": [["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"]], "t": ["recap": "Telegram Recap", "open": "Open", "sent": "You sent", "messagesIn": "messages in 2026", "wrote": "You wrote to", "people": "people", "groupsIn": "You wrote in", "groups": "groups", "split": "Where your messages went", "posted": "You posted", "postsIn": "posts in your channels", "packsTop": "Your stickers and emoji were used", "usesIn": "times in 2026", "more": "And also", "again": "Play Recap", "story": "Stories", "chat": "Send to a chat", "askStory": "Post my Telegram Recap to Stories", "askChat": "Send my Telegram Recap to a chat"]]
 state poster = ""
 state box = ["width": 400, "height": 420]
 state stage = 0           // 0 the cover, 1 the dive, 2 the recap
@@ -55,17 +55,22 @@ on key(code, down) {
     }
 }
 
-component Stars(w, h, n, seed) {
+// Stars, none closer than gap points to the middle line: the text stands in the middle, and a star beside
+// a word reads as a dot between words.
+component Stars(w, h, n, seed, gap) {
     ZStack(alignment: .topLeading) {
         for i in slice(range(n), 0, 160) key i {
             let k = seed + i * 7
             let s = 0.6 + random(k) * (i % 11 == 0 ? 1.8 : 0.9)
             let o = 0.25 + random(k + 1) * 0.6
-            if i % 3 == 0 {
-                Circle().fill("#ffffff").frame(width: s, height: s).offset(x: random(k + 2) * w, y: random(k + 3) * h).opacity(o)
-                    .keyframes(opacity: [o, o * 0.2, o], duration: 2 + random(k + 4) * 4, repeat: true, delay: random(k + 5) * 3)
-            } else {
-                Circle().fill("#ffffff").frame(width: s, height: s).offset(x: random(k + 2) * w, y: random(k + 3) * h).opacity(o)
+            let x = random(k + 2) * w
+            if (x - w / 2) * (x - w / 2) >= gap * gap {
+                if i % 3 == 0 {
+                    Circle().fill("#ffffff").frame(width: s, height: s).offset(x: x, y: random(k + 3) * h).opacity(o)
+                        .keyframes(opacity: [o, o * 0.2, o], duration: 2 + random(k + 4) * 4, repeat: true, delay: random(k + 5) * 3)
+                } else {
+                    Circle().fill("#ffffff").frame(width: s, height: s).offset(x: x, y: random(k + 3) * h).opacity(o)
+                }
             }
         }
     }.frame(width: w, height: h)
@@ -73,12 +78,12 @@ component Stars(w, h, n, seed) {
 
 // Telegram's own backdrop: black space over deep navy, a soft light in the middle, darker edges.
 // Radial gradients and not blurs, here and below: a blur is lost in the posters' PNG.
-component Sky(w, h, n) {
+component Sky(w, h, n, gap) {
     ZStack(alignment: .topLeading) {
         Rect().gradient(colors: ["#000000", "#001229", "#003a78"], stops: [0, 0.5, 1], angle: 90).frame(width: w, height: h)
         Rect().gradient(colors: ["#1f6fff47", "#1f6fff00"], type: "radial", start: [0.5, 0.42], end: [1, 1]).frame(width: w, height: h)
         Rect().gradient(colors: ["#00000000", "#00000000", "#000000b8"], stops: [0, 0.6, 1], type: "radial", start: [0.5, 0.5], end: [1, 1]).frame(width: w, height: h)
-        Stars(w: w, h: h, n: n, seed: 11)
+        Stars(w: w, h: h, n: n, seed: 11, gap: gap)
     }.frame(width: w, height: h)
 }
 
@@ -144,7 +149,10 @@ component Odo(s, size, still) {
                 for i in slice(range(count(s)), 0, 16) key i {
                     let ch = substring(s, i, i + 1)
                     let d = indexOf("0123456789", ch)
-                    if d < 0 {
+                    if d < 0 && ch == data.sep && ch != "," && ch != "." {
+                        // A space alone in a Text measures nothing: the thin space between thousands is a gap instead.
+                        Rect().fill("#ffffff00").frame(width: round(size * 0.22), height: L)
+                    } else if d < 0 {
                         Text(ch).font(size: size, weight: .heavy).lineHeight(points: L).color("#ffffff")
                     } else {
                         let p = count(replace(substring(s, i + 1), data.sep, ""))
@@ -163,29 +171,37 @@ component Odo(s, size, still) {
     }
 }
 
-// A tile: the number (rolling) or a name, what it counts, a quieter line under it, on glass tinted
-// with the tile's colour. No icon: the number is the picture. The number shrinks to its width.
+// A tile: the number (rolling) or a name, what it counts, a quieter line under it, on a card tinted with
+// the tile's colour. No icon: the number is the picture. The number grows with the tile's height and shrinks
+// to its width; the label shrinks to its lines, one in a low tile and two in a tall one (data.cw is the
+// language's letter width in em). The text stands in the middle, so a tall tile has even margins and no empty
+// top; mid centres it under a centred page. The card is opaque: no star shows between its words.
 // Tiles repeat in loops, where glass is not allowed: a tinted fill and a hairline instead.
-component Tile(x, tw, th, k, still) {
+component Tile(x, tw, th, k, still, mid) {
     let num = indexOf("0123456789", substring(x.v, 0, 1)) >= 0
-    let size = min((th >= 80 * k ? 28 : 23) * k, (tw - 24 * k) / (0.64 * max(3, count(x.v))))
-    VStack(spacing: 2 * k, alignment: .leading) {
-        Spacer()
-        if num {
-            Odo(s: x.v, size: size, still: still)
-        } else {
-            Text(x.v).font(size: min(20 * k, size * 1.1), weight: .heavy).color("#ffffff").lineLimit(1)
-        }
-        Text(x.l).font(size: 12.5 * k, weight: .semibold).color("#ffffffe6").lineLimit(2)
-        if x.s != "" {
-            Text(x.s).font(size: 11 * k, weight: .semibold).color("#8fe3ff").lineLimit(1)
-        }
-    }.padding(h: 12 * k, v: 10 * k).frame(width: tw, height: th, alignment: .topLeading)
-        .gradient(colors: ["\(x.c)59", "\(x.c)14"], angle: 90).border("#ffffff24", 1).cornerRadius(16 * k)
+    let inner = tw - 24 * k
+    let size = min(min(36 * k, th * 0.36), inner / (0.64 * max(3, count(x.v))))
+    let lines = th >= 76 * k ? 2 : 1
+    let ls = clamp(inner * (lines == 2 ? 1.6 : 1) / (data.cw * max(1, count(x.l))), 10 * k, 12.5 * k)
+    ZStack {
+        Rect().fill("#061331")
+        Rect().gradient(colors: ["\(x.c)59", "\(x.c)14"], angle: 90)
+        VStack(spacing: 2 * k, alignment: mid ? .center : .leading) {
+            if num {
+                Odo(s: x.v, size: size, still: still)
+            } else {
+                Text(x.v).font(size: min(size * 0.8, inner / (0.62 * max(4, count(x.v)))), weight: .heavy).color("#ffffff").lineLimit(1)
+            }
+            Text(x.l).font(size: ls, weight: .semibold).color("#ffffffe6").textAlign(mid ? .center : .leading).lineLimit(lines)
+            if x.s != "" {
+                Text(x.s).font(size: 11 * k, weight: .semibold).color("#8fe3ff").lineLimit(1)
+            }
+        }.padding(h: 12 * k, v: 8 * k).frame(width: tw, height: th, alignment: mid ? .center : .leading)
+    }.frame(width: tw, height: th).border("#ffffff24", 1).cornerRadius(16 * k).clip()
 }
 
 // Tiles in rows of cols, each th tall, filling the width w.
-component Tiles(list, cols, w, th, k, still) {
+component Tiles(list, cols, w, th, k, still, mid) {
     let gap = round(8 * k)
     let tw = (w - gap * (cols - 1)) / cols
     VStack(spacing: gap, alignment: .leading) {
@@ -193,7 +209,7 @@ component Tiles(list, cols, w, th, k, still) {
             if r * cols < count(list) {
                 HStack(spacing: gap) {
                     for x, i in slice(slice(list, r * cols, r * cols + cols), 0, 3) key i {
-                        Tile(x: x, tw: tw, th: th, k: k, still: still)
+                        Tile(x: x, tw: tw, th: th, k: k, still: still, mid: mid)
                     }
                 }.keyframes(opacity: [still ? 1 : 0, still ? 1 : 0, 1], y: [still ? 0 : 14, still ? 0 : 14, 0],
                             times: [0, 0.15 + r * 0.12, 1], duration: 0.9, curve: "easeOut")
@@ -216,10 +232,11 @@ component Hero(top, value, bottom, w, lead) {
 
 component Rank(i, name, v, n, best, w) {
     let full = max(8, w * n / max(1, best))
+    let fs = clamp((w - 44 - count(v) * 9.5) / (0.57 * max(1, count(name))), 11, 15)
     VStack(spacing: 6, alignment: .leading) {
         HStack(spacing: 10) {
             Text("\(i + 1)").font(size: 13, weight: .heavy).monospaced("digits").color("#2fc6ff").frame(width: 14)
-            Text(name).font(size: count(name) > 24 ? 13 : 15, weight: .semibold).color("#ffffff").lineLimit(1)
+            Text(name).font(size: fs, weight: .semibold).color("#ffffff").lineLimit(1)
             Spacer()
             Text(v).font(size: 15, weight: .heavy).monospaced("digits").color("#ffffff")
         }
@@ -237,20 +254,21 @@ component Rank(i, name, v, n, best, w) {
 // A number and its top five: side by side in a wide chat, one above the other in a narrow one.
 component Ranking(top, value, bottom, rows, w) {
     let best = count(rows) > 0 ? rows[0].n : 1
-    let cw = wide() ? (w - 56) / 2 : w - 40
+    let hw = wide() ? round((w - 64) * 0.4) : w - 40
+    let rw = wide() ? w - 64 - hw : w - 40
     ZStack {
         if wide() {
             HStack(spacing: 24) {
-                Hero(top: top, value: value, bottom: bottom, w: cw, lead: true)
+                Hero(top: top, value: value, bottom: bottom, w: hw, lead: true)
                 VStack(spacing: 13) {
-                    for r, i in slice(rows, 0, 5) key i { Rank(i: i, name: r.name, v: r.v, n: r.n, best: best, w: cw) }
+                    for r, i in slice(rows, 0, 5) key i { Rank(i: i, name: r.name, v: r.v, n: r.n, best: best, w: rw) }
                 }
             }
         } else {
             VStack(spacing: 22) {
-                Hero(top: top, value: value, bottom: bottom, w: cw, lead: false)
+                Hero(top: top, value: value, bottom: bottom, w: hw, lead: false)
                 VStack(spacing: 13) {
-                    for r, i in slice(rows, 0, 5) key i { Rank(i: i, name: r.name, v: r.v, n: r.n, best: best, w: cw) }
+                    for r, i in slice(rows, 0, 5) key i { Rank(i: i, name: r.name, v: r.v, n: r.n, best: best, w: rw) }
                 }
             }
         }
@@ -271,22 +289,22 @@ component Part(r, i, w, lead) {
 }
 
 // Where the messages went: a ring split by people, groups and bots, the parts beside it or under it.
+// PieChart draws in a 200 x 200 square and takes its radius from the frame: any other frame cuts the ring.
 component Split(w) {
-    let ring = wide() ? 236 : min(w - 110, 236)
     VStack(spacing: 16) {
         Text(data.t.split).font(size: 22, weight: .heavy).color("#ffffff").textAlign(.center).lineBreak(.balance)
             .keyframes(opacity: [0, 1], y: [10, 0], blur: [6, 6, 0], duration: 0.6, curve: "easeOut")
         if wide() {
-            HStack(spacing: 30) {
+            HStack(spacing: 40) {
                 PieChart(data.split, text: data.v.messages).borderColor("#020b1c").lineWidth(2).tint("#ffffff").color("#ffffff")
-                    .frame(width: ring, height: ring)
+                    .frame(width: 200, height: 200)
                 VStack(spacing: 16, alignment: .leading) {
                     for r, i in slice(data.split, 0, 3) key i { Part(r: r, i: i, w: 170, lead: true) }
                 }
             }
         } else {
             PieChart(data.split, text: data.v.messages).borderColor("#020b1c").lineWidth(2).tint("#ffffff").color("#ffffff")
-                .frame(width: ring, height: ring)
+                .frame(width: 200, height: 200)
             HStack(spacing: 6) {
                 for r, i in slice(data.split, 0, 3) key i { Part(r: r, i: i, w: (w - 40) / 3, lead: false) }
             }
@@ -300,7 +318,7 @@ component More(w) {
     VStack(spacing: 14) {
         Text(data.t.more).font(size: 22, weight: .heavy).color("#ffffff")
             .keyframes(opacity: [0, 1], y: [10, 0], blur: [6, 0], duration: 0.6, curve: "easeOut")
-        Tiles(list: data.more, cols: cols, w: w - 28, th: wide() ? (rows > 1 ? 104 : 120) : (rows > 2 ? 100 : 112), k: 1, still: false)
+        Tiles(list: data.more, cols: cols, w: w - 28, th: wide() ? (rows > 1 ? 104 : 120) : (rows > 2 ? 100 : 112), k: 1, still: false, mid: false)
     }
 }
 
@@ -354,7 +372,7 @@ component Final(w) {
                 }
             }
         }
-        Tiles(list: data.final, cols: wide() ? 3 : 2, w: w - 28, th: wide() ? 72 : 64, k: 1, still: false)
+        Tiles(list: data.final, cols: wide() ? 3 : 2, w: w - 28, th: wide() ? 72 : 64, k: 1, still: false, mid: false)
         Buttons().padding(h: 14, v: 0)
     }
 }
@@ -365,12 +383,12 @@ component Page(k, w) {
             if wide() {
                 HStack(spacing: 24) {
                     Hero(top: data.t.sent, value: data.v.messages, bottom: data.t.messagesIn, w: (w - 52) * 0.56, lead: true)
-                    Tiles(list: data.sentTiles, cols: 1, w: (w - 52) * 0.44, th: 80, k: 1, still: false)
+                    Tiles(list: data.sentTiles, cols: 1, w: (w - 52) * 0.44, th: 80, k: 1, still: false, mid: false)
                 }
             } else {
                 VStack(spacing: 22) {
                     Hero(top: data.t.sent, value: data.v.messages, bottom: data.t.messagesIn, w: w - 40, lead: false)
-                    Tiles(list: data.sentTiles, cols: 1, w: w - 56, th: 68, k: 1, still: false)
+                    Tiles(list: data.sentTiles, cols: 1, w: w - 56, th: 70, k: 1, still: false, mid: true)
                 }
             }
         } else if k == "split" {
@@ -394,7 +412,7 @@ component Page(k, w) {
 // The recap: the title at the top, the page in the middle, its place among the pages as dots at the bottom.
 component Recap(w, h) {
     ZStack(alignment: .topLeading) {
-        Sky(w: w, h: h, n: 50)
+        Sky(w: w, h: h, n: 0, gap: 0)
         VStack(spacing: 0) {
             if key() != "final" {
                 HStack(spacing: 6) {
@@ -464,7 +482,7 @@ component Story(w, h) {
     let k = w / 400
     let rise = w * 0.15
     ZStack(alignment: .topLeading) {
-        Sky(w: w, h: h, n: 150)
+        Sky(w: w, h: h, n: 160, gap: 125 * k)
         Planet(w: w, h: h, rise: rise, still: true)
         VStack(spacing: 0) {
             Spacer()
@@ -479,7 +497,7 @@ component Story(w, h) {
                 .shadow(color: "#1d8bff", radius: 20, opacity: 0.7, path: false)
             Text(data.t.messagesIn).font(size: 17 * k, weight: .semibold).color("#ffffff").textAlign(.center).lineLimit(1)
             Spacer().frame(height: 20 * k)
-            Tiles(list: data.story, cols: 3, w: w - 32 * k, th: 84 * k, k: k, still: true)
+            Tiles(list: data.story, cols: 3, w: w - 32 * k, th: 84 * k, k: k, still: true, mid: false)
             Spacer()
             Spacer().frame(height: rise)
         }.frame(width: w, height: h)
@@ -494,7 +512,7 @@ component Card(w, h) {
     let lw = (w - p * 3) * 0.44
     let rw = (w - p * 3) - lw
     ZStack(alignment: .topLeading) {
-        Sky(w: w, h: h, n: 80)
+        Sky(w: w, h: h, n: 0, gap: 0)
         HStack(spacing: p) {
             VStack(spacing: 2 * k, alignment: .leading) {
                 Badge(size: 30 * k, still: true)
@@ -507,7 +525,7 @@ component Card(w, h) {
                     .shadow(color: "#1d8bff", radius: 14, opacity: 0.7, path: false)
                 Text(data.t.messagesIn).font(size: 11 * k, weight: .semibold).color("#ffffff").lineLimit(1)
             }.frame(width: lw, height: h - p * 2, alignment: .leading)
-            Tiles(list: data.pairs, cols: 2, w: rw, th: (h - p * 2 - round(8 * k)) / 2, k: k * 0.9, still: true)
+            Tiles(list: data.pairs, cols: 2, w: rw, th: (h - p * 2 - round(8 * k)) / 2, k: k * 0.9, still: true, mid: false)
         }.padding(h: p, v: p).frame(width: w, height: h)
     }.frame(width: w, height: h)
 }
@@ -518,10 +536,10 @@ ZStack(alignment: .topLeading) {
     } else if poster == "card" {
         Card(w: box.width, h: tall())
     } else {
-        Sky(w: box.width, h: tall(), n: 0)
+        Sky(w: box.width, h: tall(), n: 0, gap: 0)
 
         if stage < 2 {
-            Stars(w: box.width, h: tall(), n: 90, seed: 11)
+            Stars(w: box.width, h: tall(), n: 160, seed: 11, gap: 155)
                 .scale(stage == 0 ? 1 : 3.4).opacity(stage == 0 ? 1 : 0)
                 .animation(duration: stage == 0 ? 0.7 : 1.25, curve: stage == 0 ? "easeOut" : "easeIn")
             Planet(w: box.width, h: tall(), rise: min(box.width * 0.26, tall() * 0.28), still: false)

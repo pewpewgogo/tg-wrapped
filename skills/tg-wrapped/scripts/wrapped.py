@@ -767,7 +767,7 @@ PLURAL = {
            "group": ("группа", "группы", "групп"), "group_in": ("группе", "группах", "группах"),
            "sentmsg": ("сообщение отправлено", "сообщения отправлено", "сообщений отправлено"),
            "peer": ("собеседник", "собеседника", "собеседников"),
-           "groupw": ("группа с вашими сообщениями", "группы с вашими сообщениями", "групп с вашими сообщениями"),
+           "groupw": ("группа, где вы писали", "группы, где вы писали", "групп, где вы писали"),
            "botw": ("бот в переписке", "бота в переписке", "ботов в переписке"),
            "postw": ("пост в ваших каналах", "поста в ваших каналах", "постов в ваших каналах"),
            "chatw": ("чат, где вы писали", "чата, где вы писали", "чатов, где вы писали"),
@@ -3398,6 +3398,8 @@ def widget(argv):
              + tile(per_day, f'{plural("message", per_day)} {t["perDay"]}', "calendar", "#34c759")
              + tile(all_chats, plural("chatw", all_chats), "bubble.left.and.bubble.right.fill", "#5e8bff"))
     rest = final[1:]                                     # the posters show the messages big, so their tiles skip it
+    short = {"person.2.fill": plural("person", chats["person"]), "person.3.fill": plural("group", chats["group"]),
+             "cpu.fill": plural("bot", chats["bot"]), "megaphone.fill": plural("post", posts)}
     split = [{"id": k, "count": sent[k], "color": c, "v": num(sent[k]), "l": t[label],
               "s": f"{num(chats[k])} {plural('chat', chats[k])}"}
              for k, c, label in (("person", "#2f80ff", "toPeople"), ("group", "#8e5bff", "inGroups"),
@@ -3411,7 +3413,7 @@ def widget(argv):
              ("channels", posts and channels), ("stickers", sets), ("more", more), ("final", True)]
     data = {
         "head": recap_head(me.get("name"), a.lang), "year": str(a.year or ""), "big": str(a.year or t["ever"]),
-        "sep": w.sep, "id": str(me.get("id") or ""), "pages": [p for p, keep in pages if keep], "messages": n,
+        "sep": w.sep, "cw": 0.64 if a.lang == "ru" else 0.53, "id": str(me.get("id") or ""), "pages": [p for p, keep in pages if keep], "messages": n,
         "v": {"messages": num(n), "people": num(chats["person"]), "groups": num(chats["group"]), "posts": num(posts),
               "uses": num(uses)},
         "chips": [{"i": i, "v": num(v)} for i, v in (("paperplane.fill", n), ("person.2.fill", chats["person"]),
@@ -3419,7 +3421,8 @@ def widget(argv):
         "sentTiles": [x for x in final if x["i"] in ("calendar", "infinity", "bubble.left.and.bubble.right.fill")],
         "split": split, "topPeople": people, "topGroups": groups, "topChannels": channels,
         "topSets": [{"name": r["name"], "n": r[k], "v": num(r[k])} for r in sets],
-        "more": more, "final": final[:6], "story": rest[:6], "pairs": rest[:4],
+        "more": more, "final": final[:6], "story": rest[:6],
+        "pairs": [dict(x, l=short.get(x["i"], x["l"])) for x in rest[:4]],      # the card is small: one word each
         "t": dict({x: v for x, v in t.items() if x != "months"}, recap=t["recap"] if a.year else t["recap_ever"],
                   messagesIn=f'{plural("message", n)} {t["in"].format(year=a.year) if a.year else t["in_ever"]}',
                   people=plural("person_to", chats["person"]), groups=plural("group_in", chats["group"]),
