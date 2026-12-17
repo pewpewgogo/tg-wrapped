@@ -418,7 +418,7 @@ component Cover(w, h) {
         Badge(size: 56)
         Spacer().frame(height: 10)
         Text(data.head).font(size: size, weight: .semibold).color("#ffffffd9").textAlign(.center).lineLimit(1)
-        Text(data.year == "" ? data.t.recap : "Telegram Recap").font(size: 34, weight: .heavy).color("#ffffff").textAlign(.center).lineBreak(.balance)
+        Text("Telegram Recap").font(size: 34, weight: .heavy).color("#ffffff").textAlign(.center).lineBreak(.balance)
         Year3D(s: 74)
         Spacer().frame(height: 10)
         HStack(spacing: 7) {
