@@ -3507,6 +3507,8 @@ def start(argv):
         except (OSError, ValueError):
             pass
     with open(log, "a", encoding="utf-8") as out:
+        out.write(json.dumps({"started": True}) + "\n")         # status reads from here: the last run's end is not this one's
+        out.flush()
         proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_fast" if "--fast" in argv else "_loop",
                                  *argv], stdout=out,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
@@ -3592,6 +3594,8 @@ def status(_argv):
                         row = json.loads(line)
                     except ValueError:
                         continue
+                    if row.get("started"):
+                        finished, last = False, None
                     finished = finished or bool(row.get("finished"))
                     if "done" in row:
                         last = row
