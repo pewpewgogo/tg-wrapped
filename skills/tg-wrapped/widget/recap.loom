@@ -1,19 +1,24 @@
 title "Telegram Recap"
+import motion
 
 // One Telegram year as a live card in the assistant chat: a cover in deep space and the recap behind it.
 // All motion is Loom's and Telegram's own: Open cross-fades to the recap, and the pages turn like Telegram's
 // slideshows (the Premium features): the next page pushes in from the right and the previous one from the
-// left, on a tap on that side of the card or a horizontal trackpad swipe, over 6-point page dots.
+// left, on a tap on that half of the card, a horizontal trackpad swipe or a page dot. With Reduce motion on
+// the pages cross-fade; VoiceOver reads "Page 2 of 8" and turns pages with Previous and Next, as in
+// Telegram's own slideshows. (A chat widget may import format, text, time, motion, p2d and g3d only: no
+// haptic, so the trackpad stays still.)
 // `tg-wrapped widget` (widget() in wrapped.py) rewrites the lines `state data = …`, `state poster = …` and
 // `func name() = …`. A poster ("story" 9:16, "card" 16:9) is the last page standing still, to share as a picture.
 // Every corner is square: a picture of the widget is drawn on white, and the chat rounds the bubble itself.
 
-state data = ["head": "Alex’s", "year": "2026", "big": "2026", "sep": ",", "cw": 0.53, "pages": ["sent", "split", "people", "groups", "channels", "stickers", "more", "final"], "messages": 12345, "v": ["messages": "12,345", "people": "213", "groups": "48", "posts": "120", "uses": "1,048,576"], "chips": [["i": "paperplane.fill", "v": "12,345"], ["i": "person.2.fill", "v": "213"], ["i": "megaphone.fill", "v": "120"]], "sentTiles": [["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"], ["v": "35", "l": "messages per day", "s": "", "i": "calendar", "c": "#34c759"], ["v": "267", "l": "chats with your messages", "s": "", "i": "bubble.left.and.bubble.right.fill", "c": "#5e8bff"]], "split": [["id": "person", "count": 9000, "color": "#2f80ff", "v": "9,000", "l": "to people", "s": "213 chats"], ["id": "group", "count": 3000, "color": "#8e5bff", "v": "3,000", "l": "in groups", "s": "48 chats"], ["id": "bot", "count": 345, "color": "#1fc7a5", "v": "345", "l": "to bots", "s": "6 chats"]], "topPeople": [["name": "Anna", "n": 2345, "v": "2,345"], ["name": "Mom", "n": 1210, "v": "1,210"], ["name": "Sam", "n": 512, "v": "512"]], "topGroups": [["name": "Design Team", "n": 812, "v": "812"], ["name": "Climbing club", "n": 133, "v": "133"]], "topChannels": [["name": "Alex Daily", "n": 120, "v": "120"]], "topSets": [["name": "Alex’s Cats", "n": 900000, "v": "900,000"], ["name": "Tiny Ships", "n": 148576, "v": "148,576"]], "more": [["v": "48,200", "l": "views in your channels", "s": "since 16 Sep", "i": "eye.fill", "c": "#2f80ff"], ["v": "3", "l": "bots you made", "s": "1 mini app", "i": "hammer.fill", "c": "#1fc7a5"], ["v": "12", "l": "gifts received", "s": "worth 3,400 Stars", "i": "gift.fill", "c": "#ff4f8b"], ["v": "1,250", "l": "Stars on balance", "s": "", "i": "star.fill", "c": "#ffb300"], ["v": "Weather Bot", "l": "favorite bot", "s": "345 messages", "i": "heart.fill", "c": "#ff5a5f"], ["v": "4", "l": "sticker sets", "s": "2 new in 2026", "i": "face.smiling.inverse", "c": "#8e5bff"]], "final": [["v": "12,345", "l": "messages sent", "s": "", "i": "paperplane.fill", "c": "#2f80ff"], ["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"], ["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"]], "story": [["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"], ["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"], ["v": "35", "l": "messages per day", "s": "", "i": "calendar", "c": "#34c759"]], "pairs": [["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"]], "t": ["recap": "Telegram Recap", "open": "Open", "sent": "You sent", "messagesIn": "messages in 2026", "wrote": "You wrote to", "people": "people", "groupsIn": "You wrote in", "groups": "groups", "split": "Where your messages went", "posted": "You posted", "postsIn": "posts in your channels", "packsTop": "Your stickers and emoji were used", "usesIn": "times in 2026", "more": "And also", "again": "Play Recap", "story": "Stories", "chat": "Send to a chat", "askStory": "Post my Telegram Recap to Stories", "askChat": "Send my Telegram Recap to a chat"]]
+state data = ["head": "Alex’s", "year": "2026", "big": "2026", "sep": ",", "cw": 0.53, "pages": ["sent", "split", "people", "groups", "channels", "stickers", "more", "final"], "messages": 12345, "v": ["messages": "12,345", "people": "213", "groups": "48", "posts": "120", "uses": "1,048,576"], "chips": [["i": "paperplane.fill", "v": "12,345"], ["i": "person.2.fill", "v": "213"], ["i": "megaphone.fill", "v": "120"]], "sentTiles": [["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"], ["v": "35", "l": "messages per day", "s": "", "i": "calendar", "c": "#34c759"], ["v": "267", "l": "chats with your messages", "s": "", "i": "bubble.left.and.bubble.right.fill", "c": "#5e8bff"]], "split": [["id": "person", "count": 9000, "color": "#2f80ff", "v": "9,000", "l": "to people", "s": "213 chats"], ["id": "group", "count": 3000, "color": "#8e5bff", "v": "3,000", "l": "in groups", "s": "48 chats"], ["id": "bot", "count": 345, "color": "#1fc7a5", "v": "345", "l": "to bots", "s": "6 chats"]], "topPeople": [["name": "Anna", "n": 2345, "v": "2,345"], ["name": "Mom", "n": 1210, "v": "1,210"], ["name": "Sam", "n": 512, "v": "512"]], "topGroups": [["name": "Design Team", "n": 812, "v": "812"], ["name": "Climbing club", "n": 133, "v": "133"]], "topChannels": [["name": "Alex Daily", "n": 120, "v": "120"]], "topSets": [["name": "Alex’s Cats", "n": 900000, "v": "900,000"], ["name": "Tiny Ships", "n": 148576, "v": "148,576"]], "more": [["v": "48,200", "l": "views in your channels", "s": "since 16 Sep", "i": "eye.fill", "c": "#2f80ff"], ["v": "3", "l": "bots you made", "s": "1 mini app", "i": "hammer.fill", "c": "#1fc7a5"], ["v": "12", "l": "gifts received", "s": "worth 3,400 Stars", "i": "gift.fill", "c": "#ff4f8b"], ["v": "1,250", "l": "Stars on balance", "s": "", "i": "star.fill", "c": "#ffb300"], ["v": "Weather Bot", "l": "favorite bot", "s": "345 messages", "i": "heart.fill", "c": "#ff5a5f"], ["v": "4", "l": "sticker sets", "s": "2 new in 2026", "i": "face.smiling.inverse", "c": "#8e5bff"]], "final": [["v": "12,345", "l": "messages sent", "s": "", "i": "paperplane.fill", "c": "#2f80ff"], ["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"], ["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"]], "story": [["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"], ["v": "48,760", "l": "messages all time", "s": "", "i": "infinity", "c": "#ff4f8b"], ["v": "35", "l": "messages per day", "s": "", "i": "calendar", "c": "#34c759"]], "pairs": [["v": "213", "l": "people you wrote to", "s": "", "i": "person.2.fill", "c": "#00b8f0"], ["v": "48", "l": "groups you wrote in", "s": "", "i": "person.3.fill", "c": "#8e5bff"], ["v": "6", "l": "bots you messaged", "s": "", "i": "cpu.fill", "c": "#1fc7a5"], ["v": "120", "l": "posts in your channels", "s": "", "i": "megaphone.fill", "c": "#ff9f0a"]], "t": ["recap": "Telegram Recap", "open": "Open", "sent": "You sent", "messagesIn": "messages in 2026", "wrote": "You wrote to", "people": "people", "groupsIn": "You wrote in", "groups": "groups", "split": "Where your messages went", "posted": "You posted", "postsIn": "posts in your channels", "packsTop": "Your stickers and emoji were used", "usesIn": "times in 2026", "more": "And also", "again": "Play Recap", "story": "Stories", "chat": "Send to a chat", "askStory": "Post my Telegram Recap to Stories", "askChat": "Send my Telegram Recap to a chat", "page": "Page", "of": "of", "prev": "Previous", "next": "Next"]]
 state poster = ""
 state box = ["width": 400, "height": 420]
 state stage = 0           // 0 the cover, 2 the recap
 state page = 0
 state dir = "pushFromRight"
+state reduce = false from motion.reduced()
 
 // Decor in 1000 x 1000 boxes: the planet is the circle inscribed in its box.
 func cityLights() = "M0 0"
@@ -26,22 +31,27 @@ func plane() = "M43 59L43 59M178 194L178 194M54 119C89 104 113 93 124 88C158 75 
 func wide() = box.width >= 470
 func tall() = poster == "story" ? round(box.width * 16 / 9) : (poster == "card" ? round(box.width * 9 / 16) : (wide() ? 380 : 480))
 func key() = data.pages[min(page, count(data.pages) - 1)]
+func pageOf(i) = "\(data.t.page) \(i + 1) \(data.t.of) \(count(data.pages))"
 
 // A page turn: the new page pushes in from the side it comes from.
-func turn(by) {
-    let to = clamp(page + by, 0, count(data.pages) - 1)
-    if to != page {
-        dir = by > 0 ? "pushFromRight" : "pushFromLeft"
+func show(to) {
+    if to != page && to >= 0 && to < count(data.pages) {
+        dir = to > page ? "pushFromRight" : "pushFromLeft"
         page = to
     }
 }
 
-// On the cover a tap opens the recap; on the recap the left of the card goes back and the rest goes on.
+func turn(by) {
+    show(page + by)
+}
+
+// On the cover a tap opens the recap; on the recap, as in Telegram's slideshows, the left half of the card
+// goes back and the right half goes on.
 func go(x) {
     if stage == 0 {
         withAnimation(0.25) { stage = 2; page = 0 }
     } else {
-        turn(x < box.width * 0.28 ? -1 : 1)
+        turn(x < box.width / 2 ? -1 : 1)
     }
 }
 
@@ -364,8 +374,24 @@ component Slide(k, w, h) {
     }.frame(width: w, height: h)
 }
 
-// The recap: the pages turn under the title, which steps aside for the last page, over Telegram's page
-// dots (6 points, white and half white, 12 points apart).
+// Telegram's page dots, as its slideshows draw them: 6 points in 15-point slots 12 apart, 8 points over the
+// bottom, white and half white, at most seven with the window sliding along. A dot opens its page.
+component Dots(w, h) {
+    let total = count(data.pages)
+    let n = min(total, 7)
+    let start = total <= 7 ? 0 : max(0, min(page - 3, total - 7))
+    ZStack(alignment: .topLeading) {
+        for pg, i in slice(data.pages, 0, 12) key i {
+            ZStack { Circle().fill(i == page ? "#ffffff" : "#ffffff80").frame(width: 6, height: 6).animation(duration: 0.2, curve: "easeInOut") }.frame(width: 15, height: 15)
+                .offset(x: (i - start) * 12).opacity(i >= start && i < start + n ? 1 : 0)
+                .animation(duration: 0.2, curve: "easeInOut")
+                .onTap { show(i) }
+                .accessibility(pageOf(i), role: i >= start && i < start + n ? "button" : "none", value: i == page ? "1" : "0").id("dot-\(i)")
+        }
+    }.frame(width: n * 12 + 15, height: 15).clip().offset(x: (w - (n * 12 + 15) + 12) / 2, y: h - 23)
+}
+
+// The recap: the pages turn under the title, which steps aside for the last page, over the page dots.
 component Recap(w, h) {
     let ph = h - 28
     ZStack(alignment: .topLeading) {
@@ -373,18 +399,16 @@ component Recap(w, h) {
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 Slide(k: key(), w: w, h: ph).id("page-\(page)")
-            }.frame(width: w, height: ph).contentTransition(dir).animation(duration: 0.3, curve: "easeOut")
+            }.frame(width: w, height: ph).contentTransition(reduce ? "fade" : dir).animation(duration: 0.3, curve: "easeOut")
         }.frame(width: w, height: ph).clip()
         HStack(spacing: 6) {
             Badge(size: 16)
             Text("\(data.t.recap) \(data.year)").font(size: 13, weight: .semibold).color("#ffffffcc")
         }.padding(h: 14, v: 12).opacity(key() == "final" ? 0 : 1).animation(duration: 0.2, curve: "easeOut")
-        HStack(spacing: 6) {
-            for pg, i in slice(data.pages, 0, 8) key i {
-                Circle().fill(i == page ? "#ffffff" : "#ffffff80").frame(width: 6, height: 6).animation(duration: 0.2, curve: "easeOut")
-            }
-        }.frame(width: w, height: 28).offset(x: 0, y: ph)
+        Dots(w: w, h: h)
     }.frame(width: w, height: h)
+    .accessibility(pageOf(page), role: "groupWithChildren")
+    .accessibilityAction([data.t.prev, data.t.next]) { turn(action == 0 ? -1 : 1) }
 }
 
 component Cover(w, h) {

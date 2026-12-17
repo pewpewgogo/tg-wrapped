@@ -3110,6 +3110,7 @@ RECAP = {
            "spentOn": {"gift": "on gifts", "reaction": "on reactions", "subscription": "on subscriptions",
                        "message": "on messages", "payment": "on purchases"}, "strangers": "people outside contacts you wrote to",
            "packsTop": "Your stickers and emoji were used", "new": "{n} new in {year}",
+           "page": "Page", "of": "of", "prev": "Previous", "next": "Next",
            "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]},
     "ru": {"recap": "Итоги Telegram", "recap_ever": "Итоги Telegram за всё время", "ever": "Всё время", "your": "Мои",
            "open": "Открыть", "sent": "Вы отправили", "in": "за {year} год", "in_ever": "за всё время",
@@ -3124,6 +3125,7 @@ RECAP = {
                        "message": "на сообщения", "payment": "на покупки"},
            "strangers": "не из контактов, кому вы писали", "packsTop": "Ваши стикеры и эмодзи отправили",
            "new": "{n} новых за {year}", "sep": "\u202f",
+           "page": "Страница", "of": "из", "prev": "Предыдущая", "next": "Следующая",
            "months": ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]},
 }
 
