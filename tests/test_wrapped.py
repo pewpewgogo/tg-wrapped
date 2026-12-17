@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "tg-wrapped" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+os.environ["TG_WRAPPED_WAIT"] = "0"                                # no real waiting for Telegram in tests
 import fake_dictator  # noqa: E402
 import make_demo  # noqa: E402
 import wrapped  # noqa: E402
@@ -687,6 +688,35 @@ class Collecting(Base):
         self.assertEqual(s["stars"]["spent"], 265)
         self.assertEqual(s["gifts"]["sent"]["stars"], 250)
 
+    def test_fast_year_waits_for_history_and_loses_no_chat(self):
+        import contextlib
+        import io
+        real = fake_dictator.Fake.__init__
+        def init(self, *a, **k):
+            real(self, *a, **k)
+            self.hole, self.hole_left = (201, 400), 9                 # longer than one read's patience
+        fake_dictator.Fake.__init__ = init
+        server, fake = fake_dictator.serve("a")
+        home = self.dir / "fasthome"
+        home.mkdir()
+        old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME")}
+        os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", HOME=str(home))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                wrapped.main(["_fast", "--fast", "--year", "2026"])
+            s = json.loads((home / "tg-wrapped" / "summary-fast-2026.json").read_text(encoding="utf-8"))
+        finally:
+            fake_dictator.Fake.__init__ = real
+            server.shutdown()
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        mira = next(r for r in s["top_people"] if r["title"] == "Mira")
+        mine = sum(1 for m in fake.history[201] if m["date"].year == 2026 and m["from_me"]
+                   and m["text"] != "[service message]")
+        self.assertEqual(mira["mine"], mine)
+        self.assertEqual(s["incomplete"], 0)
+        self.assertEqual(s["account"], "42")
+
     def test_history_not_loaded_yet_is_not_the_start_of_a_chat(self):
         real = fake_dictator.Fake.__init__
         def init(self, *a, **k):
@@ -804,6 +834,37 @@ class Drawing(Base):
 
 
 
+class Patience(unittest.TestCase):
+    """What Telegram will never answer is not waited for; a bad network is waited out, then the run stops."""
+
+    def collector(self, fail):
+        self.tmp = tempfile.TemporaryDirectory()
+        c = wrapped.Collector(2026, Path(self.tmp.name) / "m.jsonl", say=lambda t: None)
+        self.calls, real = [], wrapped.harness
+        def harness(tool, args=None, **k):
+            self.calls.append(tool)
+            raise fail
+        wrapped.harness = harness
+        self.addCleanup(lambda: setattr(wrapped, "harness", real))
+        self.addCleanup(self.tmp.cleanup)
+        return c
+
+    def test_a_chat_that_is_gone_is_asked_once(self):
+        c = self.collector(RuntimeError("PEER_ID_INVALID: no such chat"))
+        self.assertIsNone(c.call("message_counts", chat=1))
+        self.assertEqual((len(self.calls), c.failure), (1, "never"))
+
+    def test_a_bad_network_is_waited_out_then_the_run_stops(self):
+        import urllib.error
+        c = self.collector(urllib.error.URLError(TimeoutError("timed out")))
+        self.assertIsNone(c.call("message_counts", chat=1))
+        self.assertEqual(c.failure, "later")
+        self.assertGreater(len(self.calls), 3)
+        c.call("message_counts", chat=2)
+        with self.assertRaises(SystemExit):                  # three in a row: stop, what was counted is saved
+            c.call("message_counts", chat=3)
+
+
 class AccountSwitch(unittest.TestCase):
     def test_another_account_never_sees_the_last_ones_files(self):
         root = Path(tempfile.mkdtemp()) / "tg-wrapped"
@@ -824,6 +885,13 @@ class AccountSwitch(unittest.TestCase):
             self.assertTrue((root / "accounts" / "9" / "summary-fast.json").exists())
             wrapped.account(root)
             self.assertEqual(json.loads((root / "summary-fast.json").read_text())["messages"], 5)
+            (root / "summary-fast.json").write_text(json.dumps({"account": "9", "messages": 1}))
+            home, os.environ["HOME"] = os.environ["HOME"], str(root.parent)
+            try:
+                with self.assertRaises(SystemExit):              # another account's summary is never drawn
+                    wrapped.fast_card([])
+            finally:
+                os.environ["HOME"] = home
         finally:
             wrapped.harness = real
 
@@ -846,12 +914,9 @@ class DatelessTest(unittest.TestCase):
     def test_a_private_chat_that_ignores_dates_is_read_not_counted(self):
         c = self.collector(lambda kw: {"periods": [{"month": "2026-03", "count": 9344}, {"month": "2026-07", "count": 9344}]}
                            if kw.get("by") else 9344)  # every range that holds a message: the whole history
-        got = c.count_chat({"id": 1, "kind": "person", "last": "2026-12-15"}, "me")
-        self.assertIsNone(got["sent"])
-        self.assertTrue(got["dateless"])
+        self.assertTrue(c.dateless({"id": 1, "kind": "person"}, "me", 9344))
 
     def test_counts_that_follow_the_dates_are_kept(self):
         c = self.collector(lambda kw: {"periods": [{"month": "2026-03", "count": 150}, {"month": "2026-07", "count": 250}]}
                            if kw.get("by") else (400 if "since" in kw else 400))
-        got = c.count_chat({"id": 2, "kind": "person", "last": "2026-12-15"}, "me")
-        self.assertNotIn("dateless", got)
+        self.assertFalse(c.dateless({"id": 2, "kind": "person"}, "me", 400))

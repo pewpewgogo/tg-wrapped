@@ -2046,6 +2046,24 @@ def harness(tool, arguments=None, service="telegram", timeout=180):
     return payload.get("result")
 
 
+def _keep(path, value, indent=None):
+    """Write JSON whole or not at all. A full disk stops the run with a plain message; what was saved stays."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(value, ensure_ascii=False, indent=indent), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as error:
+        tmp.unlink(missing_ok=True)
+        raise SystemExit(f"tg-wrapped: could not save {path.name} ({error.strerror or error}). If the VM's disk is "
+                         "full, free some space and run the same command again: it goes on from the last save.")
+
+
+def _pause(seconds):
+    """Wait for Telegram. TG_WRAPPED_WAIT scales every wait (the tests set 0); read now, not at import."""
+    import time
+    time.sleep(seconds * float(os.environ.get("TG_WRAPPED_WAIT") or 1))
+
 def account(root=None):
     """Each Telegram account keeps its own ~/tg-wrapped: on a switch the last account's files go to
     accounts/<id>/ and this one's come back, so no card ever shows another account's counts."""
@@ -2333,6 +2351,7 @@ class Collector:
             coverage, max_messages = min(coverage, QUICK_COVERAGE), min(max_messages, QUICK_ROWS)
         self.coverage, self.max_messages = coverage, max_messages
         self.warnings, self.shapes, self.calls_made = [], {}, 0
+        self.outage, self.failure = 0, None              # calls in a row Telegram did not answer; why the last failed
         self.say = say or (lambda text: print(text, file=sys.stderr, flush=True))
         today = dt.date.today()
         self.last_day = min(today, dt.date(year, 12, 31)).isoformat()
@@ -2343,12 +2362,34 @@ class Collector:
         return self.clock() < self.deadline
 
     def call(self, tool, **arguments):
+        """One tool call. A slow network, a flood wait or a busy Telegram is waited out (up to ~4 min a call);
+        an answer that will not change (no such chat, not allowed) comes back as None at once."""
+        import time
+        import urllib.error
         self.calls_made += 1
-        try:
-            result = harness(tool, arguments, timeout=75)
-        except Exception as error:
-            self.shapes.setdefault(tool + " error", str(error)[:160])
-            return None
+        wait = 2
+        while True:
+            try:
+                result = harness(tool, arguments, timeout=75)
+                self.outage = 0
+                break
+            except Exception as error:
+                text = str(error)
+                flood = re.search(r"FLOOD_WAIT_(\d+)|retry after (\d+)", text, re.I)
+                gone = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429 or \
+                    isinstance(getattr(error, "reason", error), ConnectionRefusedError)   # no Dictator here at all
+                passing = flood or (isinstance(error, OSError) and not gone) or re.search(
+                    r"time ?out|timed out|temporar|network|connection|unavailable|too many|busy|internal", text, re.I)
+                if not passing or wait > 128 or not self.left():
+                    self.shapes.setdefault(tool + " error", text[:160])
+                    self.failure = "later" if passing else "never"   # never: a deleted account, a chat gone
+                    self.outage += bool(passing)
+                    if self.outage >= 3:
+                        raise SystemExit("tg-wrapped: Telegram has not answered for over ten minutes (the network?). "
+                                         "Everything counted so far is saved: run the same command again later.")
+                    return None
+                _pause(min(int(next(g for g in flood.groups() if g)) + 1, 300) if flood else wait)
+                wait *= 2
         self.shapes.setdefault(tool + (" by " + arguments["by"] if arguments.get("by") else ""), _shape(result))
         return result
 
@@ -2434,7 +2475,7 @@ class Collector:
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
     def save(self, name, value):
-        (self.cache / name).write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+        _keep(self.cache / name, value)
 
     # -- who and where
     def profile(self):
@@ -2568,44 +2609,6 @@ class Collector:
                         out[str(key)[:10]] = _int(n)
         return out
 
-    def count_chat(self, chat, me_ref):
-        """Day-by-day tallies of what the user sent in one chat, plus how much the others sent.
-
-        In quick mode only the year's total: one call per chat instead of up to fifteen."""
-        name = f"count2_{chat['id']}.json"
-        got = self.load(name)
-        if got is not None:
-            return got
-        mine = self.total(chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
-        if self.dateless(chat, me_ref, mine):
-            # Telegram's search ignores the dates here: read the chat instead of trusting its counts.
-            got = {"sent": None, "days": {}, "others": None, "dateless": True}
-            self.save(name, got)
-            return got
-        got = {"sent": mine, "days": {}, "others": None}
-        if mine:
-            months = self.by_period("month", chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
-            busy = sorted({key[:7] for key in months}) or [f"{self.year}-{m:02d}" for m in range(1, 13)]
-            for month in busy:
-                if month + "-01" > self.last_day:
-                    continue
-                y, m = int(month[:4]), int(month[5:7])
-                end = f"{y + (m == 12)}-{m % 12 + 1:02d}-01"
-                got["days"].update(self.by_period("day", chat=chat["id"], since=month + "-01", until=end,
-                                                  **{"from": me_ref}))
-            got["days"] = {day: n for day, n in got["days"].items() if day[:4] == str(self.year)}
-            if chat["kind"] in ("person", "bot"):
-                got["others"] = self.total(chat=chat["id"], since=self.since, until=self.until, **{"from": chat["id"]})
-            elif chat["kind"] == "group":
-                everyone = self.total(chat=chat["id"], since=self.since, until=self.until)
-                if everyone is not None:                 # only supergroups answer, and their ids run in order
-                    span = self.id_span(chat["id"])
-                    everyone = min(everyone, span) if span else everyone
-                    got["others"] = max(0, everyone - mine)
-        if mine == 0 or (mine and got["days"]):          # an answer that failed is asked again next run
-            self.save(name, got)
-        return got
-
     def dateless(self, chat, me_ref, mine):
         """True when Telegram answers this chat's counts without its dates: in private chats its search
         gives the whole history's total for any range that holds a message, and 0 for the rest."""
@@ -2628,7 +2631,7 @@ class Collector:
         return max(0, last - (self.newest_id(chat_id, f"{self.year - 1}-12-31") or 0)) if last else None
 
     # -- reading a chat in full
-    def pages(self, chat_id, limit=None, before=None):
+    def pages(self, chat_id, limit=None, before=None, give_up=True):
         """Messages of the year, newest page first, as (page, cursor): page is a list of (when, message)
         and cursor is where the next page starts. When time runs out it yields (None, cursor) and stops."""
         arguments = {"chat": chat_id, "limit": 100, "before": before} if before else \
@@ -2639,18 +2642,21 @@ class Collector:
                 yield None, arguments.get("before")
                 return
             result, tries = None, 0
-            while tries < 4:                             # Telegram loads older history from its servers
+            while tries < 7:                             # Telegram loads older history from its servers: ~2 min
                 result = self.call("read_messages", **arguments)
                 if isinstance(result, (dict, list)) and (_records(result, "messages", "items") or
                                                          not _get(result if isinstance(result, dict) else {}, "older_not_loaded")):
                     break
                 tries += 1
                 import time
-                time.sleep(2)
+                _pause(min(2 ** tries, 60))
             if result is None or (isinstance(result, dict) and result.get("older_not_loaded")
                                   and not _records(result, "messages", "items")):
                 # not loaded yet: not the start of the chat. Keep the place; a later run tries again,
                 # and after a few runs the chat is taken as far as it loaded, with a warning
+                if not give_up:                          # the caller keeps the place and never cuts it short
+                    yield None, arguments.get("before")
+                    return
                 misses = self.load("unloaded.json") or {}
                 key = str(chat_id)
                 misses[key] = misses.get(key, 0) + 1
@@ -3328,7 +3334,11 @@ def fast(argv):
     or peak day: the totals, the top contacts and groups, and own channels' posts. Resumable: every answer is
     kept in .collect/fast.json."""
     import time
+    import shutil
     root = Path("~/tg-wrapped").expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(root).free < 50 * 2 ** 20:
+        raise SystemExit("tg-wrapped: under 50 MB free on the VM's disk. Free some space and start again.")
     c = Collector(dt.date.today().year, root / "fast.jsonl", quick=True, minutes=600)
     me_info = c.profile()
     me = {str(x).lstrip("@") for x in (me_info["id"], me_info["username"], me_info["name"], "me") if x}
@@ -3350,30 +3360,46 @@ def fast(argv):
                           "per_second": round((c.calls_made - calls0) / took, 2) if took else None},
                          ensure_ascii=False), flush=True)
 
-    for n, chat in enumerate(order):
-        key = str(chat["id"])
-        if key in done and not (chat["kind"] == "channel" and ("admin" not in done[key] or
-                                                              done[key].get("admin") and "mine" not in done[key])):
-            continue
+    def ask(chat):
         got = {"title": chat["title"], "kind": chat["kind"], "last": chat.get("last")}
-        if chat["kind"] == "channel":
-            # Telegram gives the admin log to admins only: an answer means the user runs the channel.
-            # chat_info's is_owner is only the creator, and misses channels the user posts in as admin.
-            got["admin"] = c.call("admin_log", chat=chat["id"], limit=1) is not None
-            if got["admin"]:
-                # posts signed by the user: concept channels with many admins and autoposting count 0 here
-                got["own"], got["posts"] = True, c.total(chat=chat["id"])
-                got["mine"] = c.total(chat=chat["id"], **{"from": me_ref})
-        else:
+        if chat["kind"] != "channel":
             got["mine"] = c.total(chat=chat["id"], **{"from": me_ref})
-            if got["mine"] is None:                      # no answer: asked again next run
-                continue
-        done[key] = got
-        asked += 1
-        if asked % 50 == 0:
-            store.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
-            report()
-    store.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
+            return got if got["mine"] is not None else None
+        # Telegram gives the admin log to admins only: an answer means the user runs the channel.
+        # chat_info's is_owner is only the creator, and misses channels the user posts in as admin.
+        got["admin"] = c.call("admin_log", chat=chat["id"], limit=1) is not None
+        if got["admin"]:
+            # posts signed by the user: concept channels with many admins count 0 here
+            got["own"], got["posts"] = True, c.total(chat=chat["id"])
+            got["mine"] = c.total(chat=chat["id"], **{"from": me_ref})
+        return got
+
+    def needed(chat):
+        r = done.get(str(chat["id"]))
+        return r is None or chat["kind"] == "channel" and (
+            "admin" not in r or r.get("admin") and "mine" not in r)
+
+    pending, refused = [ch for ch in order if needed(ch)], []
+    try:
+        for attempt in range(4):                         # chats that did not answer get three more tries
+            missed = []
+            for chat in pending:
+                got = ask(chat)
+                if got is None:                          # a chat Telegram will never answer is not waited for
+                    (missed if c.failure == "later" else refused).append(chat)
+                    continue
+                done[str(chat["id"])] = got
+                asked += 1
+                if asked % 50 == 0:
+                    _keep(store, done)
+                    report()
+            pending = missed
+            if not missed or attempt == 3:
+                break
+            _keep(store, done)
+            _pause(30 * (attempt + 1))
+    finally:                                             # stopped for any reason: what was counted stays
+        _keep(store, done)
 
     def top(kind, n=10, by="mine"):
         rows = [r for r in done.values() if r["kind"] in kind and (r.get(by) or 0) > 0]
@@ -3389,16 +3415,17 @@ def fast(argv):
             k["messages"] += r["mine"]
     out = {"mode": "fast", "messages": sum(v["messages"] for v in by_kind.values()), "by_kind": by_kind,
            "chats_listed": len(chats), "chats_with_mine": sum(v["chats"] for v in by_kind.values()),
-           "failed": sum(1 for r in done.values() if r["kind"] != "channel" and r.get("mine") is None),
+           "incomplete": len(pending), "no_answer": len(refused), "account": str(me_ref),
            "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
            "own_channels": top(("channel",), 10),
            "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
     out["posts"] = sum(r.get("mine") or 0 for r in done.values() if r["kind"] == "channel")
-    (root / "summary-fast.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    _keep(root / "summary-fast.json", out, 1)
     if "--year" in argv:                                 # "finished" only once the year is done too
         return fast_year(int(argv[argv.index("--year") + 1]), done, me, me_ref, root)
     report(final=True)
-    print(json.dumps({"finished": True, "run": "fast", "summary": str(root / "summary-fast.json")}), flush=True)
+    print(json.dumps({"finished": True, "run": "fast", "summary": str(root / "summary-fast.json"),
+                      "incomplete": len(pending)}), flush=True)
     return 0
 
 
@@ -3411,35 +3438,47 @@ def fast_year(year, done, me, me_ref, root):
     store = root / ".collect" / f"fast-{year}.json"
     got = json.loads(store.read_text(encoding="utf-8")) if store.exists() else {}
     began, calls0 = time.time(), c.calls_made
-    todo = [(k, r) for k, r in done.items() if r.get("mine") and (r.get("last") or "9999") >= c.since and k not in got]
-    for n, (key, r) in enumerate(todo):
-        ref = int(key) if key.lstrip("-").isdigit() else key
+    todo = [k for k, r in done.items() if r.get("mine")
+            and (r.get("last") or "9999") >= c.since and (k not in got or "cursor" in got[k])]
+
+    def one(key):
+        """The year in one chat. A private chat read part way keeps its counts and its place (cursor): the next
+        try goes on from there, so a slow network or Telegram still loading old history never loses a chat."""
+        r, ref = done[key], int(key) if key.lstrip("-").isdigit() else key
         if r["kind"] in ("group", "channel"):
-            row = {"mine": c.total(chat=ref, since=c.since, until=c.until, **{"from": me_ref})}
-            if row["mine"] is None:
-                continue
-        else:
-            row, last, cursor = {"mine": 0, "theirs": 0}, None, None
-            for _try in range(6):                        # old history still loading: wait, go on from there
-                for page, cursor in c.pages(ref, before=cursor):
-                    if page is None:
-                        break
-                    for when, m in page:
-                        if not _service(m):
-                            row["mine" if _from_me(m, me) else "theirs"] += 1
-                            last = max(last or when, when)
-                else:
-                    row["last"] = last and last.date().isoformat()
-                    break
-                time.sleep(5)
-            if "last" not in row:                        # time ran out or no answer: asked next run
-                continue
-        got[key] = dict(row, title=r["title"], kind=r["kind"])
-        if n % 20 == 0:
-            store.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
-            print(json.dumps({"done": False, "current": {"run": f"fast-{year}", "left": {"chats": len(todo) - n}},
-                              "calls": c.calls_made - calls0, "seconds": int(time.time() - began)}), flush=True)
-    store.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+            mine = c.total(chat=ref, since=c.since, until=c.until, **{"from": me_ref})
+            return None if mine is None else {"mine": mine}
+        row = dict(got.get(key) or {"mine": 0, "theirs": 0})
+        cursor, newest = row.pop("cursor", None), row.pop("newest", None)
+        for page, cursor in c.pages(ref, before=cursor, give_up=False):
+            if page is None:
+                return dict(row, cursor=cursor, newest=newest)
+            for when, m in page:
+                if not _service(m):
+                    row["mine" if _from_me(m, me) else "theirs"] += 1
+                    newest = max(newest or when.isoformat(), when.isoformat())
+        return dict(row, last=newest and newest[:10])
+
+    try:
+        for attempt in range(4):                         # what stopped part way gets three more tries
+            missed = []
+            for n, key in enumerate(todo):
+                row = one(key)
+                if row is None and c.failure == "later" or row is not None and "cursor" in row:
+                    missed.append(key)
+                if row is not None:
+                    got[key] = dict(row, title=done[key]["title"], kind=done[key]["kind"])
+                if n % 20 == 0:
+                    _keep(store, got)
+                    print(json.dumps({"done": False, "current": {"run": f"fast-{year}", "left": {"chats": len(todo) - n}},
+                                      "calls": c.calls_made - calls0, "seconds": int(time.time() - began)}), flush=True)
+            todo = missed
+            if not missed or attempt == 3:
+                break
+            _keep(store, got)
+            _pause(30 * (attempt + 1))
+    finally:
+        _keep(store, got)
 
     def top(kinds, n=10):
         rows = sorted((r for r in got.values() if r["kind"] in kinds and r.get("mine")), key=lambda r: -r["mine"])
@@ -3452,10 +3491,12 @@ def fast_year(year, done, me, me_ref, root):
     out = {"mode": "fast", "year": year, "messages": sum(v["messages"] for v in by_kind.values()), "by_kind": by_kind,
            "posts": sum(r["mine"] or 0 for r in got.values() if r["kind"] == "channel"),
            "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
-           "own_channels": top(("channel",)), "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
+           "own_channels": top(("channel",)), "seconds": int(time.time() - began), "calls": c.calls_made - calls0,
+           "incomplete": len(todo), "account": str(me_ref)}
     path = root / f"summary-fast-{year}.json"
-    path.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(json.dumps({"finished": True, "run": f"fast-{year}", "summary": str(path)}), flush=True)
+    _keep(path, out, 1)
+    print(json.dumps({"finished": True, "run": f"fast-{year}", "summary": str(path), "incomplete": len(todo)}),
+          flush=True)
     return 0
 
 
@@ -3473,6 +3514,9 @@ def fast_card(argv):
     root = Path("~/tg-wrapped").expanduser()
     name = f"fast-{a.year}" if a.year else "fast"
     f = json.loads((root / f"summary-{name}.json").read_text(encoding="utf-8"))
+    mark = root / ".account"
+    if f.get("account") and mark.exists() and mark.read_text().strip() not in ("", f["account"]):
+        raise SystemExit("tg-wrapped: this summary is another Telegram account's. Run tg-wrapped start for this one.")
     me = json.loads((root / "profile.json").read_text(encoding="utf-8")) if (root / "profile.json").exists() else {}
     today = dt.date.today()
     year = a.year or today.year
@@ -3585,25 +3629,29 @@ def status(_argv):
         except (OSError, ValueError):
             alive = False
         log = root / f"run-{name}.log"
-        last = None
+        last, incomplete, error = None, None, None
         finished = False
         if log.exists():
             for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-400:]:
+                if line.startswith("tg-wrapped:"):              # what a run stopped with, in its own words
+                    error = line
                 if line.startswith("{"):
                     try:
                         row = json.loads(line)
                     except ValueError:
                         continue
                     if row.get("started"):
-                        finished, last = False, None
+                        finished, last, incomplete, error = False, None, None, None
                     finished = finished or bool(row.get("finished"))
+                    incomplete = row.get("incomplete", incomplete) if row.get("finished") else incomplete
                     if "done" in row:
                         last = row
         cur = (last or {}).get("current") or last or {}
         runs.append({"run": name, "running": alive, "finished": finished,
                      "summary": str(root / f"summary-{name}.json") if finished else None,
                      "years_done": (last or {}).get("years"), "year": (last or {}).get("year") or cur.get("year"),
-                     "messages": cur.get("messages"), "left": cur.get("left")})
+                     "messages": cur.get("messages"), "left": cur.get("left"), "incomplete": incomplete,
+                     "error": None if alive or finished else error})
     print(json.dumps({"runs": runs}, ensure_ascii=False))
     return 0
 

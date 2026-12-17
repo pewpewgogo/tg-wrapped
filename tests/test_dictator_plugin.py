@@ -145,7 +145,9 @@ class VM:
         for path in ("scripts/wrapped.py", "references/collect.md"):
             if not (self.folder / path).exists() and path.endswith(".md"):
                 continue                                 # the embedded build leaves collect.md out
-            self.test.assertEqual((self.folder / path).read_bytes(), (ROOT / "skills/tg-wrapped" / path).read_bytes())
+            source = (ROOT / "skills/tg-wrapped" / path).read_text(encoding="utf-8")
+            got = (self.folder / path).read_text(encoding="utf-8")
+            self.test.assertIn(got, (source, builder().slim(source)))   # the embedded build ships it without comments
 
     def card(self):
         uploads = self.home / "uploads"
@@ -255,7 +257,7 @@ class Embedded(unittest.TestCase):
     def test_payload_is_the_current_script(self):
         payload = re.search(r"<<'TG_WRAPPED_PAYLOAD'\n(.*?)\nTG_WRAPPED_PAYLOAD", self.text, re.S).group(1)
         files = json.loads(lzma.decompress(base64.b85decode("".join(payload.split()))).decode())
-        self.assertEqual(files["scripts/wrapped.py"].encode(), self.module.SCRIPT.read_bytes())
+        self.assertEqual(files["scripts/wrapped.py"], self.module.slim(self.module.SCRIPT.read_text(encoding="utf-8")))
 
     @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
     def test_installs_offline_and_draws_a_card(self):

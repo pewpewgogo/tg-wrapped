@@ -78,7 +78,8 @@ nothing. LANG is ru if the user writes Russian, else en. Y is this year unless t
    It counts the user's own messages in every chat on Telegram's side, in 5 to 30 minutes.
    Run `tg-wrapped status` when the user asks or once a minute; say one short line. If Dictator
    asks whether to keep the programs running, ask the user to press Allow. Reading messages
-   must be set to Allow. Wait until it prints `finished`.
+   must be set to Allow. Wait until it prints `finished`. If it shows an `error`, or `incomplete`
+   above 0, say so and run the same start again: it goes on from where it stopped.
 2. Draw: `tg-wrapped card --year Y --lang LANG --theme night --png` (all time: no `--year`).
    Ask day or night first. `--style chat|stickers|wire|plane` if named; `--private` hides
    names, only when asked. It prints `png`.
