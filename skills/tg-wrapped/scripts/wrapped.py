@@ -2046,6 +2046,37 @@ def harness(tool, arguments=None, service="telegram", timeout=180):
     return payload.get("result")
 
 
+def account(root=None):
+    """Each Telegram account keeps its own ~/tg-wrapped: on a switch the last account's files go to
+    accounts/<id>/ and this one's come back, so no card ever shows another account's counts."""
+    import shutil
+    root = Path(root or "~/tg-wrapped").expanduser()
+    try:
+        got = harness("my_profile", timeout=30)
+        now = str(_get(got.get("user") if isinstance(got.get("user"), dict) else got, "id", "user_id") or "")
+    except Exception:
+        return
+    mark, prof, shelf = root / ".account", root / "profile.json", root / "accounts"
+    was = mark.read_text().strip() if mark.exists() else ""
+    if not was and prof.exists():
+        was = str(json.loads(prof.read_text(encoding="utf-8") or "{}").get("id") or "")
+    if not now or was == now:
+        return mark.write_text(now) if now and root.exists() else None
+    mine = [p for p in root.iterdir() if p.name != "accounts"] if root.exists() else []
+    if mine:
+        old = shelf / (was or "unknown")
+        old.mkdir(parents=True, exist_ok=True)
+        for p in mine:
+            shutil.move(str(p), str(old / p.name))
+    back = shelf / now
+    if back.is_dir():
+        for p in list(back.iterdir()):
+            shutil.move(str(p), str(root / p.name))
+        back.rmdir()
+    root.mkdir(parents=True, exist_ok=True)
+    mark.write_text(now)
+
+
 _PLAIN = {"type", "kind", "media", "media_type", "direction", "status", "role"}
 
 
@@ -3621,6 +3652,8 @@ def collect_all(a, today):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] in (["collect"], ["estimate"], ["summary"], ["start"], ["card"], ["_fast"], ["status"]):
+        account()
     if argv[:1] == ["collect"]:
         return collect(argv[1:])
     if argv[:1] == ["estimate"]:

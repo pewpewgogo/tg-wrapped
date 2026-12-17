@@ -803,6 +803,30 @@ class Drawing(Base):
         self.assertIn("name", saved["persona"])
 
 
+
+class AccountSwitch(unittest.TestCase):
+    def test_another_account_never_sees_the_last_ones_files(self):
+        root = Path(tempfile.mkdtemp()) / "tg-wrapped"
+        root.mkdir()
+        (root / "profile.json").write_text(json.dumps({"id": 7}))
+        (root / "summary-fast.json").write_text("{\"messages\": 5}")
+        who, real = {"id": 9}, wrapped.harness
+        wrapped.harness = lambda tool, args=None, **k: dict(who)
+        try:
+            wrapped.account(root)
+            self.assertFalse((root / "summary-fast.json").exists())
+            self.assertTrue((root / "accounts" / "7" / "summary-fast.json").exists())
+            self.assertEqual((root / ".account").read_text(), "9")
+            (root / "summary-fast.json").write_text("{\"messages\": 1}")
+            who["id"] = 7
+            wrapped.account(root)
+            self.assertEqual(json.loads((root / "summary-fast.json").read_text())["messages"], 5)
+            self.assertTrue((root / "accounts" / "9" / "summary-fast.json").exists())
+            wrapped.account(root)
+            self.assertEqual(json.loads((root / "summary-fast.json").read_text())["messages"], 5)
+        finally:
+            wrapped.harness = real
+
 if __name__ == "__main__":
     unittest.main()
 
