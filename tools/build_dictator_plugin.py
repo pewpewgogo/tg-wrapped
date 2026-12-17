@@ -60,57 +60,15 @@ FRONT = """\
 ---
 id: tg-wrapped
 name: Telegram Wrapped
-summary: Your Telegram year, or all of it, on a card in minutes. Runs in the VM, uploads nothing.
+summary: Your Telegram year, or all of it, as a live recap in the chat, with posters for Stories. Runs in the VM, uploads nothing.
 commands:
-  wrapped: Make my Telegram Wrapped card. Read ~/.harness/plugins/tg-wrapped/GUIDE.md first and follow it. {args}
+  wrapped: Make my Telegram Recap. Read ~/.harness/plugins/tg-wrapped/GUIDE.md first and follow it. {args}
 ---
 """
 
-GUIDE = """\
-# Telegram Wrapped
-
-`tg-wrapped` draws the user's Telegram as 1080x1920 cards. LANG is ru if the user writes
-Russian, else en. Y is this year unless they name one.
-
-## Make the card
-
-1. Collect in the background (the terminal stops commands after a minute):
-   `tg-wrapped start --fast --year Y`; for all time ("за всё время") leave out `--year`.
-   It takes 5 to 30 minutes.
-   Run `tg-wrapped status` when the user asks or once a minute; say one short line. If Dictator
-   asks whether to keep the programs running, ask the user to press Allow. Reading messages
-   must be set to Allow. Wait until it prints `finished`. If it shows an `error`, or `incomplete`
-   above 0, say so and run the same start again: it goes on from where it stopped.
-2. Draw: `tg-wrapped card --year Y --lang LANG --theme night --png` (all time: no `--year`).
-   Ask day or night first. `--style chat|stickers|wire|plane` if named; `--private` hides
-   names, only when asked. It prints `png`.
-3. If `png` is null, call mcp__harness__install_packages with apt ["chromium",
-   "fonts-noto-color-emoji"], say the VM restarts, then run step 2 again. Never pip or npm.
-4. Send the png with send_file, as drawn, with two or three facts from
-   ~/tg-wrapped/summary-fast-Y.json (summary-fast.json for all time).
-5. Then the live recap: `tg-wrapped widget --year Y --lang LANG`, then send_widget
-   {"name": "tg-recap"}. Don't edit its widget.loom.
-6. Its last page asks to share it. Stories: the same command with `--poster story`, then
-   preview_widget {"name": "tg-recap-story"} and post_story its png. A chat: ask which,
-   `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.
-
-Full mode, only when the user asks for it (hours, words, streaks, calls, gifts; hours to run):
-`tg-wrapped start --year Y --lang LANG`, then `tg-wrapped ~/tg-wrapped/messages-Y.jsonl --year Y
---lang LANG --png --out ~/tg-wrapped/wrapped-Y.html`, and send every png in `cards`. With an
-attached Telegram Desktop `result.json` or .zip, save it with open_attachment and draw from it.
-If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/references/collect.md.
-
-## Rules
-
-- The cards are the user's own: keep real chat names. Never edit the html or draw your own card;
-  say what is missing in your message. Do not ask for an export or write your own collector.
-"""
-
-# The embedded plugin counts in Dictator only (fast mode): it shows the recap widget and its posters.
-# The cards from an export, the full mode that reads every message and the HTML cards with their
-# fonts and Chrome stay in the repository's script; the build cuts them, 37 KB of the 64 the file
-# may weigh, to make room for what the fast mode shows.
-GUIDE_FAST = """\
+# What every build does first: count in Dictator, show the recap widget, make its posters. Dictator
+# draws the widget and the posters itself (send_widget, preview_widget), so no browser is needed.
+RECAP = """\
 # Telegram Recap
 
 `tg-wrapped` counts the user's Telegram messages in the VM and shows them as a live recap widget.
@@ -131,12 +89,39 @@ LANG is ru if the user writes Russian, else en. Y is this year unless they name 
 3. Its last page asks to share it. Stories: the same widget command with `--poster story`, then
    preview_widget {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then
    `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.
+"""
 
+RULES = """
 ## Rules
 
-- The recap is the user's own: keep real chat names. Never edit the widget or draw your own;
-  say what is missing in your message. Do not ask for an export or write your own collector.
+- What it draws is the user's own: keep real chat names. Never edit it or draw your own; say
+  what is missing in your message. Do not ask for an export or write your own collector.
 """
+
+# A release installs the whole script. It leads with the same recap; the PNG cards (Chromium in the
+# VM), the full mode (hours of reading) and an export are there when the user asks for them.
+GUIDE = RECAP.replace("`tg-wrapped start --year Y`", "`tg-wrapped start --fast --year Y`") + """
+## Only when the user asks
+
+- The PNG card, when they ask for a card or name day, night or a look (chat, stickers, wire,
+  plane): after step 1, `tg-wrapped card --year Y --lang LANG --theme night --png` (all time: no
+  `--year`; ask day or night unless named; `--style NAME` for a look; `--private` hides names,
+  only when asked). If it prints `png` null, call mcp__harness__install_packages with apt
+  ["chromium", "fonts-noto-color-emoji"], say the VM restarts, then run it again. Never pip or
+  npm. Send the png with send_file, as drawn.
+- Full mode (hours, words, streaks; it reads every message, so it takes hours):
+  `tg-wrapped start --year Y --lang LANG`, then `tg-wrapped ~/tg-wrapped/messages-Y.jsonl --year Y
+  --lang LANG --png --out ~/tg-wrapped/wrapped-Y.html`, and send every png in `cards`.
+- An attached Telegram Desktop `result.json` or .zip: save it with open_attachment, draw from it.
+
+If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/references/collect.md.
+""" + RULES
+
+# The embedded plugin counts in Dictator only (fast mode): it shows the recap widget and its posters.
+# The cards from an export, the full mode that reads every message and the HTML cards with their
+# fonts and Chrome stay in the repository's script; the build cuts them, 37 KB of the 64 the file
+# may weigh, to make room for what the fast mode shows.
+GUIDE_FAST = RECAP + RULES
 
 # What the embedded build leaves out of wrapped.py: top-level names and Collector's methods.
 FAST_ONLY_CUT = (

@@ -213,6 +213,15 @@ class Release(unittest.TestCase):
         for path in [module.SCRIPT, module.COLLECT] + sorted(module.FONTS.glob("*.woff2")):
             self.assertIn(module.sha(path), self.setup_sh)
 
+    def test_guide_leads_with_the_recap(self):
+        module = builder()
+        guide = module.GUIDE                             # what a release ships: the embedded file's recap first
+        self.assertTrue(guide.startswith(module.RECAP.replace("start --year Y", "start --fast --year Y")))
+        self.assertEqual(module.GUIDE_FAST, module.RECAP + module.RULES)
+        # Dictator draws the widget and its posters; Chromium is only for a PNG card someone asks for
+        self.assertLess(guide.index("send_widget"), guide.index("install_packages"))
+        self.assertLessEqual(len(module.release("v9.9.9")[0]), 4096)   # the next release still fits one message
+
     def test_guide_defaults_to_collecting_without_an_export(self):
         guide = builder().GUIDE                          # what a release ships; the committed file may lag
         self.assertIn("references/collect.md", guide)
