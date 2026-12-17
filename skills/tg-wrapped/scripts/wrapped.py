@@ -2480,16 +2480,10 @@ class Collector:
         # Telegram pages only the chats it has loaded: a main list ending on a round hundred was cut there.
         # Scrolling its chat list to the bottom loads the rest.
         shown = sum(len(_records(page, "chats", "items")) for page in main)
-        # It can't tell how many it hasn't loaded, so the list is always scrolled to its end once.
-        # Small list_chats pages reach the whole list (CHAT_PAGE), so the chat list on screen is no longer
-        # scrolled: that drove the user's Telegram window while they used it. A list that still ends on a
-        # round hundred is the only case left for it.
-        if shown and shown % 100 == 0 and shown <= 100 and self.scroll_in(shown):
-            main = self.listing()
-            shown = sum(len(_records(page, "chats", "items")) for page in main)
+        # Small list_chats pages reach the whole list (CHAT_PAGE), so the chat list on screen is never
+        # scrolled: that drove the user's Telegram window while they used it.
         lists = main + self.listing(archived=True)
-        scrolled = getattr(self, "scrolled", False)
-        complete = not (shown and shown % 100 == 0 and shown <= 100) or scrolled
+        complete = not (shown and shown % 100 == 0 and shown <= 100)
         self.save("paged.json", complete)
         mark = self.cache.parent / "chats-3.complete"
         mark.touch() if complete else mark.unlink(missing_ok=True)
@@ -2531,53 +2525,6 @@ class Collector:
         got = list(found.values())
         shared.write_text(json.dumps({"reach": self.reach, "chats": got}, ensure_ascii=False), encoding="utf-8")
         return got
-
-    def scroll_in(self, shown):
-        """Scroll Telegram's own chat list to the bottom until list_chats stops growing, so that it pages
-        every chat and not only the ones the app has loaded. True when the list grew."""
-        import re
-        import time
-
-        def list_id(result):
-            text = result.get("outline") if isinstance(result, dict) else None
-            text = text if isinstance(text, str) else json.dumps(result, ensure_ascii=False)
-            rows = re.findall(r"\[(s\d+e\d+)\] (list|table|scroll)([^\n{]*)\{([^}]*)\}", text)
-            rows = [(i, role, label) for i, role, label, acts in rows if "scroll" in acts]
-            chats = [i for i, _role, label in rows if re.search(r"chat|чат", label, re.I)]
-            lists = [i for i, role, _label in rows if role in ("list", "table")]
-            return (chats or lists or [i for i, _r, _l in rows] or [None])[0]
-
-        self.call("show_folder", folder="all")
-        time.sleep(1.5)                                  # the list redraws after the switch
-        target = list_id(self.call("ui_snapshot") or {})
-        if target is None:
-            return False
-        self.scrolled = True
-        start, best, still, misses = shown, shown, 0, 0
-        for _round in range(80):
-            if not self.left() or still >= 3 or misses >= 4:
-                break
-            after = self.call("ui_scroll", id=target, direction="bottom")
-            if after is None or (isinstance(after, dict) and after.get("error")):
-                misses += 1                              # ids go stale when the screen changes: look again
-                time.sleep(1)
-                target = list_id(self.call("ui_snapshot") or {}) or target
-                continue
-            time.sleep(1.5)
-            target = list_id(after) or target
-            pages = self.listing()
-            now = sum(len(_records(page, "chats", "items")) for page in pages)
-            oldest = [_get(ch, "last_message") for page in pages[-1:] for ch in _records(page, "chats", "items")[-5:]]
-            oldest = [_local(_get(x, "date") if isinstance(x, dict) else x) for x in oldest if x]
-            if oldest and all(d and d.date().isoformat() < self.since for d in oldest):
-                self.reach = self.since                  # deep enough for this year, not for earlier ones
-                best = max(best, now)                    # the list has reached chats quiet all year
-                break
-            still = still + 1 if now <= best else 0
-            best = max(best, now)
-            self.say(f"loading the chat list: {best} chats")
-        self.call("ui_scroll", id=target, direction="top")
-        return best > start
 
     def in_year(self, chats):
         """Chats that can hold a message from this year: a chat whose last message is older cannot."""
@@ -3349,7 +3296,7 @@ def collect(argv):
 
 def _run_name(args):
     if "--fast" in args:
-        return "fast"
+        return "fast" + ("-" + args[args.index("--year") + 1] if "--year" in args else "")
     if "--all-years" in args:
         return "all-years" + ("-quick" if "--quick" in args else "")
     year = args[args.index("--year") + 1] if "--year" in args else str(dt.date.today().year)
@@ -3388,7 +3335,8 @@ def fast(argv):
 
     for n, chat in enumerate(order):
         key = str(chat["id"])
-        if key in done and not (chat["kind"] == "channel" and "admin" not in done[key]):
+        if key in done and not (chat["kind"] == "channel" and ("admin" not in done[key] or
+                                                              done[key].get("admin") and "mine" not in done[key])):
             continue
         got = {"title": chat["title"], "kind": chat["kind"], "last": chat.get("last")}
         if chat["kind"] == "channel":
@@ -3396,7 +3344,9 @@ def fast(argv):
             # chat_info's is_owner is only the creator, and misses channels the user posts in as admin.
             got["admin"] = c.call("admin_log", chat=chat["id"], limit=1) is not None
             if got["admin"]:
+                # posts signed by the user: concept channels with many admins and autoposting count 0 here
                 got["own"], got["posts"] = True, c.total(chat=chat["id"])
+                got["mine"] = c.total(chat=chat["id"], **{"from": me_ref})
         else:
             got["mine"] = c.total(chat=chat["id"], **{"from": me_ref})
             if got["mine"] is None:                      # no answer: asked again next run
@@ -3416,7 +3366,7 @@ def fast(argv):
 
     by_kind = {}
     for r in done.values():
-        if r.get("mine"):
+        if r.get("mine") and r["kind"] != "channel":
             k = by_kind.setdefault(r["kind"], {"chats": 0, "messages": 0})
             k["chats"] += 1
             k["messages"] += r["mine"]
@@ -3424,11 +3374,68 @@ def fast(argv):
            "chats_listed": len(chats), "chats_with_mine": sum(v["chats"] for v in by_kind.values()),
            "failed": sum(1 for r in done.values() if r["kind"] != "channel" and r.get("mine") is None),
            "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
-           "own_channels": top(("channel",), 10, by="posts"),
+           "own_channels": top(("channel",), 10),
            "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
+    out["posts"] = sum(r.get("mine") or 0 for r in done.values() if r["kind"] == "channel")
     (root / "summary-fast.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     report(final=True)
+    if "--year" in argv:
+        return fast_year(int(argv[argv.index("--year") + 1]), done, me, me_ref, root)
     print(json.dumps({"finished": True, "run": "fast", "summary": str(root / "summary-fast.json")}), flush=True)
+    return 0
+
+
+def fast_year(year, done, me, me_ref, root):
+    """One year on top of the all-time pass. A chat with none of the user's messages ever, or quiet since
+    before the year, has none in it either. Groups and channels count by date on Telegram's side; private
+    chats ignore dates in search, so the year's part of them is read, newest first, down to January 1."""
+    import time
+    c = Collector(year, root / f"fast-{year}.jsonl", quick=True, minutes=600)
+    store = root / ".collect" / f"fast-{year}.json"
+    got = json.loads(store.read_text(encoding="utf-8")) if store.exists() else {}
+    began, calls0 = time.time(), c.calls_made
+    todo = [(k, r) for k, r in done.items() if r.get("mine") and (r.get("last") or "9999") >= c.since and k not in got]
+    for n, (key, r) in enumerate(todo):
+        ref = int(key) if key.lstrip("-").isdigit() else key
+        if r["kind"] in ("group", "channel"):
+            row = {"mine": c.total(chat=ref, since=c.since, until=c.until, **{"from": me_ref})}
+            if row["mine"] is None:
+                continue
+        else:
+            row, last = {"mine": 0, "theirs": 0}, None
+            for page, _cursor in c.pages(ref):
+                if page is None:
+                    break
+                for when, m in page:
+                    if not _service(m):
+                        row["mine" if _from_me(m, me) else "theirs"] += 1
+                        last = max(last or when, when)
+            else:
+                row["last"] = last and last.date().isoformat()
+            if "last" not in row:                        # time ran out or no answer: asked next run
+                continue
+        got[key] = dict(row, title=r["title"], kind=r["kind"])
+        if n % 20 == 0:
+            store.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+            print(json.dumps({"done": False, "current": {"run": f"fast-{year}", "left": {"chats": len(todo) - n}},
+                              "calls": c.calls_made - calls0, "seconds": int(time.time() - began)}), flush=True)
+    store.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+
+    def top(kinds, n=10):
+        rows = sorted((r for r in got.values() if r["kind"] in kinds and r.get("mine")), key=lambda r: -r["mine"])
+        return [{k: r.get(k) for k in ("title", "mine", "theirs")} for r in rows[:n]]
+    by_kind = {}
+    for r in got.values():
+        if r.get("mine") and r["kind"] != "channel":
+            k = by_kind.setdefault(r["kind"], {"chats": 0, "messages": 0})
+            k["chats"], k["messages"] = k["chats"] + 1, k["messages"] + r["mine"]
+    out = {"mode": "fast", "year": year, "messages": sum(v["messages"] for v in by_kind.values()), "by_kind": by_kind,
+           "posts": sum(r["mine"] or 0 for r in got.values() if r["kind"] == "channel"),
+           "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
+           "own_channels": top(("channel",)), "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
+    path = root / f"summary-fast-{year}.json"
+    path.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(json.dumps({"finished": True, "run": f"fast-{year}", "summary": str(path)}), flush=True)
     return 0
 
 

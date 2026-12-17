@@ -803,42 +803,6 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class ScrollInTest(unittest.TestCase):
-    def test_scrolls_a_list_cut_at_a_hundred(self):
-        import tempfile
-        from pathlib import Path
-        loaded = {"n": 100}
-        calls = []
-
-        def fake(tool, **kw):
-            calls.append(tool)
-            if tool == "list_chats":
-                start = 0 if kw.get("cursor") in (None, "start") else int(kw["cursor"])
-                page = [{"id": i, "title": f"c{i}", "type": "private", "last_message": {"date": "2026-05-01T10:00:00Z"}}
-                        for i in range(start, min(loaded["n"], start + 100))]
-                done = start + 100 >= loaded["n"]
-                return {"chats": page, "done": done, **({} if done else {"next_cursor": str(start + 100)})}
-            if tool == "ui_snapshot":
-                return {"outline": "[s1e1] button “Compose” {press}\n[s1e4] list “Chats” {scroll}"}
-            if tool == "ui_scroll":
-                loaded["n"] = min(340, loaded["n"] + 100)
-                return {"outline": "[s2e7] list “Chats” {scroll}"}
-            return {}
-
-        with tempfile.TemporaryDirectory() as d:
-            c = wrapped.Collector(2026, Path(d) / "m.jsonl", say=lambda t: None)
-            c.call = fake
-            import time as _t
-            sleep, _t.sleep = _t.sleep, lambda s: None
-            try:
-                got = c.chats({"me"})
-            finally:
-                _t.sleep = sleep
-        self.assertEqual(len(got), 340)
-        self.assertIn("ui_scroll", calls)
-        self.assertIn("list_folders", calls, "folders are read too")
-
-
 class DatelessTest(unittest.TestCase):
     def collector(self, answer):
         import tempfile
