@@ -710,6 +710,28 @@ class Collecting(Base):
         self.assertNotIn("utc_offset_hours", reports[-1])
         self.assertEqual(list(out.parent.glob(".collect/*/offset.json")), [])   # the next run asks again
 
+    def test_bots_sets_and_their_numbers_come_from_botfather_and_stickers(self):
+        s, fake = self.fast("made", "--year", "2026")
+        self.assertEqual(s["made"], {"bots": {"2025": 1, "2026": 1}, "apps": {"2026": 1}, "sets": {"2024": 1, "2026": 1}})
+        self.assertEqual(s["packs"], {"sets": 3, "rows": [
+            {"name": "Alex’s Cats", "kind": "emoji", "uses": 98765, "installs": 4321, "ever": 1234567, "ever_installs": 8900},
+            {"name": "Tiny Ships", "kind": "stickers", "uses": 900, "installs": 12, "ever": 5000, "ever_installs": 70}]})
+        said = [b["text"] for t, b in fake.calls if t == "send_message"]
+        self.assertEqual(said, ["/packtop 5", "/packstats", "alexcats", "2026", "/packstats", "tinyships", "2026"])
+
+    def test_no_numbers_when_stickers_may_not_be_asked(self):
+        real = fake_dictator.Fake.__init__
+        def init(self, *a, **k):
+            real(self, *a, **k)
+            self.allow_sends = False
+        fake_dictator.Fake.__init__ = init
+        try:
+            s, fake = self.fast("nosend")
+        finally:
+            fake_dictator.Fake.__init__ = real
+        self.assertEqual(s["packs"], {"sets": 3, "rows": []})
+        self.assertEqual(sum(t == "send_message" for t, _ in fake.calls), 1)       # one refusal: no more asking
+
     def test_one_fast_count_at_a_time(self):
         import contextlib, io
         root = self.dir / "home-busy" / "tg-wrapped"
@@ -913,12 +935,34 @@ class Recap(Base):
 
     def test_the_more_page_reads_what_telegram_answered(self):
         more = wrapped._more(self.home(), {"username": "alex"}, self.SUMMARY, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
-        self.assertEqual([(m["m"], m["v"], m["s"]) for m in more], [
-            ("👀", "1,200", "since 16 Sep"),        # the views series, not the shares; Telegram keeps months, not the year
-            ("🎁", "5", "worth 125 Stars"),         # no Stars on the balance: no tile
-            ("🤖", "Weather Bot", "50 messages"),
-            ("💎", "@alex", "bought for 250 TON"),  # the price in TON, not in dollars
-            ("📇", "3", "")])                       # two of three contacts known: no tile of strangers
+        self.assertEqual([(m["i"], m["v"], m["s"]) for m in more], [
+            ("eye.fill", "1,200", "since 16 Sep"),     # the views series, not the shares; Telegram keeps months, not the year
+            ("gift.fill", "5", "worth 125 Stars"),     # no Stars on the balance: no tile
+            ("at", "@alex", "bought for 250 TON"),     # the price in TON, not in dollars
+            ("heart.fill", "Weather Bot", "50 messages"),
+            ("person.crop.circle.fill", "3", "")])    # two of three contacts known: no tile of strangers
+
+    def test_a_long_dash_from_the_chat_is_two_hyphens(self):
+        import contextlib
+        import io
+        from unittest import mock
+        self.home()
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness"), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wrapped.main(["widget", "\u2014year", "2026", "\u2013lang", "ru"]), 0)
+        page = Path(json.loads(out.getvalue().splitlines()[-1])["file"]).read_text(encoding="utf-8")
+        self.assertIn("Итоги Telegram", page)
+
+    def test_what_the_user_made_counts_in_its_year(self):
+        made = dict(self.SUMMARY, made={"bots": {"2025": 1, "2026": 2}, "apps": {"2026": 1}, "sets": {"2024": 1, "2026": 1}},
+                    packs={"sets": 3, "rows": []})
+        root = self.home()
+        more = wrapped._more(root, {"username": "alex"}, made, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
+        tiles = {m["i"]: (m["v"], m["l"], m["s"]) for m in more}
+        self.assertEqual(tiles["hammer.fill"], ("2", "bots you made", "1 mini app"))
+        self.assertEqual(tiles["face.smiling.inverse"], ("3", "sticker sets", "1 new in 2026"))
+        ever = wrapped._more(root, {"username": "alex"}, made, None, wrapped.Words("en"), wrapped.RECAP["en"])
+        self.assertEqual(next(m for m in ever if m["i"] == "hammer.fill")["v"], "3")
 
     def test_the_posters_show_the_messages_big_and_not_again_in_a_tile(self):
         import contextlib
@@ -935,10 +979,11 @@ class Recap(Base):
             self.assertEqual(wrapped.widget(["--year", "2026", "--poster", "story"]), 0)
         asked.assert_not_called()                                      # the extras come from the day's cache
         data = next(v for v in seen if isinstance(v, dict) and "pages" in v)
-        labels = [[[t["l"] for t in row] for row in data[key]] for key in ("final", "story", "pairs")]
-        self.assertEqual(labels, [[["messages", "people", "groups"], ["bots", "posts", "all time"]],
-                                  [["people", "groups", "bots"], ["posts", "all time", "a day"]],
-                                  [["people", "groups"], ["bots", "posts"]]])
+        labels = [[t["l"] for t in data[key]] for key in ("final", "story", "pairs")]
+        said = ["people you wrote to", "groups you wrote in", "bots you messaged", "posts in your channels"]
+        self.assertEqual(labels, [["messages sent", *said, "messages all time"],
+                                  [*said, "messages all time", "messages per day"], said])
+        self.assertTrue(all(t["i"] and t["c"].startswith("#") for t in data["final"]))   # an SF Symbol and its colour
         self.assertEqual((data["head"], data["pages"][-2:]), ("Alex’s", ["more", "final"]))
         page = (self.dir / "widgets" / "tg-recap-story" / "widget.loom").read_text(encoding="utf-8")
         self.assertIn('state poster = "story"', page)

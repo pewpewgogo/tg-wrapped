@@ -43,10 +43,40 @@ def build(seed=3):
         history[c["id"]] = msgs
     return chats, history
 
+# @BotFather and @Stickers, read by username: two bots made (one this year), a mini app, two sets started.
+BOTS = {"@BotFather": [(2025, True, "/newbot"), (2025, False, "Done! Congratulations on your new bot. You will find it at t.me/a_bot."),
+                       (2026, True, "/newbot"), (2026, False, "Done! Congratulations on your new bot. You will find it at t.me/b_bot."),
+                       (2026, True, "/newapp")],
+        "@Stickers": [(2024, True, "/newemojipack"), (2026, True, "/newpack"), (2026, False, "Yay! A new sticker set.")]}
+SETS = [{"title": "Alex’s Cats", "short_name": "alexcats", "stickers": 12, "kind": "emoji"},
+        {"title": "Tiny Ships", "short_name": "tinyships", "stickers": 30, "kind": "stickers"},
+        {"title": "Made Elsewhere", "short_name": "elsewhere_by_somebot", "stickers": 5, "kind": "stickers"}]
+STATS = {"alexcats": (1234567, 8900, 98765, 4321), "tinyships": (5000, 70, 900, 12)}   # ever, installs; this year
+
+
 class Fake:
     def __init__(self, variant="a", offset=0):
         self.variant, self.offset, (self.chats, self.history) = variant, offset, build()
-        self.calls = []
+        self.calls, self.allow_sends, self.picked = [], True, None
+        self.bots = {name: [{"id": i, "date": dt.datetime(y, 3, i, 9, 0, tzinfo=dt.timezone.utc), "from_me": mine, "text": text}
+                            for i, (y, mine, text) in enumerate(rows, 1)] for name, rows in BOTS.items()}
+
+    def stickers_say(self, text):
+        """@Stickers' answer, as the real bot words it."""
+        if text.startswith("/packtop"):
+            return ("#1 Alex’s Cats\nInstalled today: 3\nRemoved today: 1\n\n#2 Tiny Ships\nInstalled today: 1\n"
+                    "Removed today: 0\n\nYou can use '/packtop N' to get N results (max. 100).")
+        if text == "/packstats":
+            return "Choose a sticker set."
+        if text in STATS:
+            self.picked = text
+            ever, installs, _, _ = STATS[text]
+            return (f"Stats for the set {text}:\n\nUsage today: 5\nInstalled today: 3\nRemoved today: 1\n\n"
+                    f"Total usage: {ever:,}\nTotal installed: {installs:,}\nTotal removed: 120")
+        if text == "2026" and self.picked:
+            _, _, uses, installs = STATS[self.picked]
+            return f"Stats for the set {self.picked} for 2026:\n\nUsage: {uses:,}\nInstalled: {installs:,}\nRemoved: 55"
+        return "Sorry, I don't understand."
     def date(self, t):
         return int(t.timestamp()) if self.variant == "b" else t.isoformat().replace("+00:00", "Z")
     def msg(self, m):
@@ -96,7 +126,7 @@ class Fake:
             if hole and a.get("chat") == hole[0] and a.get("before") and a["before"] <= hole[1] and self.hole_left > 0:
                 self.hole_left -= 1
                 return {"messages": [], "older_not_loaded": "Older messages are not loaded yet."}
-            ms = self.history[a["chat"]]
+            ms = self.bots[a["chat"]] if a["chat"] in self.bots else self.history[a["chat"]]
             if a.get("before"): ms = [m for m in ms if m["id"] < a["before"]]
             elif a.get("date"):
                 end = dt.datetime.fromisoformat(a["date"]).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1) \
@@ -106,6 +136,14 @@ class Fake:
             out = {"messages": [self.msg(m) for m in page]}
             if len(page) == a.get("limit", 20) and len(ms) > len(page): out["next_before"] = page[0]["id"]
             return out
+        if name == "my_sticker_sets": return {"sets": SETS}
+        if name == "send_message":
+            if not self.allow_sends or a.get("chat") != "@Stickers": raise KeyError("The user did not allow this message.")
+            chat = self.bots["@Stickers"]
+            for mine, text in ((True, a["text"]), (False, self.stickers_say(a["text"]))):
+                chat.append({"id": chat[-1]["id"] + 1, "date": dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc),
+                             "from_me": mine, "text": text})
+            return {"sent": True, "message_id": chat[-2]["id"]}
         if name == "admin_log":
             if a["chat"] != -503: raise KeyError("you are not an admin there")
             return {"events": []}

@@ -150,7 +150,8 @@ class VM:
                 continue                                 # the embedded build leaves collect.md out
             source = (ROOT / "skills/tg-wrapped" / path).read_text(encoding="utf-8")
             got = (self.folder / path).read_text(encoding="utf-8")
-            self.test.assertIn(got, (source, builder().slim(source)) if path.endswith(".py") else (source,))  # embedded: no comments
+            b = builder()                                # embedded: no comments, the fast mode only
+            self.test.assertIn(got, (source, b.slim(source), b.slim(b.fast_only(source))) if path.endswith(".py") else (source,))
 
     def card(self):
         uploads = self.home / "uploads"
@@ -260,17 +261,20 @@ class Embedded(unittest.TestCase):
 
     def test_payload_is_the_current_script(self):
         payload = re.search(r"<<'TG_WRAPPED_PAYLOAD'[^\n]*\n(.*?)\nTG_WRAPPED_PAYLOAD", self.text, re.S).group(1)
-        script, widget = lzma.decompress(base64.b85decode("".join(payload.split()))).decode().split("\0")
-        self.assertEqual(script, self.module.slim(self.module.SCRIPT.read_text(encoding="utf-8")))
+        script, widget = self.module.b94decode(payload).decode().split("\0")
+        self.assertEqual(script, self.module.slim(self.module.fast_only(self.module.SCRIPT.read_text(encoding="utf-8"))))
         self.assertEqual(widget, self.module.slim_loom(self.module.WIDGET.read_text(encoding="utf-8")))
 
     @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
-    def test_installs_offline_and_draws_a_card(self):
+    def test_installs_offline_and_points_to_the_full_script_for_an_export(self):
         vm = VM(self, self.plugin, offline=True)
         with vm.tmp:
             vm.setup()
             vm.setup()
-            vm.card()
+            done = subprocess.run([str(vm.home / ".local/bin/tg-wrapped"), "result.zip"], env=vm.env, capture_output=True,
+                                  text=True, timeout=60)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("github.com/pewpewgogo/tg-wrapped", done.stderr)
 
 
 class PlugAndPlay(unittest.TestCase):
@@ -285,8 +289,9 @@ class PlugAndPlay(unittest.TestCase):
                 vm.env["TG_WRAPPED_TREE"] = str(tree)
             vm.setup()
             guide = (vm.folder / "GUIDE.md").read_text(encoding="utf-8")
-            start = re.search(r"`(tg-wrapped start --fast --year Y)`", guide).group(1)
-            card = re.search(r"`(tg-wrapped card --year Y [^`]*)`", guide).group(1)
+            start = re.search(r"`(tg-wrapped start (?:--fast )?--year Y)`", guide).group(1)
+            card = re.search(r"`(tg-wrapped card --year Y [^`]*)`", guide)      # the embedded file has the widget only
+            recap = re.search(r"`(tg-wrapped widget --year Y --lang LANG)`", guide).group(1)
             server, fake = fake_dictator.serve("a")
             env = dict(vm.env, HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", TZ="UTC",
                        TG_WRAPPED_WAIT="0", PATH=f"{vm.home / '.local' / 'bin'}{os.pathsep}{vm.env['PATH']}")
@@ -314,7 +319,13 @@ class PlugAndPlay(unittest.TestCase):
                     facts = json.loads((root / f"summary-{name}.json").read_text(encoding="utf-8"))   # step 4
                     self.assertEqual(facts["messages"], truth[name])
                     self.assertEqual(facts["account"], "42")
-                    drawn = run(card.replace(" --year Y", year))
+                    shown = run(recap.replace(" --year Y", year))
+                    page = Path(shown["file"]).read_text(encoding="utf-8")
+                    self.assertIn('"head": "Alex', page)
+                    self.assertRegex(page, '"recap": "Итоги Telegram')             # LANG=ru
+                    if not card:
+                        continue
+                    drawn = run(card.group(1).replace(" --year Y", year))
                     html = Path(drawn["html"]).read_text(encoding="utf-8")
                     self.assertIn("@secret_handle", html)
                     self.assertRegex(html, "[а-я]")                          # LANG=ru

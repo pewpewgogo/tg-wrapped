@@ -746,7 +746,12 @@ PLURAL = {
            "channel": ("channel", "channels"), "post": ("post", "posts"), "story": ("story", "stories"),
            "gift": ("gift", "gifts"), "bot": ("bot", "bots"), "command": ("command", "commands"),
            "comment": ("comment", "comments"), "person": ("person", "people"), "person_to": ("person", "people"),
-           "group": ("group", "groups"), "group_in": ("group", "groups")},
+           "group": ("group", "groups"), "group_in": ("group", "groups"),
+           "sentmsg": ("message sent", "messages sent"), "peer": ("person you wrote to", "people you wrote to"),
+           "groupw": ("group you wrote in", "groups you wrote in"), "botw": ("bot you messaged", "bots you messaged"),
+           "postw": ("post in your channels", "posts in your channels"),
+           "chatw": ("chat you wrote in", "chats you wrote in"), "madebot": ("bot you made", "bots you made"),
+           "app": ("mini app", "mini apps"), "set": ("sticker set", "sticker sets"), "time": ("time", "times")},
     "ru": {"day": ("день", "дня", "дней"), "chat_in": ("чате", "чатах", "чатах"), "chat": ("чат", "чата", "чатов"),
            "voice": ("голосовое", "голосовых", "голосовых"), "sticker": ("стикер", "стикера", "стикеров"),
            "message": ("сообщение", "сообщения", "сообщений"), "call": ("звонок", "звонка", "звонков"),
@@ -759,7 +764,16 @@ PLURAL = {
            "command": ("команда", "команды", "команд"),
            "comment": ("комментарий", "комментария", "комментариев"),
            "person": ("человек", "человека", "человек"), "person_to": ("человеку", "людям", "людям"),
-           "group": ("группа", "группы", "групп"), "group_in": ("группе", "группах", "группах")},
+           "group": ("группа", "группы", "групп"), "group_in": ("группе", "группах", "группах"),
+           "sentmsg": ("сообщение отправлено", "сообщения отправлено", "сообщений отправлено"),
+           "peer": ("собеседник", "собеседника", "собеседников"),
+           "groupw": ("группа с вашими сообщениями", "группы с вашими сообщениями", "групп с вашими сообщениями"),
+           "botw": ("бот в переписке", "бота в переписке", "ботов в переписке"),
+           "postw": ("пост в ваших каналах", "поста в ваших каналах", "постов в ваших каналах"),
+           "chatw": ("чат, где вы писали", "чата, где вы писали", "чатов, где вы писали"),
+           "madebot": ("бот создан", "бота создано", "ботов создано"),
+           "app": ("мини-приложение", "мини-приложения", "мини-приложений"),
+           "set": ("набор стикеров", "набора стикеров", "наборов стикеров"), "time": ("раз", "раза", "раз")},
 }
 
 TEXT = {
@@ -928,8 +942,9 @@ TEXT = {
 
 class Words:
     def __init__(self, lang):
-        self.lang = lang if lang in TEXT else "en"
-        self.t = TEXT[self.lang]
+        texts = globals().get("TEXT", RECAP)            # the Dictator plugin carries no card texts, only RECAP
+        self.lang = lang if lang in texts else "en"
+        self.t = texts[self.lang]
         self.sep = self.t.get("sep", ",")
 
     def num(self, n):
@@ -2953,16 +2968,24 @@ def fast(argv):
            "own_channels": top(("channel",), 10),
            "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
     out["posts"] = sum(r.get("mine") or 0 for r in done.values() if r["kind"] == "channel")
+    year = int(argv[argv.index("--year") + 1]) if "--year" in argv else dt.date.today().year
+    extra = {}
+    for key, get in (("made", lambda: _made(c, me)), (f"packs-{year}", lambda: _packs(c, year))):
+        path = root / ".collect" / f"{key}.json"         # once a day: @Stickers is asked by message
+        extra[key[:5]] = _load(path, hours=24) or get()
+        if key == "made" or extra[key[:5]]["rows"] or not extra[key[:5]]["sets"]:   # unanswered: ask next time
+            _keep(path, extra[key[:5]])
+    out.update(extra)
     _keep(root / "summary-fast.json", out, 1)
     if "--year" in argv:                                 # "finished" only once the year is done too
-        return fast_year(int(argv[argv.index("--year") + 1]), done, me, me_ref, root)
+        return fast_year(year, done, me, me_ref, root, extra)
     report(final=True)
     print(json.dumps({"finished": True, "run": "fast", "summary": str(root / "summary-fast.json"),
                       "incomplete": len(pending)}), flush=True)
     return 0
 
 
-def fast_year(year, done, me, me_ref, root):
+def fast_year(year, done, me, me_ref, root, extra=None):
     """One year on top of the all-time pass. A chat with none of the user's messages ever, or quiet since
     before the year, has none in it either. Groups and channels count by date on Telegram's side; private
     chats ignore dates in search, so the year's part of them is read, newest first, down to January 1."""
@@ -3015,6 +3038,22 @@ def fast_year(year, done, me, me_ref, root):
     finally:
         _keep(store, got)
 
+    # The views of the year's posts in the user's own channels: Telegram's stats keep three months only.
+    seen = root / ".collect" / f"views-{year}.json"
+    views = _load(seen, hours=24)
+    if not views:
+        for key, r in done.items():
+            if r.get("kind") == "channel" and r.get("own"):
+                total = 0
+                for page, _cursor in c.pages(int(key) if key.lstrip("-").isdigit() else key, give_up=False):
+                    if page is None:
+                        total = None
+                        break
+                    total += sum(_int(_get(m, "views", "view_count")) or 0 for _when, m in page)
+                if total is not None:
+                    views[key] = total
+        _keep(seen, views)
+
     def top(kinds, n=10):
         rows = sorted((r for r in got.values() if r["kind"] in kinds and r.get("mine")), key=lambda r: -r["mine"])
         return [{k: r.get(k) for k in ("title", "mine", "theirs")} for r in rows[:n]]
@@ -3027,7 +3066,7 @@ def fast_year(year, done, me, me_ref, root):
            "posts": sum(r["mine"] or 0 for r in got.values() if r["kind"] == "channel"),
            "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
            "own_channels": top(("channel",)), "seconds": int(time.time() - began), "calls": c.calls_made - calls0,
-           "incomplete": len(todo), "account": str(me_ref)}
+           "incomplete": len(todo), "account": str(me_ref), "views": sum(views.values()), **(extra or {})}
     path = root / f"summary-fast-{year}.json"
     _keep(path, out, 1)
     print(json.dumps({"finished": True, "run": f"fast-{year}", "summary": str(path), "incomplete": len(todo)}),
@@ -3054,26 +3093,30 @@ def _fast_summary(root, year, needed=True):
 
 # The live recap: the user's numbers and words go into one line of widget/recap.loom.
 RECAP = {
-    "en": {"recap": "Telegram Recap", "recap_ever": "All-time Telegram Recap", "your": "Your", "open": "Open",
-           "sent": "You sent", "in": "in {year}", "in_ever": "in total", "perDay": "a day", "allTime": "all time",
-           "wrote": "You wrote to", "groupsIn": "You wrote in", "split": "Where your messages went",
-           "toPeople": "to people", "inGroups": "in groups", "toBots": "to bots", "posted": "You posted",
-           "postsIn": "in your channels", "more": "And also", "again": "Play again", "story": "To Stories",
-           "chat": "Send to a chat", "askStory": "Post my Telegram Recap to Stories",
+    "en": {"recap": "Telegram Recap", "recap_ever": "All-time Telegram Recap", "ever": "All time", "your": "Your",
+           "open": "Open", "sent": "You sent", "in": "in {year}", "in_ever": "in total", "perDay": "per day",
+           "allTime": "all time", "wrote": "You wrote to", "groupsIn": "You wrote in",
+           "split": "Where your messages went", "toPeople": "to people", "inGroups": "in groups", "toBots": "to bots",
+           "posted": "You posted", "postsIn": "in your channels", "more": "And also", "again": "Play Recap",
+           "story": "Stories", "chat": "Send to a chat", "askStory": "Post my Telegram Recap to Stories",
            "askChat": "Send my Telegram Recap to a chat", "views": "views in your channels",
            "stars": "Stars on balance", "gifts": "gifts received", "worth": "worth {n} Stars", "since": "since {d}",
            "bot": "favorite bot", "nick": "collectible username", "ton": "bought for {n} TON",
-           "contacts": "contacts", "strangers": "you wrote to outside contacts"},
-    "ru": {"recap": "Итоги Telegram", "recap_ever": "Итоги Telegram за всё время", "your": "Мои", "open": "Открыть",
-           "sent": "Вы отправили", "in": "за {year} год", "in_ever": "за всё время", "perDay": "в день",
-           "allTime": "за всё время", "wrote": "Вы написали", "groupsIn": "Вы писали в",
+           "contacts": "contacts", "strangers": "people outside contacts you wrote to",
+           "packsTop": "Your stickers and emoji were used", "new": "{n} new in {year}",
+           "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]},
+    "ru": {"recap": "Итоги Telegram", "recap_ever": "Итоги Telegram за всё время", "ever": "Всё время", "your": "Мои",
+           "open": "Открыть", "sent": "Вы отправили", "in": "за {year} год", "in_ever": "за всё время",
+           "perDay": "в день", "allTime": "за всё время", "wrote": "Вы написали", "groupsIn": "Вы писали в",
            "split": "Кому ушли сообщения", "toPeople": "людям", "inGroups": "в группы", "toBots": "ботам",
-           "posted": "Вы опубликовали", "postsIn": "в своих каналах", "more": "А ещё", "again": "Смотреть ещё раз",
+           "posted": "Вы опубликовали", "postsIn": "в своих каналах", "more": "А ещё", "again": "Смотреть итоги",
            "story": "В сторис", "chat": "Отправить в чат", "askStory": "Опубликуй мои итоги в сторис",
            "askChat": "Отправь мои итоги в чат", "views": "просмотры в каналах", "stars": "звёзды на балансе",
            "gifts": "полученные подарки", "worth": "на {n} звёзд", "since": "с {d}", "bot": "любимый бот",
            "nick": "коллекционный ник", "ton": "куплен за {n} TON", "contacts": "контакты",
-           "strangers": "не из контактов, кому вы писали"},
+           "strangers": "не из контактов, кому вы писали", "packsTop": "Ваши стикеры и эмодзи отправили",
+           "new": "{n} новых за {year}", "sep": "\u202f",
+           "months": ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]},
 }
 
 
@@ -3159,6 +3202,83 @@ def _views(x):
     return None
 
 
+def _made(c, me):
+    """Bots and mini apps made through @BotFather and sets started in @Stickers, by year: both chats read
+    whole (a few calls), nothing sent."""
+    out = {"bots": {}, "apps": {}, "sets": {}}
+    for bot in ("@BotFather", "@Stickers"):
+        before = None
+        for _ in range(80):
+            got = c.call("read_messages", chat=bot, limit=100, **({"before": before} if before else {}))
+            msgs = _records(got, "messages", "items")
+            for m in msgs:
+                text, mine = str(_get(m, "text", "message") or ""), _from_me(m, me)
+                kind = ("bots" if not mine and "Congratulations on your new bot" in text else
+                        "apps" if mine and text.startswith("/newapp") else
+                        "sets" if mine and re.match(r"/new(pack|emojipack|video|animated|masks)\b", text) else "")
+                when = c.when(_get(m, "date", "time", "timestamp"))
+                if kind and when:
+                    out[kind][str(when.year)] = out[kind].get(str(when.year), 0) + 1
+            ids = [i for i in (_int(_get(m, "id", "message_id")) for m in msgs) if i]
+            before = _get(got, "next_before") if isinstance(got, dict) else None
+            before = before or (min(ids) if len(msgs) >= 100 else None)
+            if not before:
+                break
+    return out
+
+
+def _ask_stickers(c, texts, wanted):
+    """Say texts to @Stickers one by one; its answer to the last, if it holds wanted. Only replies newer than
+    the newest message before each text count. Dictator asks the user to allow each message."""
+    def newer(than):                                    # the bot's messages after id than, and the newest id
+        got = _records(c.call("read_messages", chat="@Stickers", limit=10), "messages", "items")
+        top = max([_int(_get(m, "id", "message_id")) or 0 for m in got] or [0])
+        return [m for m in got if (_int(_get(m, "id", "message_id")) or 0) > than
+                and not _get(m, "outgoing", "out", "from_me")], top
+    reply = None
+    for text in texts:
+        top = newer(0)[1]
+        if c.call("send_message", chat="@Stickers", text=text) is None:    # not allowed: no more asking
+            print(json.dumps({"stickers": "not sent", "why": c.shapes.get("send_message error")}), flush=True)
+            return None
+        reply = None
+        for _ in range(20):
+            _pause(1.5)
+            got, _top = newer(top)
+            if got:
+                _pause(2)                                # a long answer comes in several messages
+                got, _top = newer(top)
+                got.sort(key=lambda m: _int(_get(m, "id", "message_id")) or 0)
+                reply = "\n".join(str(_get(m, "text", "message") or "") for m in got)
+                break
+        if reply is None:
+            return None
+    return reply if wanted.lower() in reply.lower() else None
+
+
+def _packs(c, year):
+    """The user's own sticker and emoji sets: how many, and for @Stickers' top five (/packtop) the uses and
+    installs in the year and ever. @Stickers answers messages only: 1 + 3 per set, each allowed by the user."""
+    sets = _records(c.call("my_sticker_sets", action="list"), "sets", "items")
+    out = {"sets": len(sets), "rows": []}
+    by = {str(_get(x, "title") or "").strip(): x for x in sets}
+    top = _ask_stickers(c, ["/packtop 5"], "#1") if sets else None
+
+    def num(text, label):
+        hit = re.search(label + r":\s*([\d,. \u202f]+)", text or "")
+        return int(re.sub(r"\D", "", hit.group(1)) or 0) if hit else 0
+    for title in re.findall(r"^#\d+\s+(.+)$", top or "", re.M)[:5]:
+        x = by.get(title.strip())
+        short = _get(x or {}, "short_name", "name")
+        total = _ask_stickers(c, ["/packstats", short], "Total usage") if short else None
+        part = total and _ask_stickers(c, [str(year)], str(year))
+        if total:
+            out["rows"].append({"name": title.strip(), "kind": _get(x, "kind") or "stickers",
+                                "uses": num(part, "Usage"), "installs": num(part, "Installed"),
+                                "ever": num(total, "Total usage"), "ever_installs": num(total, "Total installed")})
+    return out
+
+
 def _more(root, me, f, year, w, t):
     """The tiles of the recap's "And also" page: the own channels' views this year, Stars, profile gifts, the
     favourite bot, a collectible username, the contacts. One call each, kept a day in .collect; what a tool
@@ -3185,38 +3305,56 @@ def _more(root, me, f, year, w, t):
             path.parent.mkdir(parents=True, exist_ok=True)
             _keep(path, raw)
     out = []
+
+    def tile(v, label, i, c, sub=""):
+        out.append({"v": v, "l": label, "s": sub, "i": i, "c": c})
     answers = [v for v in raw.get("views") or [] if _views(v)]
     views = sum(_views(v) for v in answers)
     start = min((g["from"][:10] for v in answers for k, g in _walk(v) if k == "views" and isinstance(g, dict)
                  and str(g.get("from"))[:2] == "20"), default="")          # Telegram keeps only the last months
-    if views:
-        out.append({"v": w.num(views), "l": t["views"], "m": "👀",
-                    "s": t["since"].format(d=w.day(start)) if year and start > f"{year}-01-01" else ""})
-    stars = _number(raw.get("stars"), "balance", "stars", "amount")
-    if stars:
-        out.append({"v": w.num(stars), "l": t["stars"], "s": "", "m": "⭐"})
+    if f.get("views"):                                   # the year's posts, counted by the year's run
+        tile(w.num(f["views"]), t["views"], "eye.fill", "#2f80ff")
+    elif views:
+        tile(w.num(views), t["views"], "eye.fill", "#2f80ff",
+             t["since"].format(d=w.day(start)) if year and start > f"{year}-01-01" else "")
+    made = f.get("made") or {}
+
+    def mine(kind):                                     # made in the year, or ever
+        got = made.get(kind) or {}
+        return int(got.get(str(year)) or 0) if year else sum(got.values())
+    bots, apps = mine("bots"), mine("apps")
+    if bots:
+        tile(w.num(bots), w.plural("madebot", bots), "hammer.fill", "#1fc7a5",
+             f'{w.num(apps)} {w.plural("app", apps)}' if apps else "")
     gifts = _records(raw.get("gifts"), "gifts", "items")
     count = _int(_get(raw.get("gifts"), "count", "total")) or len(gifts)
     worth = sum(_number(g, "stars", "stars_value", "value", "star_count") or 0 for g in gifts)
     if count:
-        out.append({"v": w.num(count), "l": t["gifts"], "s": t["worth"].format(n=w.num(worth)) * bool(worth), "m": "🎁"})
-    bot = (f.get("top_bots") or [{}])[0]
-    if bot.get("mine"):
-        out.append({"v": bot.get("title") or "?", "l": t["bot"], "m": "🤖",
-                    "s": f'{w.num(bot["mine"])} {w.plural("message", bot["mine"])}'})
+        tile(w.num(count), t["gifts"], "gift.fill", "#ff4f8b", t["worth"].format(n=w.num(worth)) * bool(worth))
+    stars = _number(raw.get("stars"), "balance", "stars", "amount")
+    if stars:
+        tile(w.num(stars), t["stars"], "star.fill", "#ffb300")
     ton = next((_int(v.get("amount")) for k, v in _walk(raw.get("nick"))
                 if isinstance(v, dict) and str(v.get("currency")).upper() == "TON"), None)
     if ton:
-        out.append({"v": "@" + me["username"], "l": t["nick"], "s": t["ton"].format(n=w.num(ton)), "m": "💎"})
+        tile("@" + me["username"], t["nick"], "at", "#00b8f0", t["ton"].format(n=w.num(ton)))
+    bot = (f.get("top_bots") or [{}])[0]
+    if bot.get("mine"):
+        tile(bot.get("title") or "?", t["bot"], "heart.fill", "#ff5a5f",
+             f'{w.num(bot["mine"])} {w.plural("message", bot["mine"])}')
+    sets, new = int((f.get("packs") or {}).get("sets") or 0), mine("sets")
+    if sets:
+        tile(w.num(sets), w.plural("set", sets), "face.smiling.inverse", "#8e5bff",
+             t["new"].format(n=w.num(new), year=year) if year and new else "")
     c = raw.get("contacts") or {}
     if c.get("total"):
-        out.append({"v": w.num(c["total"]), "l": t["contacts"], "s": "", "m": "📇"})
+        tile(w.num(c["total"]), t["contacts"], "person.crop.circle.fill", "#34c759")
     known = set(c.get("ids") or [])
     if known and len(known) >= c["total"]:
         store = _load(root / ".collect" / (f"fast-{year}.json" if year else "fast.json"), hours=24 * 366)
         strangers = sum(1 for k, r in store.items() if r.get("kind") == "person" and r.get("mine") and k not in known)
         if strangers:
-            out.append({"v": w.num(strangers), "l": t["strangers"], "s": "", "m": "👋"})
+            tile(w.num(strangers), t["strangers"], "hand.wave.fill", "#ff9f0a")
     return out[:6]
 
 
@@ -3228,6 +3366,7 @@ def widget(argv):
     ap.add_argument("--year", type=int)
     ap.add_argument("--lang", choices=sorted(RECAP), default="en")
     ap.add_argument("--poster", choices=("story", "card"))
+    ap.add_argument("--page", help=argparse.SUPPRESS)    # one page standing open, for preview_widget
     a = ap.parse_args(argv)
     root = Path("~/tg-wrapped").expanduser()
     f, me = _fast_summary(root, a.year)
@@ -3247,41 +3386,53 @@ def widget(argv):
         return [{"name": r.get("title") or "?", "n": int(r["mine"]), "v": num(r["mine"])}
                 for r in f.get(key) or [] if r.get("mine")][:5]
 
-    def tiles(*pairs):
-        return [{"v": num(v), "l": label} for v, label in pairs if v]
+    def tile(v, label, i, c):                           # a number, what it counts, an SF Symbol and its colour
+        return [{"v": num(v), "l": label, "s": "", "i": i, "c": c}] if v else []
 
-    final = tiles((n, plural("message", n)), (chats["person"], plural("person", chats["person"])),
-                  (chats["group"], plural("group", chats["group"])), (chats["bot"], plural("bot", chats["bot"])),
-                  (posts, plural("post", posts)), (every, t["allTime"]), (per_day, t["perDay"]),
-                  (all_chats, plural("chat", all_chats)))
-    final, rest = final[:6], final[1:7]           # the posters show the messages big, so their tiles skip it
-    split = [{"c": c, "n": sent[k], "v": num(sent[k]), "l": t[label], "s": f"{num(chats[k])} {plural('chat', chats[k])}"}
-             for k, c, label in (("person", "#3d8bff", "toPeople"), ("group", "#9b6bff", "inGroups"),
-                                 ("bot", "#2ad3c9", "toBots")) if sent[k]]
+    final = (tile(n, plural("sentmsg", n), "paperplane.fill", "#2f80ff")
+             + tile(chats["person"], plural("peer", chats["person"]), "person.2.fill", "#00b8f0")
+             + tile(chats["group"], plural("groupw", chats["group"]), "person.3.fill", "#8e5bff")
+             + tile(chats["bot"], plural("botw", chats["bot"]), "cpu.fill", "#1fc7a5")
+             + tile(posts, plural("postw", posts), "megaphone.fill", "#ff9f0a")
+             + tile(every, f'{plural("message", every)} {t["allTime"]}', "infinity", "#ff4f8b")
+             + tile(per_day, f'{plural("message", per_day)} {t["perDay"]}', "calendar", "#34c759")
+             + tile(all_chats, plural("chatw", all_chats), "bubble.left.and.bubble.right.fill", "#5e8bff"))
+    rest = final[1:]                                     # the posters show the messages big, so their tiles skip it
+    split = [{"id": k, "count": sent[k], "color": c, "v": num(sent[k]), "l": t[label],
+              "s": f"{num(chats[k])} {plural('chat', chats[k])}"}
+             for k, c, label in (("person", "#2f80ff", "toPeople"), ("group", "#8e5bff", "inGroups"),
+                                 ("bot", "#1fc7a5", "toBots")) if sent[k]]
     people, groups, channels = top("top_people"), top("top_groups"), top("own_channels")
+    k = "uses" if a.year else "ever"                     # the sets' numbers in the year, or ever
+    sets = sorted((r for r in (f.get("packs") or {}).get("rows") or [] if r.get(k)), key=lambda r: -r[k])[:5]
+    uses = sum(r[k] for r in sets)
     more = _more(root, me, f, a.year, w, t)
     pages = [("sent", True), ("split", len(split) > 1), ("people", people), ("groups", groups),
-             ("channels", posts and channels), ("more", more), ("final", True)]
+             ("channels", posts and channels), ("stickers", sets), ("more", more), ("final", True)]
     data = {
-        "head": recap_head(me.get("name"), a.lang), "year": str(a.year or ""), "sep": w.sep,
-        "pages": [p for p, keep in pages if keep], "messages": n,
-        "v": {"messages": num(n), "people": num(chats["person"]), "groups": num(chats["group"]), "posts": num(posts)},
-        "chips": [{"e": e, "v": num(v)} for e, v in (("💬", n), ("👤", chats["person"]),
-                                                    ("📣", posts) if posts else ("👥", chats["group"])) if v],
-        "sentTiles": tiles((per_day, t["perDay"]), (every, t["allTime"]), (all_chats, plural("chat", all_chats))),
+        "head": recap_head(me.get("name"), a.lang), "year": str(a.year or ""), "big": str(a.year or t["ever"]),
+        "sep": w.sep, "id": str(me.get("id") or ""), "pages": [p for p, keep in pages if keep], "messages": n,
+        "v": {"messages": num(n), "people": num(chats["person"]), "groups": num(chats["group"]), "posts": num(posts),
+              "uses": num(uses)},
+        "chips": [{"i": i, "v": num(v)} for i, v in (("paperplane.fill", n), ("person.2.fill", chats["person"]),
+                                                    ("megaphone.fill", posts) if posts else ("person.3.fill", chats["group"])) if v],
+        "sentTiles": [x for x in final if x["i"] in ("calendar", "infinity", "bubble.left.and.bubble.right.fill")],
         "split": split, "topPeople": people, "topGroups": groups, "topChannels": channels,
-        "more": [more[i:i + 2] for i in range(0, len(more), 2)],
-        "final": [r for r in (final[:3], final[3:]) if r], "story": [r for r in (rest[:3], rest[3:6]) if r],
-        "pairs": [r for r in (rest[:2], rest[2:4]) if r],
-        "t": dict(t, recap=t["recap"] if a.year else t["recap_ever"],
+        "topSets": [{"name": r["name"], "n": r[k], "v": num(r[k])} for r in sets],
+        "more": more, "final": final[:6], "story": rest[:6], "pairs": rest[:4],
+        "t": dict({x: v for x, v in t.items() if x != "months"}, recap=t["recap"] if a.year else t["recap_ever"],
                   messagesIn=f'{plural("message", n)} {t["in"].format(year=a.year) if a.year else t["in_ever"]}',
                   people=plural("person_to", chats["person"]), groups=plural("group_in", chats["group"]),
-                  postsIn=f'{plural("post", posts)} {t["postsIn"]}'),
+                  postsIn=f'{plural("post", posts)} {t["postsIn"]}',
+                  usesIn=f'{plural("time", uses)} {t["in"].format(year=a.year) if a.year else t["in_ever"]}'),
     }
-    name = "tg-recap" + (f"-{a.poster}" if a.poster else "")
+    name = "tg-recap" + (f"-{a.poster}" if a.poster else "") + (f"-{a.page}" if a.page else "")
     lines = {"state data": data, "state poster": a.poster or "", **{f"func {k}()": v for k, v in _decor().items()}}
+    if a.page:
+        pages = data["pages"]
+        lines.update({"state stage": 2, "state page": pages.index(a.page) if a.page in pages else int(a.page)})
     source = (Path(__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
-    source, hits = re.subn(r"^(state data|state poster|func \w+\(\)) = .*$",
+    source, hits = re.subn(r"^(state data|state poster|state stage|state page|func \w+\(\)) = .*$",
                            lambda m: f"{m[1]} = {_loom(lines[m[1]])}" if m[1] in lines else m[0], source, flags=re.M)
     if hits < len(lines) or len(source.encode()) > 65536:
         raise SystemExit("tg-wrapped: the widget template is damaged; install the plugin again.")
@@ -3327,6 +3478,8 @@ def start(argv):
     """tg-wrapped start [collect options]: collect in the background until done, then write the summary.
     The agent's terminal stops a command after a minute; this keeps going on its own."""
     import subprocess
+    if "_loop" not in globals() and "--fast" not in argv:     # the plugin's copy has the fast count only
+        argv = ["--fast", *argv]
     root = Path("~/tg-wrapped").expanduser()
     root.mkdir(parents=True, exist_ok=True)
     name = _run_name(argv)
@@ -3431,15 +3584,29 @@ def status(_argv):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
-    commands = {"collect": collect, "summary": summary, "start": start, "card": fast_card, "widget": widget,
-                "_fast": fast, "_loop": _loop, "status": status}
+    # Telegram's text field turns -- into a long dash, and the agent copies what it was sent: —year is --year
+    argv = ["--" + x[1:] if len(x) > 1 and x[0] in "\u2014\u2013" else x for x in argv]
+    names = {"collect": "collect", "summary": "summary", "start": "start", "card": "fast_card", "widget": "widget",
+             "_fast": "fast", "_loop": "_loop", "status": "status"}
+    commands = {k: globals()[f] for k, f in names.items() if f in globals()}   # the plugin's copy has fewer
     if argv[:1] and argv[0] in commands:
         if argv[0] != "_loop":                           # the run's own steps: start already did this
             account()
         return commands[argv[0]](argv[1:])
+    if argv[:1] == ["--version"]:
+        print(__version__)
+        return 0
     if argv[:1] == ["call"]:                             # tg-wrapped call message_counts '{"chat": "me"}'
         print(json.dumps(harness(argv[1], json.loads(argv[2]) if len(argv) > 2 else {}), ensure_ascii=False))
         return 0
+    if "export_cards" not in globals():
+        raise SystemExit("tg-wrapped: this copy counts in Dictator only. Cards from a Telegram export: the full "
+                         "script at github.com/pewpewgogo/tg-wrapped.")
+    return globals()["export_cards"](argv)
+
+
+def export_cards(argv):
+    """Cards from a Telegram Desktop export (result.json, its folder or a .zip) and/or .jsonl rows."""
     ap = argparse.ArgumentParser(description="A year of your Telegram on one card.")
     ap.add_argument("input", nargs="+", help="Telegram Desktop export (result.json, its folder, or a .zip of it) "
                     "and/or .jsonl rows; several files are counted together")

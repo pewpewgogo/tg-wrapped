@@ -106,6 +106,72 @@ If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/reference
   say what is missing in your message. Do not ask for an export or write your own collector.
 """
 
+# The embedded plugin counts in Dictator only (fast mode): it shows the recap widget and its posters.
+# The cards from an export, the full mode that reads every message and the HTML cards with their
+# fonts and Chrome stay in the repository's script; the build cuts them, 37 KB of the 64 the file
+# may weigh, to make room for what the fast mode shows.
+GUIDE_FAST = """\
+# Telegram Recap
+
+`tg-wrapped` counts the user's Telegram messages in the VM and shows them as a live recap widget.
+LANG is ru if the user writes Russian, else en. Y is this year unless they name one.
+
+1. Count in the background (the terminal stops commands after a minute):
+   `tg-wrapped start --year Y`; for all time ("за всё время") leave out `--year`. It takes
+   2 to 15 minutes. Run `tg-wrapped status` when the user asks or once a minute; say one short
+   line. If Dictator asks whether to keep the program running, ask the user to press Allow;
+   reading messages must be allowed. Near the end it asks @Stickers for the numbers of the
+   user's own sticker sets, by message: Dictator shows a card for each, the user allows them or
+   not. Wait for `finished`. On an `error`, or `incomplete` above 0, say so and run the same
+   start again: it goes on from where it stopped.
+2. `tg-wrapped widget --year Y --lang LANG` (all time: no `--year`), then send_widget
+   {"name": "tg-recap"}. Don't edit its widget.loom. Add two or three facts from
+   ~/tg-wrapped/summary-fast-Y.json (summary-fast.json for all time).
+3. Its last page asks to share it. Stories: the same widget command with `--poster story`, then
+   preview_widget {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then
+   `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.
+
+## Rules
+
+- The recap is the user's own: keep real chat names. Never edit the widget or draw your own;
+  say what is missing in your message. Do not ask for an export or write your own collector.
+"""
+
+# What the embedded build leaves out of wrapped.py: top-level names and Collector's methods.
+FAST_ONLY_CUT = (
+    # cards from a Telegram Desktop export
+    "_text _when _export_message _row_extra _row_message _export_chats _guess_me _unzip read export_cards "
+    # the full year's statistics and the cards' words
+    "EMOJI WORD CYR LAT STOP _top Year persona count summary TEXT "
+    "Words.__call__ Words.span Words.persona "
+    # the HTML cards and their picture through Chrome
+    "COLORS ICON _DOODLES _doodle _fonts CSS _hours_ring render STYLES STYLE_CSS pick_style CARDS GIFT_EMOJI "
+    "cards_for _fit _shell render_card compact clock _browsers to_png _find _first fast_card "
+    # the full mode, which reads every message
+    "Collector.shift Collector.in_year Collector.newest_id Collector.id_span Collector.read_chat Collector.row "
+    "Collector.small_extras Collector.channel Collector.run Collector.assemble _media _MEDIA _reactions collect _loop"
+).split()
+
+
+def fast_only(text, cut=FAST_ONLY_CUT):
+    """wrapped.py without the names in cut: whole statements, found by Python's own parser."""
+    import ast
+    spans, found = [], set()
+    for node in ast.parse(text).body:
+        members = [(f"{node.name}.{f.name}", f) for f in node.body if isinstance(f, ast.FunctionDef)] \
+            if isinstance(node, ast.ClassDef) else []
+        names = [node.name] if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else \
+            [t.id for t in getattr(node, "targets", []) if isinstance(t, ast.Name)]
+        for name, n in [(x, node) for x in names] + members:
+            if name in cut:
+                found.add(name)
+                spans.append((min([n.lineno] + [d.lineno for d in getattr(n, "decorator_list", [])]), n.end_lineno))
+    gone = {i for a, z in spans for i in range(a, z + 1)}
+    if set(cut) - found:                                  # renamed in wrapped.py: rename it here too
+        raise SystemExit(f"fast_only: wrapped.py has no {sorted(set(cut) - found)}")
+    return "".join(line for i, line in enumerate(text.splitlines(keepends=True), 1) if i not in gone)
+
+
 HEAD = """\
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D/scripts" "$D/widget" "$D/assets/fonts" "$D/references" "$HOME/.local/bin"
@@ -128,8 +194,8 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def plugin(setup):
-    return f"{FRONT}\n{GUIDE}\n## Setup\n\n```bash setup\n{setup.rstrip()}\n```\n"
+def plugin(setup, guide=GUIDE):
+    return f"{FRONT}\n{guide}\n## Setup\n\n```bash setup\n{setup.rstrip()}\n```\n"
 
 
 def raw(repo, ref, path):
@@ -234,52 +300,58 @@ def slim_loom(text):
     return re.sub(r"^state data = .*$", "state data = [:]", "\n".join(out) + "\n", count=1, flags=re.M)
 
 
+B94 = "".join(map(chr, range(33, 127)))
+
+
+def b94encode(data):
+    """Every 9 bytes as 11 of the 94 printable ASCII characters, after one digit that says how many zero
+    bytes pad the end: the text is 22 % longer than the data, where base85's is 25 %, ~1.2 KB of 64."""
+    pad = -len(data) % 9
+    data += bytes(pad)
+    out = [str(pad)]
+    for i in range(0, len(data), 9):
+        n = int.from_bytes(data[i:i + 9], "big")
+        for _ in range(11):
+            n, r = divmod(n, 94)
+            out.append(B94[r])
+    return "".join(out)
+
+
+# The same decoder runs in the plugin's setup, inside python3 -c '...': no single quotes.
+B94DECODE = ('s = "".join(sys.stdin.read().split())\n'
+             't = b"".join(sum((ord(c) - 33) * 94 ** j for j, c in enumerate(s[i:i + 11])).to_bytes(9, "big")'
+             ' for i in range(1, len(s), 11))\n'
+             't = lzma.decompress(t[:len(t) - int(s[0])])')
+
+
+def b94decode(text):
+    scope = {"sys": type("S", (), {"stdin": __import__("io").StringIO(text)}), "lzma": lzma}
+    exec(B94DECODE, scope)
+    return scope["t"]
+
+
 def embedded():
     """One self-contained plugin file: wrapped.py travels inside it."""
-    files = {"scripts/wrapped.py": slim(SCRIPT.read_text(encoding="utf-8")),     # collect.md stays out: 64 KB
+    files = {"scripts/wrapped.py": slim(fast_only(SCRIPT.read_text(encoding="utf-8"))),   # collect.md stays out
              "widget/recap.loom": slim_loom(WIDGET.read_text(encoding="utf-8"))}
     joined = "\0".join(files.values()).encode()
     packed = lzma.compress(joined, format=lzma.FORMAT_ALONE, filters=[{"id": lzma.FILTER_LZMA1, "preset": 9 | lzma.PRESET_EXTREME,
                                                                        "lc": 3, "lp": 0, "pb": 0, "dict_size": 1 << 20}])
-    payload = base64.b85encode(packed).decode()
+    payload = b94encode(packed)
+    width = next(n for n in range(1000, 900, -1)                 # no line may close the code block
+                 if not any(payload[i:i + 3] == "```" for i in range(n, len(payload), n)))
     lines = [HEAD.rstrip(), "",
-             "# wrapped.py and the widget: lzma + base85, checked by SHA-256.",
-             "python3 -c 'import base64, hashlib, lzma, pathlib, sys",
-             't = lzma.decompress(base64.b85decode("".join(sys.stdin.read().split())))',
+             "# wrapped.py and the widget: lzma + base94, checked by SHA-256.",
+             "python3 -c 'import hashlib, lzma, pathlib, sys",
+             *B94DECODE.split("\n"),
              'hashlib.sha256(t).hexdigest() == sys.argv[2] or sys.exit("tg-wrapped: the plugin file is damaged")',
              "for name, part in zip((" + ", ".join(f'"{name}"' for name in files) + '), t.split(b"\\0")):',
              "    pathlib.Path(sys.argv[1], name).write_bytes(part)' \"$D\" " + hashlib.sha256(joined).hexdigest()
              + " <<'TG_WRAPPED_PAYLOAD' || exit 1",
-             "\n".join(textwrap.wrap(payload, 1000)),
+             "\n".join(payload[i:i + width] for i in range(0, len(payload), width)),
              "TG_WRAPPED_PAYLOAD",
-             "",
-             "# Optional fonts (SIL OFL) from npm; without them the card uses a system font.",
-             "fonts() {  # package version family subset:sha256-start...",
-             "  pkg=$1; ver=$2; fam=$3; shift 3; missing=0",
-             '  for item in "$@"; do',
-             '    ok "${item#*:}" "$D/assets/fonts/$fam-${item%%:*}.woff2" || missing=1',
-             "  done",
-             '  [ "$missing" = 1 ] || return 0',
-             "  tmp=$(mktemp -d)",
-             '  if curl -fsSL --max-time 90 "https://registry.npmjs.org/@fontsource-variable/$pkg/-/$pkg-$ver.tgz" -o "$tmp/f.tgz" \\',
-             '     && tar -xzf "$tmp/f.tgz" -C "$tmp"; then',
-             '    for item in "$@"; do',
-             '      src="$tmp/package/files/$pkg-${item%%:*}-wght-normal.woff2"',
-             '      if ok "${item#*:}" "$src"; then mv "$src" "$D/assets/fonts/$fam-${item%%:*}.woff2"; fi',
-             "    done",
-             "  else",
-             '    echo "tg-wrapped: $pkg font not downloaded, the card will use a system font"',
-             "  fi",
-             '  rm -rf "$tmp"',
-             "}",
-             'if [ -z "${TG_WRAPPED_OFFLINE:-}" ]; then']
-    for (pkg, version), files in NPM_FONTS.items():
-        family, subsets = next(iter(files.values())).split("-")[0], [dst.split("-")[1][:-6] for dst in files.values()]
-        assert list(files) == [f"{pkg}-{s}-wght-normal.woff2" for s in subsets], "fonts() derives the npm file names"
-        lines.append(f"  fonts {pkg} {version} {family} " + " ".join(f"{s}:{sha(FONTS / f'{family}-{s}.woff2')[:16]}" for s in subsets))
-    lines += ["fi", "", HELPER.rstrip()]
-    collect = "If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/references/collect.md.\n"
-    return plugin("\n".join(lines)).replace(collect, "")       # collect.md stays out of this build
+             "", HELPER.rstrip()]
+    return plugin("\n".join(lines), GUIDE_FAST)
 
 
 def release(tag, repo=REPO):
