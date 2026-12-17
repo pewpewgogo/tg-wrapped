@@ -21,9 +21,9 @@ call. If reading messages is set to Ask, tell the user to set it to Allow first.
     from wrapped import harness
     harness("message_counts", {"chat": chat_id, "from": me, "since": "2026-01-01"})
 
-Run `python3 tools/probe.py` first. It calls each tool below once and prints the shape of every result
-(keys and types, no text). Write the script against those shapes. If the script's home is not
-/home/hermes, use `~/.harness/plugins/tg-wrapped/scripts`.
+First call each tool below once and print only the keys and types of what it returns, never message
+text. Write the script against those shapes. If the script's home is not /home/hermes, use
+`~/.harness/plugins/tg-wrapped/scripts`.
 
 ## Steps
 

@@ -696,6 +696,88 @@ class Collecting(Base):
         self.assertGreater(clean["posts"]["count"], 0)
         self.assertEqual((s["posts"]["count"], left[0]), (clean["posts"]["count"], 0))
 
+    def test_no_answer_on_the_clock_is_no_verdict_not_utc(self):
+        real = wrapped.harness
+        def mute(tool, args=None, **k):
+            if tool == "read_messages" and (args or {}).get("limit") == 1:
+                raise RuntimeError("CHANNEL_PRIVATE")             # will not change: every probe goes unanswered
+            return real(tool, args, **k)
+        wrapped.harness = mute
+        try:
+            reports, _s, _f, out = self.collect("b", offset=3, tag="tzmute")
+        finally:
+            wrapped.harness = real
+        self.assertNotIn("utc_offset_hours", reports[-1])
+        self.assertEqual(list(out.parent.glob(".collect/*/offset.json")), [])   # the next run asks again
+
+    def test_one_fast_count_at_a_time(self):
+        import contextlib, io
+        root = self.dir / "home-busy" / "tg-wrapped"
+        root.mkdir(parents=True)
+        (root / "run-fast-2026.pid").write_text(str(os.getpid()))  # a year's count is going
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = str(root.parent)
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wrapped.start(["--fast"])
+        finally:
+            os.environ["HOME"] = old
+        got = json.loads(buf.getvalue())
+        self.assertEqual((got["started"], got["running"], got["run"]), (False, True, "fast-2026"))
+        self.assertFalse((root / "run-fast.pid").exists())
+
+    def test_a_count_that_starts_on_another_account_stops(self):
+        self.fast("fastacct")                                       # the last account's count, kept
+        calls = []
+        def blind(real):
+            def harness(tool, args=None, **k):
+                calls.append(tool)
+                if tool == "my_profile":
+                    if calls.count("my_profile") == 1:
+                        raise RuntimeError("Request timed out")     # the switch was not seen before the run
+                    return {"id": 43, "username": "someone_else"}
+                return real(tool, args, **k)
+            return harness
+        with self.assertRaises(SystemExit) as stop:
+            self.fast("fastacct", harness=blind)
+        self.assertIn("another account", str(stop.exception))
+        self.assertNotIn("message_counts", calls)
+
+    def test_full_mode_stops_at_once_on_another_account(self):
+        import contextlib, io, time
+        server, _fake = fake_dictator.serve("a")
+        root = self.dir / "home-full" / "tg-wrapped"
+        (root / ".collect" / "2026").mkdir(parents=True)
+        (root / ".account").write_text("42")
+        (root / ".collect" / "2026" / "profile.json").write_text(json.dumps(
+            {"id": 7, "username": "", "name": "", "avatar": None}))    # kept from the account before
+        old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME")}
+        os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", HOME=str(root.parent))
+        began = time.time()
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(wrapped._loop(["--year", "2026"]), 1)
+        finally:
+            server.shutdown()
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        self.assertIn("tg-wrapped: Telegram switched to another account", buf.getvalue())
+        self.assertLess(time.time() - began, 60)                     # no twenty retries
+
+    def test_a_card_before_any_count_says_what_to_run(self):
+        home = self.dir / "home-nocard"
+        home.mkdir()
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = str(home)
+        try:
+            with self.assertRaises(SystemExit) as stop:
+                wrapped.fast_card(["--year", "2026"])
+        finally:
+            os.environ["HOME"] = old
+        self.assertIn("start --fast --year 2026", str(stop.exception))
+
     def test_a_count_from_days_ago_is_not_reused(self):
         clean, _fake = self.fast("fastold")
         store = self.dir / "fastold" / "tg-wrapped" / ".collect" / "fast.json"
@@ -819,6 +901,13 @@ class Patience(unittest.TestCase):
         c = self.collector(RuntimeError("PEER_ID_INVALID: no such chat"))
         self.assertIsNone(c.call("message_counts", chat=1))
         self.assertEqual((len(self.calls), c.failure), (1, "never"))
+
+    def test_dictator_restarting_is_waited_out_not_taken_as_a_no(self):
+        import urllib.error
+        c = self.collector(urllib.error.URLError(ConnectionRefusedError(61, "Connection refused")))
+        self.assertIsNone(c.call("message_counts", chat=1))
+        self.assertEqual(c.failure, "later")
+        self.assertGreater(len(self.calls), 3)
 
     def test_a_bad_network_is_waited_out_then_the_run_stops(self):
         import urllib.error

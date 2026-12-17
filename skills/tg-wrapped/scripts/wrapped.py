@@ -1916,19 +1916,21 @@ def to_png(html_path, png_path, scale=1.5):
         return "playwright"
     except Exception:
         pass
+    png = Path(png_path).resolve()
     for exe in _browsers():
-        try:
+        png.unlink(missing_ok=True)
+        try:   # no keychain: on a Mac a browser in another HOME would ask for one in a window
             subprocess.run(
-                [exe, "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
-                 "--disable-background-networking", "--disable-component-update", "--disable-sync",
-                 "--no-first-run", "--disable-default-apps", "--disable-extensions",
+                [exe, "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--use-mock-keychain",
+                 "--password-store=basic", "--disable-background-networking", "--disable-component-update",
+                 "--disable-sync", "--no-first-run", "--disable-default-apps", "--disable-extensions",
                  f"--force-device-scale-factor={scale}", f"--window-size={W},{H}",
-                 "--virtual-time-budget=4000", f"--screenshot={Path(png_path).resolve()}", url],
-                check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if Path(png_path).is_file():
-                return os.path.basename(exe)
+                 "--virtual-time-budget=4000", f"--screenshot={png}", url],
+                timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
-            continue
+            pass
+        if png.is_file() and png.stat().st_size:        # the shot is what counts, not how the browser quit
+            return os.path.basename(exe)
     return None
 
 
@@ -1955,7 +1957,7 @@ def _keep(path, value=None, indent=None, text=None):
     """Write a file whole or not at all (JSON of value, or text). A full disk stops the run with a plain
     message; what was saved stays."""
     path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")   # two runs never write one tmp
     try:
         tmp.write_text(json.dumps(value, ensure_ascii=False, indent=indent) if text is None else text, encoding="utf-8")
         os.replace(tmp, path)
@@ -2310,8 +2312,7 @@ class Collector:
             except Exception as error:
                 text = str(error)
                 flood = re.search(r"FLOOD_WAIT_(\d+)|retry after (\d+)", text, re.I)
-                gone = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429 or \
-                    isinstance(getattr(error, "reason", error), ConnectionRefusedError)   # no Dictator here at all
+                gone = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
                 passing = flood or (isinstance(error, OSError) and not gone) or re.search(
                     r"time ?out|timed out|temporar|network|connection|unavailable|too many|busy|internal", text, re.I)
                 if not passing or wait > 128 or not self.left():
@@ -2363,7 +2364,7 @@ class Collector:
         by_month = {}
         for month in sorted({t.month for times in stamps.values() for t in times}):
             alive = [h / 2 for h in range(-24, 29)]      # every offset, in half hours
-            tried, probes = set(), 0
+            tried, probes, heard = set(), 0, 0
             while len(alive) > 1 and probes < 10 and self.left():
                 best = None                              # the probe whose answer splits the offsets most
                 for cid, times in stamps.items():
@@ -2390,15 +2391,17 @@ class Collector:
                     last = last.replace(tzinfo=times[0].tzinfo)
                 if last is not None and last not in times:   # a message not read (a service one): no verdict
                     continue
+                heard += 1
                 alive = [h for h in alive if before(times, midnight - dt.timedelta(hours=h)) == last]
-            if len(alive) >= 1 and probes:
+            if alive and heard:                          # nothing answered is no verdict, not UTC
                 whole = [h for h in alive if h == int(h)] or alive
                 by_month[month] = min(whole, key=abs)
         if not by_month:
             return {}
         overall = collections.Counter(by_month.values()).most_common(1)[0][0]
         hours = {"all": overall, **{m: h for m, h in by_month.items() if h != overall}}
-        self.save("offset.json", {str(k): v for k, v in hours.items()})
+        if self.left():                                  # probing cut short by the clock: again next run
+            self.save("offset.json", {str(k): v for k, v in hours.items()})
         return hours
 
     def warn(self, text):
@@ -2419,7 +2422,7 @@ class Collector:
             return got
         mine = self.call("my_profile")
         if not isinstance(mine, dict):
-            raise SystemExit("Dictator's Telegram tools did not answer (" + str(self.shapes.get("my_profile error"))
+            raise SystemExit("tg-wrapped: Dictator's Telegram tools did not answer (" + str(self.shapes.get("my_profile error"))
                              + "). This command runs inside Dictator's VM, with Telegram connected.")
         user = mine.get("user") if isinstance(mine.get("user"), dict) else mine
         name = " ".join(str(x) for x in (_get(user, "first_name"), _get(user, "last_name")) if x) or _get(user, "name")
@@ -2499,8 +2502,8 @@ class Collector:
                                    "kind": _chat_kind(chat, me), "unread": _int(_get(chat, "unread", "unread_count")) or 0,
                                    "last": _local(last).date().isoformat() if last and _local(last) else None}
         if not found:
-            raise SystemExit("list_chats returned no chats. Run tools/probe.py to see what the tools return, "
-                             "then follow references/collect.md by hand.")
+            raise SystemExit("tg-wrapped: Telegram listed no chats. Follow "
+                             "~/.harness/plugins/tg-wrapped/references/collect.md by hand.")
         got = list(found.values())
         _keep(shared, {"chats": got})
         return got
@@ -2720,6 +2723,7 @@ class Collector:
     # -- the whole run
     def run(self):
         me_info = self.profile()
+        _same_account(me_info["id"])                     # kept from the last run: still this account?
         me = {str(x).lstrip("@") for x in (me_info["id"], me_info["username"], me_info["name"], "me") if x}
         everything = self.chats(me)
         chats = self.in_year(everything)
@@ -2859,6 +2863,7 @@ def fast(argv):
     me_info = c.profile()
     me = {str(x).lstrip("@") for x in (me_info["id"], me_info["username"], me_info["name"], "me") if x}
     me_ref = me_info["id"] if me_info["id"] is not None else (me_info["username"] or "me")
+    _same_account(me_ref)                              # the profile is kept from the last run
     _keep(root / "profile.json", me_info)              # the card's header
     chats = c.chats(me)
     store = root / ".collect" / "fast.json"
@@ -3033,7 +3038,11 @@ def fast_card(argv):
     a = ap.parse_args(argv)
     root = Path("~/tg-wrapped").expanduser()
     name = f"fast-{a.year}" if a.year else "fast"
-    f = json.loads((root / f"summary-{name}.json").read_text(encoding="utf-8"))
+    path = root / f"summary-{name}.json"
+    if not path.exists():
+        raise SystemExit(f"tg-wrapped: nothing counted to draw yet. Run tg-wrapped start --fast"
+                         f"{f' --year {a.year}' if a.year else ''} and wait for finished.")
+    f = json.loads(path.read_text(encoding="utf-8"))
     mark = root / ".account"
     if f.get("account") and mark.exists() and mark.read_text().strip() not in ("", f["account"]):
         raise SystemExit("tg-wrapped: this summary is another Telegram account's. Run tg-wrapped start for this one.")
@@ -3061,11 +3070,13 @@ def start(argv):
     root = Path("~/tg-wrapped").expanduser()
     root.mkdir(parents=True, exist_ok=True)
     name = _run_name(argv)
-    pid_file, log = root / f"run-{name}.pid", root / f"run-{name}.log"
-    if _alive(pid_file):
-        print(json.dumps({"started": False, "running": True, "run": name, "log": str(log),
-                          "next": "tg-wrapped status"}))
+    # One fast count at a time: two would ask Telegram everything twice. A year's count writes the
+    # all-time summary too.
+    busy = [p for p in root.glob("run-fast*.pid" if "--fast" in argv else f"run-{name}.pid") if _alive(p)]
+    if busy:
+        print(json.dumps({"started": False, "running": True, "run": busy[0].stem[4:], "next": "tg-wrapped status"}))
         return 0
+    pid_file, log = root / f"run-{name}.pid", root / f"run-{name}.log"
     with open(log, "a", encoding="utf-8") as out:
         out.write(json.dumps({"started": True}) + "\n")         # status reads from here: the last run's end is not this one's
         out.flush()
@@ -3092,6 +3103,8 @@ def _loop(argv):
                               capture_output=True, text=True)
         sys.stdout.write(done.stderr[-2000:] + done.stdout)
         sys.stdout.flush()
+        if "tg-wrapped:" in done.stderr:                 # it stopped and said why, and status shows it
+            return 1
         lines = [l for l in done.stdout.splitlines() if l.startswith("{")]
         try:
             report = json.loads(lines[-1])
@@ -3148,7 +3161,6 @@ def status(_argv):
         cur = (last or {}).get("current") or last or {}
         runs.append({"run": name, "running": alive, "finished": finished,
                      "summary": str(root / f"summary-{name}.json") if finished else None,
-                     "years_done": (last or {}).get("years"), "year": (last or {}).get("year") or cur.get("year"),
                      "messages": cur.get("messages"), "left": cur.get("left"), "incomplete": incomplete,
                      "error": None if alive or finished else error or tail})
     print(json.dumps({"runs": runs}, ensure_ascii=False))

@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -22,6 +23,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "dictator" / "tg-wrapped.md"
 SETUP = ROOT / "dictator" / "setup.sh"
 sys.path.insert(0, str(ROOT / "skills" / "tg-wrapped" / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+import fake_dictator  # noqa: E402
 import make_demo  # noqa: E402
 import wrapped  # noqa: E402
 
@@ -147,7 +150,7 @@ class VM:
                 continue                                 # the embedded build leaves collect.md out
             source = (ROOT / "skills/tg-wrapped" / path).read_text(encoding="utf-8")
             got = (self.folder / path).read_text(encoding="utf-8")
-            self.test.assertIn(got, (source, builder().slim(source)))   # the embedded build ships it without comments
+            self.test.assertIn(got, (source, builder().slim(source)) if path.endswith(".py") else (source,))  # embedded: no comments
 
     def card(self):
         uploads = self.home / "uploads"
@@ -210,8 +213,9 @@ class Release(unittest.TestCase):
             self.assertIn(module.sha(path), self.setup_sh)
 
     def test_guide_defaults_to_collecting_without_an_export(self):
-        self.assertIn("references/collect.md", self.plugin["guide"])
-        self.assertIn("Do not ask the user for an export", self.plugin["guide"])
+        guide = builder().GUIDE                          # what a release ships; the committed file may lag
+        self.assertIn("references/collect.md", guide)
+        self.assertIn("Do not ask for an export", guide)
         collect = (ROOT / "skills/tg-wrapped/references/collect.md").read_text(encoding="utf-8")
         self.assertNotIn("```", collect)                                  # it travels inside a fenced setup block
         for tool in ("my_profile", "list_chats", "message_counts", "read_messages", "recent_calls", "profile_photo"):
@@ -266,6 +270,79 @@ class Embedded(unittest.TestCase):
             vm.setup()
             vm.setup()
             vm.card()
+
+
+class PlugAndPlay(unittest.TestCase):
+    """A new user's whole way, for both ways to install: the plugin's setup in a fresh home, then the
+    commands of the GUIDE as written there, through the installed tg-wrapped, against a stand-in Dictator,
+    down to the png the agent sends. Nothing is typed that the GUIDE does not say."""
+
+    def journey(self, text, tree=None):
+        vm = VM(self, parse(text), offline=tree is None)
+        with vm.tmp:
+            if tree:
+                vm.env["TG_WRAPPED_TREE"] = str(tree)
+            vm.setup()
+            guide = (vm.folder / "GUIDE.md").read_text(encoding="utf-8")
+            start = re.search(r"`(tg-wrapped start --fast --year Y)`", guide).group(1)
+            card = re.search(r"`(tg-wrapped card --year Y [^`]*)`", guide).group(1)
+            server, fake = fake_dictator.serve("a")
+            env = dict(vm.env, HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", TZ="UTC",
+                       TG_WRAPPED_WAIT="0", PATH=f"{vm.home / '.local' / 'bin'}{os.pathsep}{vm.env['PATH']}")
+            root = vm.home / "tg-wrapped"
+
+            def run(command):
+                done = subprocess.run(command.replace(" Y", " 2026").replace("LANG", "ru").split(), env=env,
+                                      cwd=vm.home, capture_output=True, text=True, timeout=300)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                return json.loads(done.stdout.strip().splitlines()[-1])
+
+            mine = [(c, m) for c in fake.chats if c["type"] != "channel" for m in fake.history[c["id"]] if m["from_me"]]
+            truth = {"fast": len(mine), "fast-2026": sum(               # private chats are read: a pin is no message
+                1 for c, m in mine if m["date"].year == 2026 and ("group" in c["type"] or m["text"] != "[service message]"))}
+            try:
+                for name in ("fast-2026", "fast"):                    # the year asked for, then all time
+                    year = " --year Y" if name != "fast" else ""
+                    self.assertTrue(run(start.replace(" --year Y", year))["started"])
+                    for _ in range(600):
+                        got = next(r for r in run("tg-wrapped status")["runs"] if r["run"] == name)
+                        if got["finished"] or not got["running"]:
+                            break
+                        time.sleep(0.2)
+                    self.assertEqual((got["finished"], got["incomplete"], got["error"]), (True, 0, None), got)
+                    facts = json.loads((root / f"summary-{name}.json").read_text(encoding="utf-8"))   # step 4
+                    self.assertEqual(facts["messages"], truth[name])
+                    self.assertEqual(facts["account"], "42")
+                    drawn = run(card.replace(" --year Y", year))
+                    html = Path(drawn["html"]).read_text(encoding="utf-8")
+                    self.assertIn("@secret_handle", html)
+                    self.assertRegex(html, "[а-я]")                          # LANG=ru
+                    if drawn["png"]:
+                        head = Path(drawn["png"]).read_bytes()[:24]
+                        size = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+                        self.assertEqual((head[:8], size), (b"\x89PNG\r\n\x1a\n", (1080, 1920)))
+                    else:                                             # no browser here: step 3 installs one
+                        self.assertIsNone(next(wrapped._browsers(), None))
+                        self.assertIn("install_packages", guide)
+            finally:
+                server.shutdown()
+                server.server_close()
+                for pid_file in root.glob("run-*.pid"):               # nothing left running, whatever happened
+                    if wrapped._alive(pid_file):
+                        os.kill(int(pid_file.read_text()), 9)
+
+    @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
+    def test_from_the_link(self):
+        text, setup_text = builder().release("v0.0.0")         # what the next release ships, served from here
+        with tempfile.TemporaryDirectory() as tree:
+            (Path(tree) / "dictator").mkdir()
+            (Path(tree) / "dictator" / "setup.sh").write_text(setup_text, encoding="utf-8")
+            (Path(tree) / "skills").symlink_to(ROOT / "skills")
+            self.journey(text, Path(tree))
+
+    @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
+    def test_from_the_offline_file(self):
+        self.journey(builder().embedded())
 
 
 if __name__ == "__main__":
