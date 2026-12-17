@@ -2501,13 +2501,16 @@ class Collector:
         # list_chats pages only the chats this client has loaded (often ~100 plus folders). Telegram's own
         # server lists reach further: every contact (a private chat to look in) and the groups and channels
         # the account has gone quiet in. Their last message is unknown, so every year looks in them.
-        cursor = None
-        for _page in range(50):
-            got = self.call("list_contacts", limit=10000, **({"cursor": cursor} if cursor else {}))
-            lists.append({"chats": [dict(c, type=c.get("type") or "private", last_message=None)
-                                    for c in _records(got, "contacts", "users", "items") if isinstance(c, dict)]})
-            cursor = _get(got, "next_cursor", "cursor") if isinstance(got, dict) else None
-            if not cursor:
+        # list_contacts returns at most 500 and has no cursor; its query matches names and usernames, so past
+        # 500 the rest come in by one letter or digit at a time (2026-12-17: 50 contacts with 5k messages lost).
+        seen, total = set(), None
+        for query in [None, *"aeiouyнаоеиктсрлвмдп", *"bcdfghjklmnpqrstvwxzбгжзйфхцчшщъыьэюяё", *"0123456789_. "]:
+            got = self.call("list_contacts", limit=500, **({"query": query} if query else {}))
+            rows = [c for c in _records(got, "contacts", "users", "items") if isinstance(c, dict)]
+            total = _int(_get(got, "total")) if isinstance(got, dict) and total is None else total
+            lists.append({"chats": [dict(c, type=c.get("type") or "private", last_message=None) for c in rows]})
+            seen.update(str(_get(c, "id", "chat_id")) for c in rows)
+            if not total or len(seen) >= total or (query is None and len(rows) < 500):
                 break
         # last_active is the account's own last activity there: no outgoing message is newer.
         lists.append({"chats": [dict(c, last_message=c.get("last_active")) for c in
