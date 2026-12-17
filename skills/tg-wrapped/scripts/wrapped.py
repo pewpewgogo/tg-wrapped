@@ -3413,7 +3413,7 @@ def widget(argv):
              ("channels", posts and channels), ("stickers", sets), ("more", more), ("final", True)]
     data = {
         "head": recap_head(me.get("name"), a.lang), "year": str(a.year or ""), "big": str(a.year or t["ever"]),
-        "sep": w.sep, "cw": 0.64 if a.lang == "ru" else 0.53, "id": str(me.get("id") or ""), "pages": [p for p, keep in pages if keep], "messages": n,
+        "sep": w.sep, "cw": 0.64 if a.lang == "ru" else 0.53, "pages": [p for p, keep in pages if keep], "messages": n,
         "v": {"messages": num(n), "people": num(chats["person"]), "groups": num(chats["group"]), "posts": num(posts),
               "uses": num(uses)},
         "chips": [{"i": i, "v": num(v)} for i, v in (("paperplane.fill", n), ("person.2.fill", chats["person"]),
