@@ -28,13 +28,16 @@ there is nothing to export. Send your AI Assistant one message:
 Install this plugin: https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md
 ```
 
-Then send `/wrapped`. First the agent looks at your account for about 15 seconds and says how
-long each way takes:
+Then send `/wrapped`. The agent counts in the background and sends the card when it is ready:
 
-- **Quick**: this year's main card in a few minutes. Every message is counted, the biggest chats
-  are read for the details. `/wrapped quick`
-- **Full**: any year since 2013, every card, exact days and streaks. Takes longer (the agent says
-  how long up front); you can leave it running. `/wrapped full`, `/wrapped 2024`
+- **Main card**: your messages this year or over all time, your top people and groups, and the
+  posts in your own channels. Telegram counts every chat on its side, in 5 to 30 minutes.
+  `/wrapped`, `/wrapped all time`
+- **Full**: every card, with hours, words, streaks, calls and gifts. It reads your messages, so
+  it takes hours; you can leave it running. `/wrapped full`, `/wrapped 2024 full`
+
+A slow network or a busy Telegram is waited out. If a count stops anyway, ask again: it goes on
+from where it stopped.
 
 Everything is counted with Dictator's own Telegram tools, inside its VM, on your Mac. Reading
 messages has to be set to Allow in Dictator, or it will ask for every chat.
@@ -119,11 +122,13 @@ commit and checks its SHA-256. That script installs `wrapped.py`, the fonts (eac
 against a pinned SHA-256) and a `tg-wrapped` command inside the agent's VM. Nothing is installed
 on the Mac, and the plugin adds `/wrapped` to the AI Assistant chat.
 
-- Without an export the agent runs `tg-wrapped collect`, which calls Dictator's Telegram tools
-  from code inside the VM: exact day counts for every chat, a full read of the busiest chats
-  for voice time, stickers, reactions, reply time and the clock, then calls, channels, your own
-  posts, stories and gifts. It works in runs of a few minutes and continues where it stopped.
-  Messages go from Telegram to a file in the VM and never through the model. If the command
+- Without an export the agent runs `tg-wrapped start` in the background, which calls Dictator's
+  Telegram tools from code inside the VM. For the main card Telegram counts your messages in each
+  chat on its side, and only this year's part of private chats is read. The full set reads every
+  chat of the year for voice time, stickers, reactions, reply time and the clock, then calls,
+  channels, your own posts, stories and gifts. A run that stops continues where it stopped, and
+  each Telegram account keeps its own files. Messages go from Telegram to a file in the VM and
+  never through the model. If the command
   cannot read what the tools return, the agent falls back to
   [`references/collect.md`](skills/tg-wrapped/references/collect.md). If you attach a
   `result.json` instead (zip it if it is over 40 MB), it uses that.
@@ -200,7 +205,7 @@ The strongest trait wins.
 - **Gifts received** are the ones on your profile (Telegram lists up to 50); **gifts sent** come
   from your Stars history.
 - **Hours** are in the time zone of the computer that made the export. In Dictator the collector
-  works out your offset from your own day counts, month by month.
+  works out your offset by asking Telegram where your days end, month by month.
 - **New chats** needs an export that also holds earlier years.
 
 ## Privacy

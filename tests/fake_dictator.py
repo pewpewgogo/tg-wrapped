@@ -91,39 +91,6 @@ class Fake:
                 key = m["date"].strftime("%Y-%m-%d" if by == "day" else "%Y-%m-01")
                 tally[key] = tally.get(key, 0) + 1
             return {"count": len(ms), "periods": [{"start": k, "count": n} for k, n in sorted(tally.items())]} if v == "a" else {"total": len(ms), "by_" + by: tally}
-        if name == "my_sticker_sets":
-            return {"sets": [{"title": "Gram", "short_name": "gramset", "stickers": 10, "kind": "emoji",
-                              "link": "https://t.me/addemoji/gramset"},
-                             {"title": "Rarely used", "short_name": "rare", "stickers": 2, "kind": "stickers"},
-                             {"title": "Quotes", "short_name": "Quotes_by_fStikBot", "stickers": 3, "kind": "stickers"}]}
-        if name == "send_message" and a.get("chat") == "@Stickers":
-            box = self.__dict__.setdefault("stickers_chat", [])
-            text = a["text"]
-            box.append({"id": 1000 + len(box), "text": text, "outgoing": True, "from": "me"})
-            if text.startswith("/packtop"):
-                reply = ("#1 Gram\nInstalled today: 11\nRemoved today: 1\n\n#2 Not mine\nInstalled today: 1\n\n#3 Rarely used\nInstalled today: 0\n\n"
-                         "You can use '/packtop N' to get N results (max. 100).")
-            elif text == "/packstats":
-                reply = "Choose a sticker set."
-            elif text == "gramset":
-                reply = ("Stats for the emoji set Gram:\n\nUsage today: 10246\nInstalled today: 8\nRemoved today: 1\n\n"
-                         "Total usage: 4249427\nTotal installed: 3500\nTotal removed: 168")
-            elif text == "rare":
-                reply = "Stats for the sticker set Rarely used:\n\nTotal usage: 12\nTotal installed: 7\nTotal removed: 1"
-            elif text.isdigit():
-                reply = (f"Stats for the emoji set Gram for {text}:\n\nUsage: {4000000 if text == '2026' else 249427}\n"
-                         f"Installed: {3000 if text == '2026' else 500}\nRemoved: 100")
-            else:
-                reply = "Invalid set selected."
-            box.append({"id": 1000 + len(box), "text": reply, "outgoing": False, "from": "Stickers"})
-            return {"message_id": box[-2]["id"]}
-        if name == "read_messages" and a.get("chat") == "@Stickers":
-            return {"messages": self.__dict__.get("stickers_chat", [])[-a.get("limit", 5):]}
-        if name == "search_messages" and not a.get("chat"):           # across chats: is there any message of mine?
-            lo = dt.datetime.fromisoformat(a["since"]).replace(tzinfo=dt.timezone.utc)
-            hi = dt.datetime.fromisoformat(a["until"]).replace(tzinfo=dt.timezone.utc)
-            hits = [self.msg(m) for c in self.chats for m in self.history[c["id"]] if m["from_me"] and lo <= m["date"] < hi]
-            return {"results": hits[:a.get("limit", 20)]}
         if name == "read_messages":
             hole = getattr(self, "hole", None)                       # older history not loaded yet, a few times
             if hole and a.get("chat") == hole[0] and a.get("before") and a["before"] <= hole[1] and self.hole_left > 0:
@@ -138,22 +105,6 @@ class Fake:
             page = ms[-a.get("limit", 20):]
             out = {"messages": [self.msg(m) for m in page]}
             if len(page) == a.get("limit", 20) and len(ms) > len(page): out["next_before"] = page[0]["id"]
-            return out
-        if name == "search_messages":                                 # since/until are UTC days, like Dictator's
-            ms = [m for m in self.history[a["chat"]]
-                  if str(a.get("from")) == "42" and m["from_me"]
-                  and (not a.get("since") or m["date"] >= dt.datetime.fromisoformat(a["since"]).replace(tzinfo=dt.timezone.utc))
-                  and (not a.get("until") or m["date"] < dt.datetime.fromisoformat(a["until"]).replace(tzinfo=dt.timezone.utc))]
-            ms = ms[::-1]
-            off, lim = a.get("offset", 0), a.get("limit", 20)
-            page = ms[off:off + lim]
-            out = {"results": [self.msg(m) for m in page]}
-            if getattr(self, "stop_early", False) and len(ms) > off + lim:   # Dictator's scan ran out
-                out["paging_note"] = "The search stopped before the end"
-                return out
-            if len(ms) > off + lim:
-                out["more"] = True
-                if off + lim <= int(getattr(self, "search_cap", 1000)): out["next_offset"] = off + len(page)
             return out
         if name == "admin_log":
             if a["chat"] != -503: raise KeyError("you are not an admin there")

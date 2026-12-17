@@ -584,27 +584,6 @@ class Collecting(Base):
         self.assertNotIn("utc_offset_hours", reports[-1])
         self.assertLess(sum(abs(a - b) for a, b in zip(s["hours"], utc["hours"][-3:] + utc["hours"][:-3])), 8)
 
-    def test_quick_mode_counts_every_message_exactly(self):
-        _r, full, fake, _o = self.collect("a")
-        reports, s, fake, out = self.collect("b", tag="quick", quick=True)
-        t = self.truth(fake)
-        self.assertTrue(reports[-1]["done"])
-        self.assertEqual(reports[-1]["mode"], "quick")
-        self.assertEqual(s["messages"], t["sent"])                       # exact: groups counted, private chats read
-        self.assertGreater(s["detail_coverage"], 0.3)
-        self.assertEqual(s["top_group"]["name"], "Ship It Crew")
-        self.assertEqual(s["calls"]["longest_sec"], 3047)
-        self.assertGreater(s["active_days"], full["active_days"] * 0.5)
-        self.assertEqual(reports[-1].get("utc_offset_hours", 0), 0)
-        followed = [a for tool, a in fake.calls if tool == "read_messages" and str(a.get("chat", "")).startswith("-100")]
-        self.assertFalse(followed and not any(tool == "admin_log" for tool, _a in fake.calls))  # only own channels are read
-
-    def test_quick_mode_finds_groups_by_search_without_counts(self):
-        reports, s, fake, _out = self.collect("a", tag="quicksearch", quick=True)
-        self.assertEqual(s["messages"], self.truth(fake)["sent"])
-        self.assertFalse(any(tool == "message_counts" for tool, _a in fake.calls))
-        self.assertTrue(any(tool == "search_messages" for tool, _a in fake.calls))
-
     def test_dictator_media_tags_and_reaction_strings(self):
         w = wrapped
         m = w._row_message({"date": "2026-03-01T10:00:00Z", "chat": "Mira", "text": "[photo] look https://x.io"})
@@ -612,45 +591,6 @@ class Collecting(Base):
         m = w._row_message({"date": "2026-03-01T10:00:00Z", "chat": "Mira", "text": "[voice message]"})
         self.assertEqual(m["media"], "voice_message")
         self.assertEqual([r["count"] for r in w._reactions({"reactions": "👍 3, custom 2"})], [3, 2])
-
-    def test_pack_stats_come_from_the_stickers_bot(self):
-        _r, s, fake, _out = self.collect("a", tag="packs", quick=True, pack_stats=True)
-        self.assertEqual(s["packs"]["count"], 1)
-        top = s["packs"]["top"][0]
-        self.assertEqual((top["name"], top["usage"], top["installed"], top["total_usage"]), ("Gram", 4000000, 3000, 4249427))
-        sent = [t for t in fake.stickers_chat if t["outgoing"]]
-        self.assertEqual([t["text"] for t in sent], ["/packtop 100", "/packstats", "gramset", "2026", "/packstats", "rare"])
-
-    def test_all_years_then_all_time(self):
-        server, fake = fake_dictator.serve("a")
-        old_url, old_home = os.environ.get("HARNESS_URL"), os.environ.get("HOME")
-        os.environ["HARNESS_URL"] = f"http://127.0.0.1:{server.server_address[1]}/harness/"
-        os.environ["HOME"] = str(self.dir / "home")
-        try:
-            import contextlib, io
-            for _ in range(80):
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    wrapped.main(["collect", "--all-years", "--quick", "--minutes", "5"])
-                report = json.loads(buf.getvalue().strip().splitlines()[-1])
-                if report["done"]:
-                    break
-            self.assertTrue(report["done"])
-            self.assertEqual(sorted(report["years"]), ["2023", "2024", "2025", "2026"])
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                wrapped.main(["summary", str(self.dir / "home" / "tg-wrapped" / "messages-*-quick.jsonl"), "--all"])
-            s = json.loads(buf.getvalue())
-            self.assertEqual(s["year"], "all")
-            self.assertEqual(sum(r["messages"] for r in s["years"]), s["messages"])
-            self.assertEqual([r["year"] for r in s["years"]], [2023, 2024, 2025, 2026])
-        finally:
-            server.shutdown()
-            os.environ["HOME"] = old_home
-            if old_url is None:
-                del os.environ["HARNESS_URL"]
-            else:
-                os.environ["HARNESS_URL"] = old_url
 
     def test_start_runs_in_the_background_and_status_reports(self):
         server, fake = fake_dictator.serve("a")
@@ -661,7 +601,7 @@ class Collecting(Base):
             import contextlib, io, time
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                wrapped.main(["start", "--all-years", "--quick", "--lang", "ru"])
+                wrapped.main(["start", "--fast", "--year", "2026"])
             self.assertTrue(json.loads(buf.getvalue())["started"])
             for _ in range(240):
                 time.sleep(0.5)
@@ -669,12 +609,11 @@ class Collecting(Base):
                 with contextlib.redirect_stdout(buf):
                     wrapped.main(["status"])
                 run = json.loads(buf.getvalue())["runs"][0]
-                if run["finished"]:
+                if run["finished"] or not run["running"]:
                     break
             self.assertTrue(run["finished"], run)
-            s = json.loads(Path(run["summary"]).read_text())
-            self.assertEqual(s["year"], "all")
-            self.assertEqual(len(s["years"]), 4)
+            self.assertEqual((run["run"], run["incomplete"], run["error"]), ("fast-2026", 0, None))
+            self.assertEqual(json.loads(Path(run["summary"]).read_text())["year"], 2026)
         finally:
             server.shutdown()
             os.environ["HOME"] = old_home
@@ -694,7 +633,7 @@ class Collecting(Base):
         import io
         server, fake = fake_dictator.serve("a")
         home = self.dir / tag
-        home.mkdir()
+        home.mkdir(exist_ok=True)
         old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME")}
         os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", HOME=str(home))
         real = wrapped.harness
@@ -741,6 +680,50 @@ class Collecting(Base):
         self.assertGreater(clean["posts"], 0)
         self.assertEqual((s["posts"], s["incomplete"], left[0]), (clean["posts"], 0, 0))
 
+    def test_full_mode_asks_a_silent_channel_again(self):
+        _r, clean, _f, _o = self.collect("a", tag="chclean")
+        real, left = wrapped.harness, [9]
+        def flaky(tool, args=None, **k):
+            if tool == "admin_log" and (args or {}).get("chat") == -503 and left[0]:
+                left[0] -= 1
+                raise RuntimeError("Request timed out")
+            return real(tool, args, **k)
+        wrapped.harness = flaky
+        try:
+            _r, s, _f, _o = self.collect("a", tag="chflaky")
+        finally:
+            wrapped.harness = real
+        self.assertGreater(clean["posts"]["count"], 0)
+        self.assertEqual((s["posts"]["count"], left[0]), (clean["posts"]["count"], 0))
+
+    def test_a_count_from_days_ago_is_not_reused(self):
+        clean, _fake = self.fast("fastold")
+        store = self.dir / "fastold" / "tg-wrapped" / ".collect" / "fast.json"
+        done = json.loads(store.read_text(encoding="utf-8"))
+        for r in done.values():
+            r["mine"] = (r.get("mine") or 0) + 1000                  # what an old run would have left
+        store.write_text(json.dumps(done))
+        again, _fake = self.fast("fastold")
+        self.assertGreater(again["messages"], clean["messages"])     # a fresh store goes on from where it was
+        old = store.stat().st_mtime - 2 * 86400
+        os.utime(store, (old, old))
+        third, _fake = self.fast("fastold")
+        self.assertEqual(third["messages"], clean["messages"])        # an old one is counted again
+
+    def test_a_switch_of_account_mid_run_stops_the_run(self):
+        asked = []
+        def switching(real):
+            def harness(tool, args=None, **k):
+                asked.append(tool)
+                if tool == "my_profile" and asked.count("message_counts") > 3:
+                    return {"id": 43, "username": "someone_else"}
+                return real(tool, args, **k)
+            return harness
+        with self.assertRaises(SystemExit) as stop:
+            self.fast("fastswitch", "--year", "2026", harness=switching)
+        self.assertIn("another account", str(stop.exception))
+        self.assertFalse((self.dir / "fastswitch" / "tg-wrapped" / "summary-fast-2026.json").exists())
+
     def test_history_not_loaded_yet_is_not_the_start_of_a_chat(self):
         real = fake_dictator.Fake.__init__
         def init(self, *a, **k):
@@ -754,52 +737,11 @@ class Collecting(Base):
         self.assertTrue(reports[-1]["done"])
         self.assertEqual(s["top_person"]["messages"], self.truth(fake)["mira"])
 
-    def test_quick_mode_pages_past_an_early_stop(self):
-        real = fake_dictator.Fake.__init__
-        def init(self, *a, **k):
-            real(self, *a, **k)
-            self.stop_early = True
-        fake_dictator.Fake.__init__ = init
-        try:
-            reports, s, fake, _out = self.collect("a", tag="quickstop", quick=True)
-        finally:
-            fake_dictator.Fake.__init__ = real
-        self.assertEqual(s["messages"], self.truth(fake)["sent"])
-
-    def test_quick_mode_finds_the_users_clock(self):
-        reports, s, _fake, _out = self.collect("a", offset=3, tag="quick3", quick=True)
-        self.assertEqual(reports[-1]["utc_offset_hours"], 3)
-
     def test_chats_quiet_all_year_are_not_counted(self):
         _reports, _s, fake, _out = self.collect("a")
         counted = {a.get("chat") for tool, a in fake.calls if tool in ("read_messages", "search_messages")}
         self.assertNotIn(203, counted)
         self.assertIn(201, counted)
-
-    def test_estimate_names_both_modes(self):
-        server, fake = fake_dictator.serve("a")
-        old = os.environ.get("HARNESS_URL")
-        os.environ["HARNESS_URL"] = f"http://127.0.0.1:{server.server_address[1]}/harness/"
-        try:
-            import contextlib, io
-            for lang, word in (("en", "Quick wrapped"), ("ru", "Быстрые итоги")):
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    wrapped.main(["estimate", "--out", str(self.dir / "est" / "messages.jsonl"), "--lang", lang])
-                e = json.loads(buf.getvalue())
-                self.assertEqual(e["chats_active"], 6)              # the 2024 chat and the channels are not in it
-                self.assertGreater(e["messages_guess"], 0)
-                self.assertLessEqual(e["quick"]["minutes_high"], e["full"]["minutes_high"])
-                self.assertIn(word, e["say"])
-                for private in ("Mira", "Ship It Crew", "private words"):
-                    self.assertNotIn(private, buf.getvalue())
-            self.assertLess(len(fake.calls), 40)
-        finally:
-            server.shutdown()
-            if old is None:
-                del os.environ["HARNESS_URL"]
-            else:
-                os.environ["HARNESS_URL"] = old
 
     def test_no_endpoint_is_said_plainly(self):
         old = os.environ.get("HARNESS_URL")
@@ -909,6 +851,12 @@ class AccountSwitch(unittest.TestCase):
             self.assertTrue((root / "accounts" / "9" / "summary-fast.json").exists())
             wrapped.account(root)
             self.assertEqual(json.loads((root / "summary-fast.json").read_text())["messages"], 5)
+            (root / "run-fast.pid").write_text(str(os.getpid()))   # a run still writes here: nothing moves
+            who["id"] = 9
+            wrapped.account(root)
+            self.assertEqual((root / ".account").read_text(), "7")
+            (root / "run-fast.pid").unlink()
+            who["id"] = 7
             (root / "summary-fast.json").write_text(json.dumps({"account": "9", "messages": 1}))
             home, os.environ["HOME"] = os.environ["HOME"], str(root.parent)
             try:
@@ -921,26 +869,3 @@ class AccountSwitch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class DatelessTest(unittest.TestCase):
-    def collector(self, answer):
-        import tempfile
-        from pathlib import Path
-        self.tmp = tempfile.TemporaryDirectory()
-        c = wrapped.Collector(2026, Path(self.tmp.name) / "m.jsonl", say=lambda t: None)
-        c.call = lambda tool, **kw: answer(kw) if kw.get("by") else {"count": answer(kw)}
-        return c
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def test_a_private_chat_that_ignores_dates_is_read_not_counted(self):
-        c = self.collector(lambda kw: {"periods": [{"month": "2026-03", "count": 9344}, {"month": "2026-07", "count": 9344}]}
-                           if kw.get("by") else 9344)  # every range that holds a message: the whole history
-        self.assertTrue(c.dateless({"id": 1, "kind": "person"}, "me", 9344))
-
-    def test_counts_that_follow_the_dates_are_kept(self):
-        c = self.collector(lambda kw: {"periods": [{"month": "2026-03", "count": 150}, {"month": "2026-07", "count": 250}]}
-                           if kw.get("by") else (400 if "since" in kw else 400))
-        self.assertFalse(c.dateless({"id": 2, "kind": "person"}, "me", 400))
