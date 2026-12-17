@@ -2849,7 +2849,7 @@ def collect(argv):
     ap.add_argument("--since", help="start on this day (YYYY-MM-DD) instead of January 1: a short test run")
     a = ap.parse_args(argv)
     today = dt.date.today()
-    year = a.year or (today.year - 1 if today.month == 1 else today.year)
+    year = a.year or _recap_year()
     out = Path(a.out or f"~/tg-wrapped/messages-{year}.jsonl").expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
     run_name = str(year) + (f"-{a.since}" if a.since else "")
@@ -3474,14 +3474,16 @@ def _more(root, me, f, year, w, t):
 def widget(argv):
     """tg-wrapped widget [--year Y] [--lang ru] [--poster story|card]: the recap as a live widget in the
     assistant chat, ~/widgets/tg-recap/widget.loom, from the fast run; send_widget shows it. --poster writes the
-    last page standing still (tg-recap-story 9:16, tg-recap-card 16:9) for preview_widget to draw as a picture."""
+    last page standing still (tg-recap-story 9:16, tg-recap-card 16:9) for preview_widget to draw as a picture.
+    The live one prints `say`: the recap's first facts in its own words, for the agent's message under it."""
     ap = argparse.ArgumentParser(prog="tg-wrapped widget")
     ap.add_argument("--year", type=int)
-    ap.add_argument("--lang", choices=sorted(RECAP), default="en")
+    ap.add_argument("--lang", choices=sorted(RECAP))      # without it: Telegram's own, as start saw it
     ap.add_argument("--poster", choices=("story", "card"))
     ap.add_argument("--page", help=argparse.SUPPRESS)    # one page standing open, for preview_widget
     a = ap.parse_args(argv)
     root = Path("~/tg-wrapped").expanduser()
+    a.lang = a.lang or _lang(root)
     f, me = _fast_summary(root, a.year)
     w, t = Words(a.lang), RECAP[a.lang]
     num, plural = w.num, w.plural
@@ -3555,8 +3557,18 @@ def widget(argv):
     out = Path(f"~/widgets/{name}/widget.loom").expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
     _keep(out, text=source)
+    # What the agent says under the bubble: the first pages' own words, in the recap's language. An agent
+    # retelling the summary called messages dialogs and sticker sets bots.
+    say = [f'{t["sent"]} {num(n)} {data["t"]["messagesIn"]}.']
+    if chats["person"]:
+        say.append(f'{t["wrote"]} {num(chats["person"])} {plural("person_to", chats["person"])}.')
+    if posts:
+        say.append(f'{t["posted"]} {num(posts)} {data["t"]["postsIn"]}.')
+    elif uses:
+        say.append(f'{t["packsTop"]} {num(uses)} {data["t"]["usesIn"]}.')
     print(json.dumps({"widget": name, "file": str(out),
-                      "next": f'{"preview_widget" if a.poster else "send_widget"} {{"name": "{name}"}}'}))
+                      "next": f'{"preview_widget" if a.poster else "send_widget"} {{"name": "{name}"}}',
+                      **({} if a.poster or a.page else {"say": " ".join(say)})}, ensure_ascii=False))
     return 0
 
 
@@ -3606,28 +3618,85 @@ def _wait_for(root, name=None, proc=None):
         time.sleep(1)
 
 
+def _lang(root):
+    """The recap's language when none is asked for: Telegram's own, as start last saw it, else English."""
+    try:
+        saved = (root / "lang").read_text(encoding="utf-8").strip()
+    except OSError:
+        saved = ""
+    return saved if saved in RECAP else "en"
+
+
+def _app_lang(root, asked=None):
+    """The recap's language, kept for widget and status: the one the agent asked for (the user's), else
+    Telegram's interface language from Dictator's app_language (allowed: no card), English when the recap
+    has no words for it, the last one known when Dictator does not say."""
+    lang = asked if asked in RECAP else None
+    if lang is None:
+        try:
+            code = str((harness("app_language", timeout=10) or {}).get("language") or "").lower()[:2]
+            lang = code if code in RECAP else "en"
+        except Exception:
+            lang = _lang(root)
+    _keep(root / "lang", text=lang)
+    return lang
+
+
+def _recap_year():
+    """The year a recap is for when none is named: this one; in January, the one just over."""
+    today = dt.date.today()
+    return today.year - 1 if today.month == 1 else today.year
+
+
+def _next(root, row):
+    """The agent's next command for a run: wait while it counts; once a fast count is done, its widget."""
+    if row.get("running"):
+        return "tg-wrapped status --wait"
+    if row.get("finished") and row["run"].startswith("fast"):
+        year = row["run"][5:]
+        return f"tg-wrapped widget{f' --year {year}' if year else ''} --lang {_lang(root)}"
+    return None
+
+
 def _told(root, name, **head):
     """What start says: the run as status shows it, and the next command while it still counts."""
     row = next((r for r in _runs(root) if r["run"] == name), {"run": name})
-    return json.dumps({**head, **row, **({"next": "tg-wrapped status --wait"} if row.get("running") else {})},
-                      ensure_ascii=False)
+    after = _next(root, row)
+    return json.dumps({**head, **row, **({"next": after} if after else {})}, ensure_ascii=False)
 
 
 def start(argv):
-    """tg-wrapped start [collect options]: collect in the background until done, then write the summary.
-    It waits for the count up to WAIT seconds and says how it went; the count goes on by itself after."""
+    """tg-wrapped start [--year Y | --all] [--lang ru] [collect options]: collect in the background until
+    done, then write the summary. Without a year it counts this one (in January the one just over);
+    --all counts all time, which only the fast count can. It waits for the count up to WAIT seconds and
+    says how it went and the next command; the count goes on by itself after. The language is the one
+    asked for, else Telegram's."""
     import subprocess
     if "_loop" not in globals() and "--fast" not in argv:     # the plugin's copy has the fast count only
         argv = ["--fast", *argv]
     root = Path("~/tg-wrapped").expanduser()
     root.mkdir(parents=True, exist_ok=True)
-    name = _run_name(argv)
+    asked = argv[argv.index("--lang") + 1] if "--lang" in argv[:-1] else None
+    if "--lang" in argv:
+        i = argv.index("--lang")
+        argv = argv[:i] + argv[i + 2:]
+    if "--all" in argv:                                        # all time wins over a year asked with it
+        if "--year" in argv[:-1]:
+            i = argv.index("--year")
+            argv = argv[:i] + argv[i + 2:]
+        argv = [x for x in argv if x != "--all"]
+        argv = argv if "--fast" in argv else ["--fast", *argv]
+    elif "--year" not in argv:                                 # the agent need not work the year out
+        argv = [*argv, "--year", str(_recap_year())]
+    name, lang = _run_name(argv), _app_lang(root, asked)
+    if "--fast" not in argv:                                   # the full mode words its summary in it
+        argv = [*argv, "--lang", lang]
     # One fast count at a time: two would ask Telegram everything twice. A year's count writes the
     # all-time summary too.
     busy = [p for p in root.glob("run-fast*.pid" if "--fast" in argv else f"run-{name}.pid") if _alive(p)]
     if busy:
         _wait_for(root, busy[0].stem[4:])
-        print(_told(root, busy[0].stem[4:], started=False))
+        print(_told(root, busy[0].stem[4:], started=False, lang=lang))
         return 0
     pid_file, log = root / f"run-{name}.pid", root / f"run-{name}.log"
     with open(log, "a", encoding="utf-8") as out:
@@ -3638,7 +3707,7 @@ def start(argv):
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     pid_file.write_text(str(proc.pid))
     _wait_for(root, name, proc)
-    print(_told(root, name, started=True, pid=proc.pid, log=str(log)))
+    print(_told(root, name, started=True, pid=proc.pid, log=str(log), lang=lang))
     return 0
 
 
@@ -3686,14 +3755,18 @@ def _loop(argv):
 
 
 def status(argv):
-    """tg-wrapped status [--wait]: every background run, whether it is still going, and its latest progress.
-    --wait first waits, up to WAIT seconds, until no run is going."""
+    """tg-wrapped status [--wait]: every background run, whether it is still going, and its latest progress,
+    and `next`, the command for the latest one. --wait first waits, up to WAIT seconds, until no run is going."""
     ap = argparse.ArgumentParser(prog="tg-wrapped status")
     ap.add_argument("--wait", action="store_true")
     root = Path("~/tg-wrapped").expanduser()
     if ap.parse_args(argv).wait:
         _wait_for(root)
-    print(json.dumps({"runs": _runs(root)}, ensure_ascii=False))
+    runs = _runs(root)
+    started = sorted(root.glob("run-*.pid"), key=lambda p: p.stat().st_mtime)
+    last = next((r for r in runs if started and r["run"] == started[-1].stem[4:]), None)
+    after = last and _next(root, last)                         # what to run for the latest count
+    print(json.dumps({"runs": runs, **({"next": after} if after else {})}, ensure_ascii=False))
     return 0
 
 

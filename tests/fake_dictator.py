@@ -112,6 +112,7 @@ class Fake:
     def tool(self, name, a):
         v = self.variant
         if name == "my_profile": return {"id": 42, "username": "secret_handle", "first_name": "Alex"}
+        if name == "app_language": return {"language": "ru", "title": "Russian", "available": [{"code": "en"}, {"code": "ru"}]}
         if name == "list_chats":
             if a.get("archived") or a.get("folder"): return {"chats": []}
             rows = [dict(c, last_message={"from_me": False, "date": self.history[c["id"]][-1]["date"].isoformat()})

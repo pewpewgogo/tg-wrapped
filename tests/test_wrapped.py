@@ -630,18 +630,26 @@ class Collecting(Base):
                           HOME=str(self.dir / "home-wait"), TG_WRAPPED_WAIT="0.2")   # up to 30 s here
         try:
             import contextlib, io
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                wrapped.main(["start", "--fast", "--year", "2026"])
-            got = json.loads(buf.getvalue())
-            self.assertEqual((got["started"], got["running"], got["finished"], got["incomplete"], got["error"]),
-                             (True, False, True, 0, None), got)
-            self.assertNotIn("next", got)                            # nothing to wait for
+            from unittest import mock
+
+            def said(*argv):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf), mock.patch.object(wrapped, "_recap_year", return_value=2026):
+                    wrapped.main(list(argv))
+                return json.loads(buf.getvalue())
+            got = said("start", "--fast")                            # no year named: this one
+            self.assertEqual((got["run"], got["started"], got["running"], got["finished"], got["incomplete"],
+                              got["error"]), ("fast-2026", True, False, True, 0, None), got)
+            self.assertEqual(got["lang"], "ru")                      # Telegram's language, kept for widget
+            self.assertEqual(got["next"], "tg-wrapped widget --year 2026 --lang ru")   # nothing to wait for
+            self.assertEqual((self.dir / "home-wait" / "tg-wrapped" / "lang").read_text(), "ru")
             self.assertEqual(json.loads(Path(got["summary"]).read_text())["year"], 2026)
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                wrapped.main(["status", "--wait"])                   # nothing runs: it answers at once
-            self.assertEqual([r["run"] for r in json.loads(buf.getvalue())["runs"]], ["fast-2026"])
+            got = said("start", "--all", "--lang", "en")             # all time, in the user's language
+            self.assertEqual((got["run"], got["finished"], got["lang"], got["next"]),
+                             ("fast", True, "en", "tg-wrapped widget --lang en"), got)
+            got = said("status", "--wait")                           # nothing runs: it answers at once
+            self.assertEqual(([r["run"] for r in got["runs"]], got["next"]),
+                             (["fast-2026", "fast"], "tg-wrapped widget --lang en"))   # the latest count's
         finally:
             server.shutdown()
             for k, v in old.items():
@@ -1043,6 +1051,35 @@ class Recap(Base):
             self.assertEqual(wrapped.main(["widget", "\u2014year", "2026", "\u2013lang", "ru"]), 0)
         page = Path(json.loads(out.getvalue().splitlines()[-1])["file"]).read_text(encoding="utf-8")
         self.assertIn("Итоги Telegram", page)
+
+    def test_the_recap_says_its_first_facts_in_telegram_s_language(self):
+        import contextlib
+        import io
+        from unittest import mock
+        root = self.home()
+        (root / "lang").write_text("ru", encoding="utf-8")             # what start saw: Telegram is in Russian
+        said = {}
+        for argv in (["--year", "2026"], ["--year", "2026", "--lang", "en"]):
+            with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(wrapped.widget(argv), 0)
+            asked.assert_not_called()                                   # the language comes from start's file
+            said[argv[-1]] = json.loads(out.getvalue().splitlines()[-1])["say"]
+        self.assertEqual(said["2026"], "Вы отправили 900 сообщений за 2026 год. Вы написали 12 людям. "
+                                       "Вы опубликовали 40 постов в своих каналах.")
+        self.assertEqual(said["en"], "You sent 900 messages in 2026. You wrote to 12 people. "
+                                     "You posted 40 posts in your channels.")
+
+    def test_telegram_s_language_is_the_recap_s(self):
+        from unittest import mock
+        root = self.home()
+        with mock.patch.object(wrapped, "harness", return_value={"language": "ru", "title": "Russian"}):
+            self.assertEqual(wrapped._app_lang(root), "ru")
+        with mock.patch.object(wrapped, "harness", side_effect=RuntimeError("no such tool")):
+            self.assertEqual(wrapped._app_lang(root), "ru")             # an older Dictator: the last one known
+        with mock.patch.object(wrapped, "harness", return_value={"language": "de"}):
+            self.assertEqual(wrapped._app_lang(root), "en")             # the recap has no words for it
+        self.assertEqual(wrapped._lang(root), "en")
 
     def test_what_the_user_made_counts_in_its_year(self):
         made = dict(self.SUMMARY, made={"bots": {"2025": 1, "2026": 2}, "apps": {"2026": 1}, "sets": {"2024": 1, "2026": 1}},

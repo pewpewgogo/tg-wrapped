@@ -216,7 +216,7 @@ class Release(unittest.TestCase):
     def test_guide_leads_with_the_recap(self):
         module = builder()
         guide = module.GUIDE                             # what a release ships: the embedded file's recap first
-        self.assertTrue(guide.startswith(module.RECAP.replace("start --year Y", "start --fast --year Y")))
+        self.assertTrue(guide.startswith(module.RECAP.replace("start --lang LANG", "start --fast --lang LANG")))
         self.assertEqual(module.GUIDE_FAST, module.RECAP + module.RULES)
         # Dictator draws the widget and its posters; Chromium is only for a PNG card someone asks for
         self.assertLess(guide.index("send_widget"), guide.index("install_packages"))
@@ -298,10 +298,12 @@ class PlugAndPlay(unittest.TestCase):
                 vm.env["TG_WRAPPED_TREE"] = str(tree)
             vm.setup()
             guide = (vm.folder / "GUIDE.md").read_text(encoding="utf-8")
-            start = re.search(r"`(tg-wrapped start (?:--fast )?--year Y)`", guide).group(1)
+            start = re.search(r"`(tg-wrapped start (?:--fast )?--lang LANG)`", guide).group(1)
+            flags = {"fast-2026": re.search(r"`( --year Y)`", guide.replace("`--year Y`", "` --year Y`")).group(1),
+                     "fast": re.search(r"`( --all)`", guide.replace("`--all`", "` --all`")).group(1)}
             wait = re.search(r"`(tg-wrapped status --wait)`", guide).group(1)    # the agent waits in its turn
             card = re.search(r"`(tg-wrapped card --year Y [^`]*)`", guide)      # the embedded file has the widget only
-            recap = re.search(r"`(tg-wrapped widget --year Y --lang LANG)`", guide).group(1)
+            self.assertIn("run the `next` it prints: `tg-wrapped widget`", guide)   # step 2 runs what start says
             server, fake = fake_dictator.serve("a")
             env = dict(vm.env, HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", TZ="UTC",
                        TG_WRAPPED_WAIT="0", PATH=f"{vm.home / '.local' / 'bin'}{os.pathsep}{vm.env['PATH']}")
@@ -319,20 +321,23 @@ class PlugAndPlay(unittest.TestCase):
             try:
                 for name in ("fast-2026", "fast"):                    # the year asked for, then all time
                     year = " --year Y" if name != "fast" else ""
-                    self.assertTrue(run(start.replace(" --year Y", year))["started"])
-                    for _ in range(600):
-                        got = next(r for r in run(wait)["runs"] if r["run"] == name)
-                        if got["finished"] or not got["running"]:
+                    got = run(start + flags[name])
+                    self.assertEqual((got["started"], got["run"]), (True, name), got)
+                    for _ in range(600):                              # the agent runs the next it is told
+                        if got.get("next") != wait:
                             break
                         time.sleep(0.2)
+                        got = run(wait)
+                    got = dict(next(r for r in got.get("runs", [got]) if r["run"] == name), next=got.get("next"))
                     self.assertEqual((got["finished"], got["incomplete"], got["error"]), (True, 0, None), got)
                     facts = json.loads((root / f"summary-{name}.json").read_text(encoding="utf-8"))   # step 4
                     self.assertEqual(facts["messages"], truth[name])
                     self.assertEqual(facts["account"], "42")
-                    shown = run(recap.replace(" --year Y", year))
+                    shown = run(got["next"])                          # step 2: the widget, for that count
                     page = Path(shown["file"]).read_text(encoding="utf-8")
                     self.assertIn('"head": "Alex', page)
                     self.assertRegex(page, '"recap": "Итоги Telegram')             # LANG=ru
+                    self.assertTrue(shown["say"].startswith("Вы отправили"), shown)  # the reply under the bubble
                     if not card:
                         continue
                     drawn = run(card.group(1).replace(" --year Y", year))
