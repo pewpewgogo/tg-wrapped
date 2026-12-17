@@ -688,34 +688,58 @@ class Collecting(Base):
         self.assertEqual(s["stars"]["spent"], 265)
         self.assertEqual(s["gifts"]["sent"]["stars"], 250)
 
-    def test_fast_year_waits_for_history_and_loses_no_chat(self):
+    def fast(self, tag, *argv, harness=None):
+        """One fast run against the stand-in, in its own home; its summary and the stand-in."""
         import contextlib
         import io
+        server, fake = fake_dictator.serve("a")
+        home = self.dir / tag
+        home.mkdir()
+        old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME")}
+        os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", HOME=str(home))
+        real = wrapped.harness
+        wrapped.harness = harness(real) if harness else real
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                wrapped.main(["_fast", "--fast", *argv])
+            name = f"summary-fast-{argv[-1]}.json" if "--year" in argv else "summary-fast.json"
+            return json.loads((home / "tg-wrapped" / name).read_text(encoding="utf-8")), fake
+        finally:
+            wrapped.harness = real
+            server.shutdown()
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def test_fast_year_waits_for_history_and_loses_no_chat(self):
         real = fake_dictator.Fake.__init__
         def init(self, *a, **k):
             real(self, *a, **k)
             self.hole, self.hole_left = (201, 400), 9                 # longer than one read's patience
         fake_dictator.Fake.__init__ = init
-        server, fake = fake_dictator.serve("a")
-        home = self.dir / "fasthome"
-        home.mkdir()
-        old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME")}
-        os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", HOME=str(home))
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                wrapped.main(["_fast", "--fast", "--year", "2026"])
-            s = json.loads((home / "tg-wrapped" / "summary-fast-2026.json").read_text(encoding="utf-8"))
+            s, fake = self.fast("fastyear", "--year", "2026")
         finally:
             fake_dictator.Fake.__init__ = real
-            server.shutdown()
-            for k, v in old.items():
-                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
         mira = next(r for r in s["top_people"] if r["title"] == "Mira")
         mine = sum(1 for m in fake.history[201] if m["date"].year == 2026 and m["from_me"]
                    and m["text"] != "[service message]")
         self.assertEqual(mira["mine"], mine)
         self.assertEqual(s["incomplete"], 0)
         self.assertEqual(s["account"], "42")
+
+    def test_a_channel_that_does_not_answer_is_asked_again_not_taken_for_someone_elses(self):
+        clean, _fake = self.fast("fastclean")
+        left = [9]                                               # one call's whole patience, then once more
+        def flaky(real):
+            def harness(tool, args=None, **k):
+                if tool == "admin_log" and (args or {}).get("chat") == -503 and left[0]:
+                    left[0] -= 1
+                    raise RuntimeError("Request timed out")
+                return real(tool, args, **k)
+            return harness
+        s, _fake = self.fast("fastflaky", harness=flaky)
+        self.assertGreater(clean["posts"], 0)
+        self.assertEqual((s["posts"], s["incomplete"], left[0]), (clean["posts"], 0, 0))
 
     def test_history_not_loaded_yet_is_not_the_start_of_a_chat(self):
         real = fake_dictator.Fake.__init__

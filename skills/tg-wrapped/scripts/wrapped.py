@@ -2382,8 +2382,8 @@ class Collector:
                     r"time ?out|timed out|temporar|network|connection|unavailable|too many|busy|internal", text, re.I)
                 if not passing or wait > 128 or not self.left():
                     self.shapes.setdefault(tool + " error", text[:160])
-                    self.failure = "later" if passing else "never"   # never: a deleted account, a chat gone
-                    self.outage += bool(passing)
+                    self.failure = "later" if passing or self.failure == "later" else "never"   # never: a chat gone
+                    self.outage += bool(passing and wait > 128)  # cut short by the clock is not the network
                     if self.outage >= 3:
                         raise SystemExit("tg-wrapped: Telegram has not answered for over ten minutes (the network?). "
                                          "Everything counted so far is saved: run the same command again later.")
@@ -3384,8 +3384,9 @@ def fast(argv):
         for attempt in range(4):                         # chats that did not answer get three more tries
             missed = []
             for chat in pending:
+                c.failure = None
                 got = ask(chat)
-                if got is None:                          # a chat Telegram will never answer is not waited for
+                if got is None or c.failure == "later":  # no answer now: again later; never: not waited for
                     (missed if c.failure == "later" else refused).append(chat)
                     continue
                 done[str(chat["id"])] = got
@@ -3463,6 +3464,7 @@ def fast_year(year, done, me, me_ref, root):
         for attempt in range(4):                         # what stopped part way gets three more tries
             missed = []
             for n, key in enumerate(todo):
+                c.failure = None
                 row = one(key)
                 if row is None and c.failure == "later" or row is not None and "cursor" in row:
                     missed.append(key)
