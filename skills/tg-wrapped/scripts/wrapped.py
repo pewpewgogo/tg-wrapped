@@ -811,7 +811,7 @@ def summary(argv):
 # --------------------------------------------------------------------------- wording
 
 PLURAL = {
-    "en": {"day": ("day", "days"), "chat_in": ("chat", "chats"), "voice": ("voice note", "voice notes"),
+    "en": {"day": ("day", "days"), "chat_in": ("chat", "chats"), "chat": ("chat", "chats"), "voice": ("voice note", "voice notes"),
            "sticker": ("sticker", "stickers"), "message": ("message", "messages"), "call": ("call", "calls"),
            "circle": ("video circle", "video circles"), "forward": ("forward", "forwards"),
            "newchat": ("new chat", "new chats"), "gif": ("GIF", "GIFs"), "note": ("note", "notes"),
@@ -819,7 +819,7 @@ PLURAL = {
            "channel": ("channel", "channels"), "post": ("post", "posts"), "story": ("story", "stories"),
            "gift": ("gift", "gifts"), "bot": ("bot", "bots"), "command": ("command", "commands"),
            "comment": ("comment", "comments")},
-    "ru": {"day": ("день", "дня", "дней"), "chat_in": ("чате", "чатах", "чатах"),
+    "ru": {"day": ("день", "дня", "дней"), "chat_in": ("чате", "чатах", "чатах"), "chat": ("чат", "чата", "чатов"),
            "voice": ("голосовое", "голосовых", "голосовых"), "sticker": ("стикер", "стикера", "стикеров"),
            "message": ("сообщение", "сообщения", "сообщений"), "call": ("звонок", "звонка", "звонков"),
            "circle": ("кружок", "кружка", "кружков"), "forward": ("пересылка", "пересылки", "пересылок"),
@@ -851,6 +851,9 @@ TEXT = {
         "stories": "{n} {story}, {views} views", "stories0": "{n} {story}",
         "gifts_in": "{n} {gift} received", "gifts_out": "{n} {gift} sent", "gifts_both": "{n} {gift} in, {m} out",
         "x": {
+            "fast": "Telegram {year}", "fast_all": "All my Telegram", "pin_fast": "your main conversation",
+            "fa_people": "People", "fa_people_sub": "Your messages, and theirs", "fa_theirs": "{k} to you",
+            "fa_mine": "your messages", "fa_groups": "Groups", "fa_groups_sub": "Where you wrote the most",
             "channels": "Channels {year}", "calls": "Calls {year}", "gifts": "Gifts {year}", "bots": "Bots {year}",
             "posts": "Posts {year}",
             "st_channels": "{n} {channel} followed", "st_calls": "{n} {call}", "st_gifts": "{n} {gift}",
@@ -928,6 +931,9 @@ TEXT = {
         "gifts_in": "подарков получено: {n}", "gifts_out": "подарков отправлено: {n}",
         "gifts_both": "подарки: {n} вам, {m} от вас",
         "x": {
+            "fast": "Telegram {year}", "fast_all": "Весь мой Telegram", "pin_fast": "твой главный собеседник",
+            "fa_people": "Люди", "fa_people_sub": "Твои сообщения и их", "fa_theirs": "{k} тебе",
+            "fa_mine": "твоих сообщений", "fa_groups": "Группы", "fa_groups_sub": "Где ты писал больше всего",
             "channels": "Каналы {year}", "calls": "Звонки {year}", "gifts": "Подарки {year}", "bots": "Боты {year}",
             "posts": "Посты {year}",
             "st_channels": "{n} {channel} в подписках", "st_calls": "{n} {call}", "st_gifts": "{n} {gift}",
@@ -1786,7 +1792,31 @@ def render_card(kind, s, handle="", theme="day", lang="en", private=False, credi
     dot = " "
     parts = [f"  {period}"]
 
-    if kind == "channels":
+    if kind == "fast":
+        f, bk = s["fast"], s["fast"]["by_kind"]
+        people, groups = f["top_people"][:4], f["top_groups"][:2]
+        meta = f'<div class="meta">{ICON["ticks"]}</div>'          # no times in a fast run: no clock
+        name = lambda r, i, k: w.t["kinds"][k] + f" {i + 1}" if private else r["title"]
+        chats = sum(v["chats"] for v in bk.values())
+        icon, status = "💬", w.num(chats) + " " + w.plural("chat", chats)
+        pin = f'💬 <b>{esc(name(people[0], 0, "person"))}</b>, {esc(x["pin_fast"])}' if people else f"💬 <b>{esc(status)}</b>"
+        foot = "".join(pill(e, compact(bk[k]["messages"])) for e, k in (("👤", "person"), ("👥", "group"), ("🤖", "bot"))
+                       if k in bk) + (pill("✍️", compact(f["posts"])) if f.get("posts") else "")
+        parts.append(hero("out", w("sent"), w.num(f["messages"]), w("sent_sub_low", chats=w.num(chats),
+                          chat_in=w.plural("chat_in", chats)), foot))
+        if people:
+            most = people[0]["mine"]
+            parts.append(rows(x["fa_people"], x["fa_people_sub"], [
+                (name(r, i, "person"), say("fa_theirs", k=w.num(r["theirs"])) if r.get("theirs") else x["fa_mine"],
+                 compact(r["mine"]), "", r["mine"] / most) for i, r in enumerate(people)]))
+        if groups:
+            most = groups[0]["mine"]
+            parts.append(rows(x["fa_groups"], x["fa_groups_sub"], [
+                (name(r, i, "group"), x["fa_mine"], compact(r["mine"]), "", r["mine"] / most) for i, r in enumerate(groups)]))
+        if not s.get("year_known", True):
+            kind, parts[0] = "fast_all", ""
+
+    elif kind == "channels":
         ch = s["channels"]
         icon, status = "📢", say("st_channels", ch["followed"])
         top = ch["top"]
@@ -2071,51 +2101,6 @@ def _first(value, test):
             if found is not None:
                 return found
     return None
-
-
-def probe():
-    """Call each tool a no-export collection needs once, and print the shape of what comes back."""
-    out = {}
-
-    def step(label, tool, **arguments):
-        try:
-            result = harness(tool, arguments)
-        except Exception as error:                       # the point is to see what works here
-            out[label] = f"error: {str(error)[:200]}"
-            return None
-        out[label] = _shape(result)
-        return result
-
-    today = dt.date.today()
-    me = _find(step("my_profile", "my_profile"), ("id", "user_id", "username"))
-    chats = step("list_chats", "list_chats", limit=100)
-    chat = _find(chats, ("id", "chat_id"))
-    if chat is not None:
-        mine = {"from": me} if me is not None else {}
-        step("message_counts", "message_counts", chat=chat, since=f"{today.year}-01-01", **mine)
-        step("message_counts by day", "message_counts", chat=chat, since=today.replace(day=1).isoformat(),
-             by="day", **mine)
-        step("message_counts by type", "message_counts", chat=chat, since=f"{today.year}-01-01", by="type", **mine)
-        step("read_messages", "read_messages", chat=chat, limit=5)
-    step("read_messages me", "read_messages", chat="me", limit=5)
-    step("recent_calls", "recent_calls", limit=3)
-    step("profile_photo", "profile_photo")
-    # the rest of Telegram: a channel the user follows, their stories, gifts and Stars spent on gifts
-    channel = _first(chats, lambda c: "channel" in str(c.get("type") or c.get("kind") or "").lower())
-    channel = _find(channel, ("id", "chat_id")) if channel else None
-    if channel is not None:
-        step("message_counts channel", "message_counts", chat=channel, since=f"{today.year}-01-01",
-             until=f"{today.year + 1}-01-01")
-        step("read_messages channel", "read_messages", chat=channel, limit=3)
-        step("read_messages channel before the year", "read_messages", chat=channel,
-             date=f"{today.year - 1}-12-31", limit=1)
-        step("admin_log channel", "admin_log", chat=channel, limit=1)
-    step("list_folders", "list_folders")
-    step("story_archive", "story_archive", limit=3)
-    step("profile_gifts", "profile_gifts", limit=3)
-    step("stars_history outgoing", "stars_history", direction="outgoing", from_date=f"{today.year}-01-01", limit=5)
-    print(json.dumps(out, ensure_ascii=False, indent=1))
-    return 0
 
 
 # --------------------------------------------------------------------------- collecting in dictator
@@ -2520,7 +2505,7 @@ class Collector:
                                    "kind": _chat_kind(chat, me), "unread": _int(_get(chat, "unread", "unread_count")) or 0,
                                    "last": _local(last).date().isoformat() if last and _local(last) else None}
         if not found:
-            raise SystemExit("list_chats returned no chats. Run `tg-wrapped probe` to see what the tools return, "
+            raise SystemExit("list_chats returned no chats. Run tools/probe.py to see what the tools return, "
                              "then follow references/collect.md by hand.")
         got = list(found.values())
         shared.write_text(json.dumps({"reach": self.reach, "chats": got}, ensure_ascii=False), encoding="utf-8")
@@ -3378,9 +3363,9 @@ def fast(argv):
            "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
     out["posts"] = sum(r.get("mine") or 0 for r in done.values() if r["kind"] == "channel")
     (root / "summary-fast.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    report(final=True)
-    if "--year" in argv:
+    if "--year" in argv:                                 # "finished" only once the year is done too
         return fast_year(int(argv[argv.index("--year") + 1]), done, me, me_ref, root)
+    report(final=True)
     print(json.dumps({"finished": True, "run": "fast", "summary": str(root / "summary-fast.json")}), flush=True)
     return 0
 
@@ -3436,6 +3421,37 @@ def fast_year(year, done, me, me_ref, root):
     path = root / f"summary-fast-{year}.json"
     path.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({"finished": True, "run": f"fast-{year}", "summary": str(path)}), flush=True)
+    return 0
+
+
+def fast_card(argv):
+    """tg-wrapped card [--year Y] [--lang ru] [--theme night] [--style S] [--private] [--png]: the card of a
+    fast run, from summary-fast(-Y).json. Without --year, the all-time one."""
+    ap = argparse.ArgumentParser(prog="tg-wrapped card")
+    ap.add_argument("--year", type=int)
+    ap.add_argument("--lang", choices=sorted(TEXT), default="en")
+    ap.add_argument("--theme", choices=("day", "night"), default="day")
+    ap.add_argument("--style", choices=("random",) + STYLES, default="random")
+    ap.add_argument("--private", action="store_true")
+    ap.add_argument("--png", action="store_true")
+    a = ap.parse_args(argv)
+    root = Path("~/tg-wrapped").expanduser()
+    name = f"fast-{a.year}" if a.year else "fast"
+    f = json.loads((root / f"summary-{name}.json").read_text(encoding="utf-8"))
+    me = json.loads((root / "profile.json").read_text(encoding="utf-8")) if (root / "profile.json").exists() else {}
+    today = dt.date.today()
+    year = a.year or today.year
+    s = {"fast": f, "year": year, "year_known": bool(a.year), "peak_hour": None,
+         "range": (f"{year}-01-01", min(today, dt.date(year, 12, 31)).isoformat())}
+    handle = "@" + me["username"] if me.get("username") else me.get("name") or ""
+    out = root / f"card-{name}.html"
+    style = pick_style(a.style)
+    out.write_text(render_card("fast", s, handle, a.theme, a.lang, a.private, CREDIT, style), encoding="utf-8")
+    report = {"html": str(out), "style": style}
+    if a.png:
+        png = out.with_suffix(".png")
+        report["png"] = str(png) if to_png(out, png) else None
+    print(json.dumps(report, ensure_ascii=False))
     return 0
 
 
@@ -3605,8 +3621,6 @@ def collect_all(a, today):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
-    if argv[:1] == ["probe"]:
-        return probe()
     if argv[:1] == ["collect"]:
         return collect(argv[1:])
     if argv[:1] == ["estimate"]:
@@ -3617,6 +3631,8 @@ def main(argv=None):
         return summary(argv[1:])
     if argv[:1] == ["start"]:
         return start(argv[1:])
+    if argv[:1] == ["card"]:
+        return fast_card(argv[1:])
     if argv[:1] == ["_fast"]:
         return fast(argv[1:])
     if argv[:1] == ["_loop"]:

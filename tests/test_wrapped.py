@@ -279,7 +279,11 @@ class Harness(unittest.TestCase):
         import io
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(wrapped.main(["probe"]), 0)
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("probe", Path(__file__).resolve().parent.parent / "tools" / "probe.py")
+            tool = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(tool)
+            self.assertEqual(tool.probe(), 0)
         text = out.getvalue()
         shapes = json.loads(text)
         for private in ("secret_handle", "Private", "private words"):

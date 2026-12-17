@@ -59,7 +59,7 @@ FRONT = """\
 ---
 id: tg-wrapped
 name: Telegram Wrapped
-summary: Your Telegram year in cards: quick for this year in minutes, or full for any year. Runs in the VM, uploads nothing.
+summary: Your Telegram year, or all of it, on a card in minutes. Runs in the VM, uploads nothing.
 commands:
   wrapped: Make my Telegram Wrapped card. Read ~/.harness/plugins/tg-wrapped/GUIDE.md first and follow it. {args}
 ---
@@ -68,53 +68,35 @@ commands:
 GUIDE = """\
 # Telegram Wrapped
 
-`tg-wrapped` draws a year of the user's Telegram as 1080x1920 cards: a main card for everyone,
-plus channels, calls, gifts, bots and posts cards when there is data. It runs in this VM and
-uploads nothing. LANG is ru if the user writes Russian, else en.
+`tg-wrapped` draws the user's Telegram as 1080x1920 cards. It runs in this VM and uploads
+nothing. LANG is ru if the user writes Russian, else en. Y is this year unless they name one.
 
 ## Make the card
 
-1. Run `tg-wrapped estimate --lang LANG` (add `--year Y` if they named a year). It takes about
-   15 s. Send its `say` text as it is, then offer the two modes, unless the /wrapped words already chose:
-   - quick: this year, the main card, in the `quick` minutes;
-   - full: any year since 2013, every card, exact days and streaks, in the `full` minutes.
-   "quick" or no year means quick; "full" or a past year means full. Also ask day or night.
-   It scrolls Telegram's chat list itself to load every chat; do not scroll it yourself.
-2. Collect in the background, so nothing stops at the terminal's one-minute limit:
-   - quick, this year: `tg-wrapped start --quick --lang LANG`
-   - full, one year: `tg-wrapped start --year Y --lang LANG`
-   - all time ("за всё время", every year): `tg-wrapped start --all-years --lang LANG`. It collects
-     every year with the user's messages, newest first, then sums them up with a row per year.
-   Add `--pack-stats` when the user has their own sticker or emoji sets and wants their usage:
-   it sends /packstats, the set's name and the year to @Stickers, three messages per set. Ask first.
-   Then run `tg-wrapped status` when the user asks or about once a minute, and say one short line
-   (year, messages so far). If Dictator asks whether to keep the programs running, ask the user to
-   press Allow. When the run says `finished`, its `summary` file is the JSON with every number.
-   Without background programs, run `tg-wrapped collect --quick` (or `--year Y`, `--all-years`)
-   again and again while `done` is false. Reading messages must be set to Allow. `--tz Europe/London`
-   only if the user told you their zone.
-   - If the user attached `result.json` from a Telegram Desktop export, or a .zip of it, save it
-     with open_attachment and use that path as INPUT instead.
-   - If it fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/references/collect.md.
-   Do not ask the user for an export, and do not write your own collection script first.
-   For all time there is no card: send the facts from the summary (years, best year, totals).
-3. Draw a year (INPUT is ~/tg-wrapped/messages-Y.jsonl, or messages-Y-quick.jsonl after quick):
+1. Collect in the background (the terminal stops commands after a minute):
+   `tg-wrapped start --fast --year Y`; for all time ("за всё время") leave out `--year`.
+   It counts the user's own messages in every chat on Telegram's side, in 5 to 30 minutes.
+   Run `tg-wrapped status` when the user asks or once a minute; say one short line. If Dictator
+   asks whether to keep the programs running, ask the user to press Allow. Reading messages
+   must be set to Allow. Wait until it prints `finished`.
+2. Draw: `tg-wrapped card --year Y --lang LANG --theme night --png` (all time: no `--year`).
+   Ask day or night first. `--style chat|stickers|wire|plane` if named; `--private` hides
+   names, only when asked. It prints `png`.
+3. If `png` is null, call mcp__harness__install_packages with apt ["chromium",
+   "fonts-noto-color-emoji"], say the VM restarts, then run step 2 again. Never pip or npm.
+4. Send the png with send_file, as drawn, with two or three facts from
+   ~/tg-wrapped/summary-fast-Y.json (summary-fast.json for all time).
 
-       tg-wrapped INPUT --year Y --theme night --lang LANG --png --out ~/tg-wrapped/wrapped-Y.html
-
-   Add `--cards basic` after a quick run. It prints `cards`, each with its `png`. The look is
-   random among `chat`, `stickers`, `wire`, `plane`; `--style NAME` if the user names one.
-   `--private` hides chat names, only when asked.
-4. If `png` is null, call the tool mcp__harness__install_packages with apt ["chromium",
-   "fonts-noto-color-emoji"], say the VM restarts, then run step 3 again. Never pip, npm or
-   playwright install: the VM has no network for them.
-5. Send every png with send_file, the main card first, as drawn. Add two or three facts from
-   the json beside it (top words, top emoji). After quick, offer the full version with its time.
+Full mode, only when the user asks for it (hours, words, streaks, calls, gifts; hours to run):
+`tg-wrapped start --year Y --lang LANG`, then `tg-wrapped ~/tg-wrapped/messages-Y.jsonl --year Y
+--lang LANG --png --out ~/tg-wrapped/wrapped-Y.html`, and send every png in `cards`. With an
+attached Telegram Desktop `result.json` or .zip, save it with open_attachment and draw from it.
+If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/references/collect.md.
 
 ## Rules
 
 - The cards are the user's own: keep real chat names. Never edit the html or draw your own card;
-  say what is missing in your message. Keep the export, the JSONL and the json in the VM.
+  say what is missing in your message. Do not ask for an export or write your own collector.
 """
 
 HEAD = """\
