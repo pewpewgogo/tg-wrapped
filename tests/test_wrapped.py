@@ -882,6 +882,68 @@ class Drawing(Base):
 
 
 
+class Recap(Base):
+    """The live recap and its two posters: a fast run's summary and the extras Telegram answered."""
+
+    SUMMARY = {"messages": 900, "posts": 40,
+               "by_kind": {"person": {"chats": 12, "messages": 600}, "group": {"chats": 5, "messages": 250},
+                           "bot": {"chats": 3, "messages": 50}},
+               "top_people": [{"title": "Mira", "mine": 300}], "top_groups": [{"title": "Ship It Crew", "mine": 200}],
+               "own_channels": [{"title": "Alex Ships", "mine": 40}], "top_bots": [{"title": "Weather Bot", "mine": 50}]}
+    EXTRAS = {"stars": {"stars": 0},
+              "gifts": {"gifts": [{"stars": 100}, {"stars": 25}, {"title": "Cake"}], "total": 5},
+              "nick": {"username": "alex", "crypto_price": {"amount": 250, "currency": "TON"},
+                       "price": {"amount": 900, "currency": "USD"}},
+              "views": [{"graphs": {"views": {"from": "2026-09-16", "to": "2026-12-16", "series": [
+                  {"name": "Views", "total": 1200}, {"name": "Shares", "total": 30}]}}}],
+              "contacts": {"total": 3, "ids": ["1", "2"]}}
+
+    def home(self):
+        root = self.dir / "tg-wrapped"
+        (root / ".collect").mkdir(parents=True)
+        for name, value in (("summary-fast-2026.json", self.SUMMARY), ("summary-fast.json", dict(self.SUMMARY, messages=5000)),
+                            ("profile.json", {"name": "Alex Doe", "username": "alex"}),
+                            (".collect/extras-2026.json", self.EXTRAS)):
+            (root / name).write_text(json.dumps(value), encoding="utf-8")
+        return root
+
+    def test_a_list_s_items_come_under_its_key(self):
+        self.assertEqual(list(wrapped._walk({"Series": [{"total": 1}]})),
+                         [("series", [{"total": 1}]), ("series", {"total": 1}), ("total", 1)])
+
+    def test_the_more_page_reads_what_telegram_answered(self):
+        more = wrapped._more(self.home(), {"username": "alex"}, self.SUMMARY, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
+        self.assertEqual([(m["m"], m["v"], m["s"]) for m in more], [
+            ("👀", "1,200", "since 16 Sep"),        # the views series, not the shares; Telegram keeps months, not the year
+            ("🎁", "5", "worth 125 Stars"),         # no Stars on the balance: no tile
+            ("🤖", "Weather Bot", "50 messages"),
+            ("💎", "@alex", "bought for 250 TON"),  # the price in TON, not in dollars
+            ("📇", "3", "")])                       # two of three contacts known: no tile of strangers
+
+    def test_the_posters_show_the_messages_big_and_not_again_in_a_tile(self):
+        import contextlib
+        import io
+        from unittest import mock
+        self.home()
+        seen, real = [], wrapped._loom
+
+        def keep(value):
+            seen.append(value)
+            return real(value)
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "_loom", keep), \
+                mock.patch.object(wrapped, "harness") as asked, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(wrapped.widget(["--year", "2026", "--poster", "story"]), 0)
+        asked.assert_not_called()                                      # the extras come from the day's cache
+        data = next(v for v in seen if isinstance(v, dict) and "pages" in v)
+        labels = [[[t["l"] for t in row] for row in data[key]] for key in ("final", "story", "pairs")]
+        self.assertEqual(labels, [[["messages", "people", "groups"], ["bots", "posts", "all time"]],
+                                  [["people", "groups", "bots"], ["posts", "all time", "a day"]],
+                                  [["people", "groups"], ["bots", "posts"]]])
+        self.assertEqual((data["head"], data["pages"][-2:]), ("Alex’s", ["more", "final"]))
+        page = (self.dir / "widgets" / "tg-recap-story" / "widget.loom").read_text(encoding="utf-8")
+        self.assertIn('state poster = "story"', page)
+
+
 class Patience(unittest.TestCase):
     """What Telegram will never answer is not waited for; a bad network is waited out, then the run stops."""
 

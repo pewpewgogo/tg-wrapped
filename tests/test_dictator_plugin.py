@@ -259,9 +259,10 @@ class Embedded(unittest.TestCase):
         self.assertEqual(subprocess.run(["bash", "-n"], input=self.plugin["setup"].encode()).returncode, 0)
 
     def test_payload_is_the_current_script(self):
-        payload = re.search(r"<<'TG_WRAPPED_PAYLOAD'\n(.*?)\nTG_WRAPPED_PAYLOAD", self.text, re.S).group(1)
-        files = json.loads(lzma.decompress(base64.b85decode("".join(payload.split()))).decode())
-        self.assertEqual(files["scripts/wrapped.py"], self.module.slim(self.module.SCRIPT.read_text(encoding="utf-8")))
+        payload = re.search(r"<<'TG_WRAPPED_PAYLOAD'[^\n]*\n(.*?)\nTG_WRAPPED_PAYLOAD", self.text, re.S).group(1)
+        script, widget = lzma.decompress(base64.b85decode("".join(payload.split()))).decode().split("\0")
+        self.assertEqual(script, self.module.slim(self.module.SCRIPT.read_text(encoding="utf-8")))
+        self.assertEqual(widget, self.module.slim_loom(self.module.WIDGET.read_text(encoding="utf-8")))
 
     @unittest.skipUnless(HAVE_TOOLS, "needs GNU tools")
     def test_installs_offline_and_draws_a_card(self):

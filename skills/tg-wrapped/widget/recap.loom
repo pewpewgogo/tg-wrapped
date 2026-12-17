@@ -1,0 +1,495 @@
+title "Telegram Recap"
+
+// One Telegram year as a live card in the assistant chat: a cover in deep space, a tap dives
+// through the stars, the recap opens behind the flash. `tg-wrapped widget` (widget() in
+// wrapped.py) rewrites the lines `state data = …`, `state poster = …` and `func name() = …`.
+// A poster ("story" 9:16, "card" 16:9) is the last page standing still, to share as a picture.
+
+state data = ["head": "Alex’s", "year": "2026", "sep": ",", "pages": ["sent", "split", "people", "groups", "channels", "more", "final"], "messages": 12345, "v": ["messages": "12,345", "people": "213", "groups": "48", "posts": "120"], "chips": [["e": "💬", "v": "12,345"], ["e": "👤", "v": "213"], ["e": "📣", "v": "120"]], "sentTiles": [["v": "35", "l": "a day"], ["v": "48,760", "l": "all time"], ["v": "267", "l": "chats"]], "split": [["c": "#3d8bff", "n": 9000, "v": "9,000", "l": "to people", "s": "213 chats"], ["c": "#9b6bff", "n": 3000, "v": "3,000", "l": "in groups", "s": "48 chats"], ["c": "#2ad3c9", "n": 345, "v": "345", "l": "to bots", "s": "6 chats"]], "topPeople": [["name": "Anna", "n": 2345, "v": "2,345"], ["name": "Mom", "n": 1210, "v": "1,210"], ["name": "Sam", "n": 512, "v": "512"]], "topGroups": [["name": "Design Team", "n": 812, "v": "812"], ["name": "Climbing club", "n": 133, "v": "133"]], "topChannels": [["name": "Alex Daily", "n": 120, "v": "120"]], "more": [[["v": "48,200", "l": "channel views", "s": "", "m": "👀"], ["v": "1,250", "l": "Stars", "s": "", "m": "⭐"]], [["v": "12", "l": "gifts on profile", "s": "worth 3,400 Stars", "m": "🎁"], ["v": "Weather Bot", "l": "favorite bot", "s": "345 messages", "m": "🤖"]]], "story": [[["v": "213", "l": "people"], ["v": "48", "l": "groups"], ["v": "6", "l": "bots"]]], "final": [[["v": "12,345", "l": "messages"], ["v": "213", "l": "people"], ["v": "48", "l": "groups"]], [["v": "6", "l": "bots"], ["v": "120", "l": "posts"], ["v": "48,760", "l": "all time"]]], "pairs": [[["v": "12,345", "l": "messages"], ["v": "213", "l": "people"]], [["v": "48", "l": "groups"], ["v": "6", "l": "bots"]], [["v": "120", "l": "posts"], ["v": "48,760", "l": "all time"]]], "t": ["recap": "Telegram Recap", "open": "Open", "sent": "You sent", "messagesIn": "messages in 2026", "wrote": "You wrote to", "people": "people", "groupsIn": "You wrote in", "groups": "groups", "split": "Where your messages went", "posted": "You posted", "postsIn": "posts in your channels", "more": "And also", "again": "Play again", "story": "To Stories", "chat": "Send to a chat", "askStory": "Post my Telegram Recap to Stories", "askChat": "Send my Telegram Recap to a chat"]]
+state poster = ""
+state box = ["width": 400, "height": 420]
+state stage = 0           // 0 the cover, 1 the dive, 2 the recap
+state page = 0
+state clock = nil         // a timer only sets slots: it may not call a function
+
+// Decor in 1000 x 1000 boxes: the planet is the circle inscribed in its box.
+func cityLights() = "M0 0"
+func cityGlow() = "M0 0"
+func cityLinks() = "M0 0"
+// Telegram's paper plane; the first two moves are the corners of the square it sits in.
+func plane() = "M43 59L43 59M178 194L178 194M54 119C89 104 113 93 124 88C158 75 165 72 169 72C170 72 172 72 174 74C175 74 175 76 176 77C176 78 176 80 176 82C174 100 166 147 162 168C160 177 157 180 154 180C147 181 142 176 135 171C124 164 118 160 108 153C96 145 104 141 111 134C113 132 143 104 144 102C144 101 144 100 143 100C143 99 142 99 141 99C140 100 123 111 90 133C85 136 81 138 77 138C73 138 65 135 58 133C51 131 45 130 46 125C46 123 49 121 54 119Z"
+// The odometer's reel: four turns of digits, read from the top.
+func digits() = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+
+func tall() = poster == "story" ? round(box.width * 16 / 9) : (poster == "card" ? round(box.width * 9 / 16) : 420)
+func key() = data.pages[min(page, count(data.pages) - 1)]
+
+func go(x) {
+    if stage == 0 {
+        stage = 1
+        clock.cancel()
+        clock = after(1.6) { withAnimation(0.35) { stage = 2; page = 0 } }
+    } else if stage == 2 {
+        if x < box.width * 0.28 {
+            if page > 0 { page -= 1 }
+        } else if page < count(data.pages) - 1 {
+            page += 1
+        }
+    }
+}
+
+func replay() {
+    withAnimation(0.5) { stage = 0; page = 0 }
+}
+
+// Keys do what taps do: right, down, d, s, space or return open the recap and turn the page on,
+// left, up, a or w turn it back.
+on key(code, down) {
+    if down && (code == "left" || code == "up" || code == "a" || code == "w") {
+        go(0)
+    } else if down && (code == "right" || code == "down" || code == "d" || code == "s" || code == "space" || code == "return") {
+        go(box.width)
+    }
+}
+
+component Stars(w, h, n, seed) {
+    ZStack(alignment: .topLeading) {
+        for i in slice(range(n), 0, 160) key i {
+            let k = seed + i * 7
+            let s = 0.7 + random(k) * (i % 9 == 0 ? 2.1 : 1.0)
+            let o = 0.3 + random(k + 1) * 0.7
+            if i % 3 == 0 {
+                Circle().fill("#ffffff").frame(width: s, height: s).offset(x: random(k + 2) * w, y: random(k + 3) * h).opacity(o)
+                    .keyframes(opacity: [o, o * 0.2, o], duration: 2 + random(k + 4) * 4, repeat: true, delay: random(k + 5) * 3)
+            } else {
+                Circle().fill("#ffffff").frame(width: s, height: s).offset(x: random(k + 2) * w, y: random(k + 3) * h).opacity(o)
+            }
+        }
+    }.frame(width: w, height: h)
+}
+
+// The night side of the Earth at the bottom: city lights, the links between them, a thin blue limb.
+component Planet(w, h, still) {
+    let d = w * 2.4
+    let x0 = (w - d) / 2
+    let y0 = h - w * 0.26
+    ZStack(alignment: .topLeading) {
+        Rect().gradient(colors: ["#2f7bff80", "#2f7bff00"], stops: [0.92, 1], type: "radial", start: [0.5, 0.5], end: [1, 1])
+            .frame(width: d * 1.08, height: d * 1.08).offset(x: x0 - d * 0.04, y: y0 - d * 0.04)
+        ZStack {
+            Rect().gradient(colors: ["#02060f", "#02060f", "#1d5fd0d9"], stops: [0, 0.8, 1], type: "radial", start: [0.5, 0.5], end: [1, 1])
+        }.frame(width: d, height: d).mask("circle").offset(x: x0, y: y0)
+        Path(cityGlow()).fill("#3d8bff").frame(width: d, height: d).opacity(0.5).offset(x: x0, y: y0)
+        Path(cityLinks()).border("#6fb6ff", 0.7).frame(width: d, height: d).opacity(0.3).offset(x: x0, y: y0)
+        Path(cityLights()).fill("#bfe6ff").frame(width: d, height: d).shadow(color: "#3d8bff", radius: 4, opacity: 1, path: false).offset(x: x0, y: y0)
+        Circle().border("#5aa9ff", 5).frame(width: d, height: d).blur(5).offset(x: x0, y: y0)
+        Circle().border("#cfeaff", 1.3).frame(width: d, height: d).offset(x: x0, y: y0)
+    }.frame(width: w, height: h)
+        .keyframes(opacity: [still ? 1 : 0, 1], y: [still ? 0 : 60, 0], duration: 1.1, curve: "easeOut")
+}
+
+// A soft disc of light d wide, its glow spilling a fifth of d past it. Radial gradients and not blurs,
+// here and in the planet: a blur is lost in the posters' PNG and leaves a hard-edged disc.
+component Glow(c, d) {
+    Rect().gradient(colors: [c, c, "\(c)00"], stops: [0, 0.5, 1], type: "radial", start: [0.5, 0.5], end: [1, 1])
+        .frame(width: d * 1.4, height: d * 1.4).offset(x: -d * 0.2, y: -d * 0.2)
+}
+
+// Slow light behind the recap: three wide glows drifting.
+component Nebula(w, h) {
+    ZStack(alignment: .topLeading) {
+        ZStack { Glow(c: "#1d4fd8", d: w * 0.95).opacity(0.62)
+            .keyframes(x: [0, w * 0.2], y: [0, 40], duration: 9, repeat: true, autoreverse: true, curve: "easeInOut") }
+            .offset(x: -w * 0.3, y: -w * 0.15)
+        ZStack { Glow(c: "#6d2bd9", d: w * 0.8).opacity(0.52)
+            .keyframes(x: [0, -w * 0.22], y: [0, -50], duration: 11, repeat: true, autoreverse: true, curve: "easeInOut") }
+            .offset(x: w * 0.45, y: h * 0.32)
+        ZStack { Glow(c: "#0aa3c2", d: w * 0.7).opacity(0.4)
+            .keyframes(x: [0, w * 0.25], y: [0, -30], duration: 13, repeat: true, autoreverse: true, curve: "easeInOut") }
+            .offset(x: -w * 0.15, y: h * 0.68)
+    }.frame(width: w, height: h)
+}
+
+component Logo(size, still) {
+    Path(plane()).fill("#ffffff").frame(width: size, height: size)
+        .shadow(color: "#2aabee", radius: size * 0.3, opacity: 0.9, path: false)
+        .keyframes(opacity: [still ? 1 : 0, 1], x: [still ? 0 : -size * 0.5, 0], y: [still ? 0 : size * 0.35, 0],
+                   blur: [still ? 0 : 5, 0], duration: 0.9, curve: "easeOut")
+}
+
+// A number as an odometer: each digit is a reel of digits rolled up to it, the ones three turns,
+// the tens two, the hundreds one, so the low digits spin fast and blur and the high ones settle.
+component Odo(s, size, still) {
+    let L = round(size * 1.14)
+    ZStack {
+        if still {
+            Text(s).font(size: size, weight: .heavy, design: .rounded).monospaced("digits").color("#ffffff")
+        } else {
+            HStack(spacing: 0) {
+                for i in slice(range(count(s)), 0, 16) key i {
+                    let ch = substring(s, i, i + 1)
+                    let d = indexOf("0123456789", ch)
+                    if d < 0 {
+                        Text(ch).font(size: size, weight: .heavy, design: .rounded).lineHeight(points: L).color("#ffffff")
+                    } else {
+                        let p = count(replace(substring(s, i + 1), data.sep, ""))
+                        let n = (p == 0 ? 30 : (p == 1 ? 20 : (p == 2 ? 10 : 0))) + d
+                        ZStack(alignment: .top) {
+                            Text(join(slice(digits(), 0, n + 1), "\n")).font(size: size, weight: .heavy, design: .rounded)
+                                .monospaced("digits").lineHeight(points: L).color("#ffffff")
+                                .frame(height: (n + 1) * L).offset(x: 0, y: -n * L)
+                                .keyframes(y: [n * L, n * L, 0], blur: [0, min(5, n * 0.22), 0], times: [0, 0.08, 1],
+                                           duration: 0.7 + n * 0.018, curves: ["linear", "easeOut"])
+                        }.frame(height: L).clip()
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A tile: a number (rolling) or a name, what it is, an optional second line; mark is an emoji or a
+// colour dot. Tiles repeat in loops, where glass is not allowed: a tinted fill and a hairline instead.
+component Tile(value, label, sub, mark, still) {
+    let num = indexOf("0123456789", substring(value, 0, 1)) >= 0
+    VStack(spacing: 3) {
+        HStack(spacing: 5) {
+            if startsWith(mark, "#") {
+                Circle().fill(mark).frame(width: 9, height: 9)
+            } else if mark != "" {
+                Text(mark).font(size: 15)
+            }
+            if num {
+                Odo(s: value, size: count(value) > 6 ? 18 : 22, still: still)
+            } else {
+                Text(value).font(size: count(value) > 12 ? 15 : 18, weight: .heavy, design: .rounded).color("#ffffff").textAlign(.center).lineBreak(.balance)
+            }
+        }
+        Text(label).font(size: 12.5, weight: .bold, design: .rounded).color("#ffffff").textAlign(.center).lineBreak(.balance)
+        if sub != "" {
+            Text(sub).font(size: 11.5, weight: .medium, design: .rounded).color("#cfe6ff").textAlign(.center).lineBreak(.balance)
+        }
+    }.padding(h: still ? 5 : 8, v: 11).fillWidth().gradient(colors: ["#3d8bff2e", "#3d8bff0d"], angle: 90)
+        .border("#9fd0ff38", 1).cornerRadius(18)
+}
+
+component Grid(rows, still) {
+    VStack(spacing: 8) {
+        for row, r in slice(rows, 0, 3) key r {
+            HStack(spacing: 8) {
+                for x, i in slice(row, 0, 3) key i { Tile(value: x.v, label: x.l, sub: "", mark: "", still: still) }
+            }
+        }
+    }
+}
+
+component Hero(top, value, bottom, w) {
+    let size = clamp((w - 40) / (0.66 * max(4, count(value))), 34, 68)
+    VStack(spacing: 0) {
+        Text(top).font(size: 17, weight: .bold, design: .rounded).color("#ffffff")
+            .keyframes(opacity: [0, 1], y: [10, 0], blur: [6, 0], duration: 0.6, curve: "easeOut")
+        Odo(s: value, size: size, still: false).shadow(color: "#3d8bff", radius: 20, opacity: 0.65, path: false)
+        Text(bottom).font(size: 17, weight: .bold, design: .rounded).color("#ffffff").textAlign(.center).lineBreak(.balance)
+            .keyframes(opacity: [0, 0, 1], y: [-8, -8, 0], blur: [6, 6, 0], times: [0, 0.45, 1], duration: 1, curve: "easeOut")
+    }
+}
+
+component Rank(i, name, v, n, best, w) {
+    let full = max(8, (w - 32) * n / max(1, best))
+    VStack(spacing: 6, alignment: .leading) {
+        HStack(spacing: 10) {
+            Text("\(i + 1)").font(size: 13, weight: .heavy, design: .rounded).monospaced("digits").color("#8fd0ff").frame(width: 14)
+            Text(name).font(size: count(name) > 24 ? 12.5 : 14, weight: .bold, design: .rounded).color("#ffffff").lineBreak(.balance)
+            Spacer()
+            Text(v).font(size: 14, weight: .heavy, design: .rounded).monospaced("digits").color("#ffffff")
+        }
+        ZStack(alignment: .leading) {
+            Rect().fill("#ffffff12").frame(height: 4).cornerRadius(2).fillWidth()
+            ZStack(alignment: .leading) {
+                Rect().gradient(colors: ["#2a6dff", "#8fd0ff", "#e9f6ff"], angle: 0).fillWidth().fillHeight()
+                Rect().gradient(type: "shimmer", colors: ["#ffffff00", "#ffffffd9"], band: 60, duration: 2.6).fillWidth().fillHeight()
+            }.frame(width: full, height: 4).cornerRadius(2).clip()
+                .keyframes(width: [0, 0, full], times: [0, 0.25 + i * 0.08, 1], duration: 1.1, curve: "easeOut")
+        }
+    }.keyframes(opacity: [0, 0, 1], x: [18, 18, 0], times: [0, 0.2 + i * 0.08, 1], duration: 0.9, curve: "easeOut")
+}
+
+component Ranking(top, value, bottom, rows, w) {
+    let best = count(rows) > 0 ? rows[0].n : 1
+    VStack(spacing: 16) {
+        Hero(top: top, value: value, bottom: bottom, w: w)
+        VStack(spacing: 10) {
+            for r, i in slice(rows, 0, 5) key i { Rank(i: i, name: r.name, v: r.v, n: r.n, best: best, w: w) }
+        }.padding(h: 16, v: 0)
+    }
+}
+
+// Where the messages went: one bar split by people, groups and bots, and a tile for each.
+component Split(w) {
+    let total = max(1, data.messages)
+    let room = w - 32 - 3 * max(0, count(data.split) - 1)
+    VStack(spacing: 18) {
+        Text(data.t.split).font(size: 21, weight: .heavy, design: .rounded).color("#ffffff").textAlign(.center).lineBreak(.balance)
+            .keyframes(opacity: [0, 1], y: [10, 0], blur: [6, 0], duration: 0.6, curve: "easeOut")
+        HStack(spacing: 3) {
+            for r, i in slice(data.split, 0, 3) key i {
+                Rect().fill(r.c).frame(width: max(6, room * r.n / total), height: 14).cornerRadius(7)
+                    .keyframes(width: [0, 0, max(6, room * r.n / total)], times: [0, 0.15 + i * 0.15, 1], duration: 1.1, curve: "easeOut")
+            }
+            Spacer()
+        }.padding(h: 16, v: 0)
+        HStack(spacing: 8) {
+            for r, i in slice(data.split, 0, 3) key i { Tile(value: r.v, label: r.l, sub: r.s, mark: r.c, still: false) }
+        }.padding(h: 14, v: 0)
+            .keyframes(opacity: [0, 0, 1], y: [16, 16, 0], times: [0, 0.3, 1], duration: 0.9, curve: "easeOut")
+    }
+}
+
+component More(w) {
+    VStack(spacing: 14) {
+        Text(data.t.more).font(size: 22, weight: .heavy, design: .rounded).color("#ffffff")
+            .keyframes(opacity: [0, 1], y: [10, 0], blur: [6, 0], duration: 0.6, curve: "easeOut")
+        VStack(spacing: 8) {
+            for row, r in slice(data.more, 0, 3) key r {
+                HStack(spacing: 8) {
+                    for x, i in slice(row, 0, 2) key i { Tile(value: x.v, label: x.l, sub: x.s, mark: x.m, still: false) }
+                }.keyframes(opacity: [0, 0, 1], y: [14, 14, 0], times: [0, 0.15 + r * 0.12, 1], duration: 0.9, curve: "easeOut")
+            }
+        }.padding(h: 14, v: 0)
+    }
+}
+
+component Buttons() {
+    VStack(spacing: 8) {
+        Button {
+            ZStack {
+                Rect().gradient(colors: ["#2a6dff", "#4fa8ff"], angle: 0).fillWidth().fillHeight()
+                Rect().gradient(type: "shimmer", colors: ["#ffffff00", "#ffffff47"], band: 90, duration: 2.8).fillWidth().fillHeight()
+                Text(data.t.again).font(size: 17, weight: .heavy, design: .rounded).color("#ffffff").textAlign(.center)
+            }.frame(height: 48).fillWidth().cornerRadius(999).clip()
+        }.onTap { replay() }
+        HStack(spacing: 8) {
+            Button {
+                Text(data.t.story).font(size: 14, weight: .heavy, design: .rounded).color("#ffffff").textAlign(.center)
+                    .padding(h: 0, v: 11).fillWidth().background("#ffffff1c").border("#ffffff3d", 1).cornerRadius(999)
+            }.grow(1).onTap { emit("ask", data.t.askStory) }
+            Button {
+                Text(data.t.chat).font(size: 14, weight: .heavy, design: .rounded).color("#ffffff").textAlign(.center)
+                    .padding(h: 0, v: 11).fillWidth().background("#ffffff1c").border("#ffffff3d", 1).cornerRadius(999)
+            }.grow(1).onTap { emit("ask", data.t.askChat) }
+        }
+    }.padding(h: 14, v: 0)
+}
+
+component Final(w, still) {
+    VStack(spacing: 12) {
+        HStack(spacing: 10) {
+            Logo(size: 34, still: still)
+            VStack(spacing: 0, alignment: .leading) {
+                Text(data.head).font(size: 22, weight: .heavy, design: .rounded).color("#ffffff")
+                HStack(spacing: 5) {
+                    Text(data.t.recap).font(size: 15, weight: .bold, design: .rounded).color("#ffffff")
+                    Text(data.year).font(size: 15, weight: .heavy, design: .rounded).color("#7cc2ff")
+                }
+            }
+            Spacer()
+        }.padding(h: 16, v: 0)
+        Grid(rows: data.final, still: still).padding(h: 14, v: 0)
+        if !still { Buttons() }
+    }
+}
+
+component Page(k, w) {
+    ZStack {
+        if k == "sent" {
+            VStack(spacing: 18) {
+                Hero(top: data.t.sent, value: data.v.messages, bottom: data.t.messagesIn, w: w)
+                HStack(spacing: 8) {
+                    for x, i in slice(data.sentTiles, 0, 3) key i { Tile(value: x.v, label: x.l, sub: "", mark: "", still: false) }
+                }.padding(h: 14, v: 0)
+                    .keyframes(opacity: [0, 0, 1], y: [16, 16, 0], times: [0, 0.4, 1], duration: 1, curve: "easeOut")
+            }
+        } else if k == "split" {
+            Split(w: w)
+        } else if k == "people" {
+            Ranking(top: data.t.wrote, value: data.v.people, bottom: data.t.people, rows: data.topPeople, w: w)
+        } else if k == "groups" {
+            Ranking(top: data.t.groupsIn, value: data.v.groups, bottom: data.t.groups, rows: data.topGroups, w: w)
+        } else if k == "channels" {
+            Ranking(top: data.t.posted, value: data.v.posts, bottom: data.t.postsIn, rows: data.topChannels, w: w)
+        } else if k == "more" {
+            More(w: w)
+        } else {
+            Final(w: w, still: false)
+        }
+    }
+}
+
+component Recap(w, h) {
+    ZStack(alignment: .topLeading) {
+        Rect().gradient(colors: ["#060d1f", "#02040b"], angle: 90).frame(width: w, height: h)
+        Nebula(w: w, h: h)
+        Rect().gradient(colors: ["#02040b22", "#02040bb3"], angle: 90).frame(width: w, height: h)
+        Stars(w: w, h: h, n: 60, seed: 900)
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                for pg, i in slice(data.pages, 0, 7) key i {
+                    Rect().fill(i <= page ? "#fffffff2" : "#ffffff40").frame(height: 3).cornerRadius(1.5).grow(1).animation(0.3)
+                }
+            }.padding(h: 14, v: 11)
+            HStack(spacing: 7) {
+                Logo(size: 15, still: true)
+                Text("\(data.t.recap) \(data.year)").font(size: 13, weight: .bold, design: .rounded).color("#ffffff")
+                Spacer()
+            }.padding(h: 14, v: 0)
+            Spacer()
+            Page(k: key(), w: w).id("page-\(page)")
+            Spacer()
+        }.frame(width: w, height: h)
+    }.frame(width: w, height: h)
+}
+
+component Cover(w, h) {
+    let size = clamp((w - 56) / (0.6 * max(4, count(data.head))), 24, 44)
+    VStack(spacing: 0) {
+        Spacer().frame(height: 30)
+        Logo(size: 44, still: false)
+        Spacer().frame(height: 12)
+        Text(data.head).font(size: size, weight: .heavy, design: .rounded).color("#ffffff").textAlign(.center).lineBreak(.balance)
+            .keyframes(opacity: [0, 0, 1], y: [14, 14, 0], blur: [8, 8, 0], times: [0, 0.2, 1], duration: 0.8, curve: "easeOut")
+        HStack(spacing: 7) {
+            Text(data.t.recap).font(size: 22, weight: .bold, design: .rounded).color("#ffffff")
+            Text(data.year).font(size: 22, weight: .heavy, design: .rounded).color("#7cc2ff").shadow(color: "#3d8bff", radius: 10, opacity: 0.9, path: false)
+        }.keyframes(opacity: [0, 0, 1], y: [14, 14, 0], blur: [8, 8, 0], times: [0, 0.35, 1], duration: 0.9, curve: "easeOut")
+        Spacer().frame(height: 16)
+        HStack(spacing: 7) {
+            for c, i in slice(data.chips, 0, 4) key i {
+                HStack(spacing: 5) {
+                    Text(c.e).font(size: 13)
+                    Text(c.v).font(size: 14, weight: .heavy, design: .rounded).monospaced("digits").color("#ffffff")
+                }.padding(h: 11, v: 6).background("#ffffff14").border("#ffffff2e", 1).cornerRadius(999)
+                    .keyframes(opacity: [0, 0, 1], y: [8, 8, 0], times: [0, 0.4 + i * 0.1, 1], duration: 1, curve: "easeOut")
+            }
+        }
+        Spacer().frame(height: 18)
+        ZStack {
+            Rect().gradient(colors: ["#2a6dff", "#4fa8ff"], angle: 0).fillWidth().fillHeight()
+            Rect().gradient(type: "shimmer", colors: ["#ffffff00", "#ffffff47"], band: 80, duration: 2.8).fillWidth().fillHeight()
+            Text(data.t.open).font(size: 17, weight: .heavy, design: .rounded).color("#ffffff")
+        }.frame(width: 156, height: 46).cornerRadius(999).clip()
+            .keyframes(opacity: [0, 0, 1], y: [10, 10, 0], times: [0, 0.6, 1], duration: 1.1, curve: "easeOut")
+        Spacer()
+    }.frame(width: w, height: h)
+}
+
+// The dive: streaks of light flying at the camera, drawn on the GPU.
+component Dive(w, h) {
+    Scene3D(camera: .perspective(fov: 75, position: [0, 0, 8], target: [0, 0, -20])) {
+        Particles3D(count: 900, at: [0, 0, -45], area: [30, 20, 60], velocity: [[0, 0, 70], [0, 0, 130]],
+                    life: [0.6, 1.0], cycle: [0.6, 1.0], size: [0.08, 0.14], stretch: 0.09,
+                    color: ["#8fc8ff", "#ffffff"], glyphs: "●", lit: false, seed: 7)
+        Particles3D(count: 500, at: [0, 0, -45], area: [48, 30, 60], velocity: [[0, 0, 50], [0, 0, 100]],
+                    life: [0.7, 1.1], cycle: [0.7, 1.1], size: [0.07, 0.11], stretch: 0.07,
+                    color: ["#9b7bff", "#5fe3ff"], glyphs: "●", lit: false, seed: 9)
+    }.frame(width: w, height: h)
+}
+
+component Backdrop(w, h, stars) {
+    ZStack(alignment: .topLeading) {
+        Rect().gradient(colors: ["#0a1630", "#02040b"], angle: 90).frame(width: w, height: h)
+        Nebula(w: w, h: h)
+        Stars(w: w, h: h, n: stars, seed: 11)
+    }.frame(width: w, height: h)
+}
+
+// The shared picture for Stories: the cover's title, the year's number and the last page's tiles.
+component Story(w, h) {
+    let k = w / 400
+    ZStack(alignment: .topLeading) {
+        Backdrop(w: w, h: h, stars: 150)
+        Planet(w: w, h: h, still: true)
+        VStack(spacing: 0) {
+            Spacer().frame(height: h * 0.075)
+            Logo(size: 58 * k, still: true)
+            Spacer().frame(height: 14 * k)
+            Text(data.head).font(size: 40 * k, weight: .heavy, design: .rounded).color("#ffffff").textAlign(.center).lineBreak(.balance)
+            HStack(spacing: 6 * k) {
+                Text(data.t.recap).font(size: 21 * k, weight: .bold, design: .rounded).color("#ffffff")
+                Text(data.year).font(size: 21 * k, weight: .heavy, design: .rounded).color("#7cc2ff")
+            }
+            Spacer().frame(height: 30 * k)
+            Text(data.t.sent).font(size: 17 * k, weight: .bold, design: .rounded).color("#ffffff")
+            Odo(s: data.v.messages, size: 64 * k, still: true).shadow(color: "#3d8bff", radius: 20, opacity: 0.65, path: false)
+            Text(data.t.messagesIn).font(size: 17 * k, weight: .bold, design: .rounded).color("#ffffff").textAlign(.center)
+            Spacer().frame(height: 26 * k)
+            Grid(rows: data.story, still: true).padding(h: 14 * k, v: 0)
+            Spacer()
+        }.frame(width: w, height: h)
+    }.frame(width: w, height: h)
+}
+
+// The shared picture for a chat: the title and the year's number on the left, the tiles on the right.
+component Card(w, h) {
+    let k = w / 400
+    ZStack(alignment: .topLeading) {
+        Backdrop(w: w, h: h, stars: 80)
+        HStack(spacing: 10 * k) {
+            VStack(spacing: 2 * k, alignment: .leading) {
+                Logo(size: 26 * k, still: true)
+                Spacer().frame(height: 4 * k)
+                Text(data.head).font(size: 20 * k, weight: .heavy, design: .rounded).color("#ffffff").lineBreak(.balance)
+                HStack(spacing: 4 * k) {
+                    Text(data.t.recap).font(size: 12 * k, weight: .bold, design: .rounded).color("#ffffff")
+                    Text(data.year).font(size: 12 * k, weight: .heavy, design: .rounded).color("#7cc2ff")
+                }
+                Spacer()
+                Odo(s: data.v.messages, size: 30 * k, still: true).shadow(color: "#3d8bff", radius: 14, opacity: 0.65, path: false)
+                Text(data.t.messagesIn).font(size: 11 * k, weight: .bold, design: .rounded).color("#ffffff").lineBreak(.balance)
+            }.frame(width: w * 0.34, alignment: .leading)
+            Grid(rows: data.pairs, still: true).grow()
+        }.padding(h: 14 * k, v: 14 * k).frame(width: w, height: h)
+    }.frame(width: w, height: h)
+}
+
+ZStack(alignment: .topLeading) {
+    if poster == "story" {
+        Story(w: box.width, h: tall())
+    } else if poster == "card" {
+        Card(w: box.width, h: tall())
+    } else {
+        Rect().gradient(colors: ["#071022", "#02040b"], angle: 90).frame(width: box.width, height: 420)
+
+        if stage < 2 {
+            Stars(w: box.width, h: 420, n: 90, seed: 11)
+                .scale(stage == 0 ? 1 : 3.4).opacity(stage == 0 ? 1 : 0)
+                .animation(duration: stage == 0 ? 0.7 : 1.25, curve: stage == 0 ? "easeOut" : "easeIn")
+            Planet(w: box.width, h: 420, still: false)
+                .offset(x: 0, y: stage == 0 ? 0 : 240).scale(stage == 0 ? 1 : 1.2).opacity(stage == 0 ? 1 : 0)
+                .animation(duration: stage == 0 ? 0.8 : 1.0, curve: stage == 0 ? "easeOut" : "easeIn")
+        }
+
+        if stage == 1 {
+            Dive(w: box.width, h: 420)
+                .keyframes(opacity: [0, 1, 1], scale: [0.85, 1, 1.3], times: [0, 0.2, 1], duration: 1.6, curve: "easeIn")
+            Circle().fill("#3d8bff").frame(width: 120, height: 120).blur(34).offset(x: box.width / 2 - 60, y: 150).opacity(0)
+                .keyframes(opacity: [0, 0.7, 0.9], scale: [0.4, 1.6, 4], times: [0, 0.5, 1], duration: 1.6, curve: "easeIn")
+        }
+
+        if stage < 2 {
+            Cover(w: box.width, h: 420)
+                .scale(stage == 0 ? 1 : 1.8).opacity(stage == 0 ? 1 : 0).blur(stage == 0 ? 0 : 12)
+                .animation(duration: stage == 0 ? 0.6 : 0.45, curve: stage == 0 ? "easeOut" : "easeIn")
+        }
+
+        if stage == 2 { Recap(w: box.width, h: 420).transition(.fade) }
+
+        Circle().fill("#eaf6ff").frame(width: 160, height: 160).blur(40)
+            .offset(x: box.width / 2 - 80, y: 130)
+            .scale(stage == 0 ? 0.2 : (stage == 1 ? 6 : 9)).opacity(stage == 1 ? 1 : 0)
+            .animation(duration: stage == 1 ? 0.4 : 0.8, curve: stage == 1 ? "easeIn" : "easeOut", delay: stage == 1 ? 1.15 : 0)
+    }
+}
+.frame(height: tall()).fillWidth().clip().cornerRadius(16)
+.geometry($box)
+.onTap { go(x) }
+.id("recap")
