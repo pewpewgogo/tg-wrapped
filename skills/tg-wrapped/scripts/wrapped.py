@@ -751,7 +751,8 @@ PLURAL = {
            "groupw": ("group you wrote in", "groups you wrote in"), "botw": ("bot you messaged", "bots you messaged"),
            "postw": ("post in your channels", "posts in your channels"),
            "chatw": ("chat you wrote in", "chats you wrote in"), "madebot": ("bot you made", "bots you made"),
-           "app": ("mini app", "mini apps"), "set": ("sticker set", "sticker sets"), "time": ("time", "times")},
+           "app": ("mini app", "mini apps"), "set": ("sticker set", "sticker sets"), "time": ("time", "times"),
+           "spentstar": ("Star spent", "Stars spent")},
     "ru": {"day": ("день", "дня", "дней"), "chat_in": ("чате", "чатах", "чатах"), "chat": ("чат", "чата", "чатов"),
            "voice": ("голосовое", "голосовых", "голосовых"), "sticker": ("стикер", "стикера", "стикеров"),
            "message": ("сообщение", "сообщения", "сообщений"), "call": ("звонок", "звонка", "звонков"),
@@ -773,7 +774,8 @@ PLURAL = {
            "chatw": ("чат, где вы писали", "чата, где вы писали", "чатов, где вы писали"),
            "madebot": ("бот создан", "бота создано", "ботов создано"),
            "app": ("мини-приложение", "мини-приложения", "мини-приложений"),
-           "set": ("набор стикеров", "набора стикеров", "наборов стикеров"), "time": ("раз", "раза", "раз")},
+           "set": ("набор стикеров", "набора стикеров", "наборов стикеров"), "time": ("раз", "раза", "раз"),
+           "spentstar": ("звезда потрачена", "звезды потрачено", "звёзд потрачено")},
 }
 
 TEXT = {
@@ -3104,8 +3106,9 @@ RECAP = {
            "story": "Stories", "chat": "Send to a chat", "askStory": "Post my Telegram Recap to Stories",
            "askChat": "Send my Telegram Recap to a chat", "views": "views in your channels",
            "stars": "Stars on balance", "gifts": "gifts received", "worth": "worth {n} Stars", "since": "since {d}",
-           "bot": "favorite bot", "nick": "collectible username", "ton": "bought for {n} TON",
-           "contacts": "contacts", "strangers": "people outside contacts you wrote to",
+           "bot": "favorite bot", "contacts": "contacts", "allOn": "all {what}",
+           "spentOn": {"gift": "on gifts", "reaction": "on reactions", "subscription": "on subscriptions",
+                       "message": "on messages", "payment": "on purchases"}, "strangers": "people outside contacts you wrote to",
            "packsTop": "Your stickers and emoji were used", "new": "{n} new in {year}",
            "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]},
     "ru": {"recap": "Итоги Telegram", "recap_ever": "Итоги Telegram за всё время", "ever": "Всё время", "your": "Мои",
@@ -3116,7 +3119,9 @@ RECAP = {
            "story": "В сторис", "chat": "Отправить в чат", "askStory": "Опубликуй мои итоги в сторис",
            "askChat": "Отправь мои итоги в чат", "views": "просмотры в каналах", "stars": "звёзды на балансе",
            "gifts": "полученные подарки", "worth": "на {n} звёзд", "since": "с {d}", "bot": "любимый бот",
-           "nick": "коллекционный ник", "ton": "куплен за {n} TON", "contacts": "контакты",
+           "contacts": "контакты", "allOn": "всё {what}",
+           "spentOn": {"gift": "на подарки", "reaction": "на реакции", "subscription": "на подписки",
+                       "message": "на сообщения", "payment": "на покупки"},
            "strangers": "не из контактов, кому вы писали", "packsTop": "Ваши стикеры и эмодзи отправили",
            "new": "{n} новых за {year}", "sep": "\u202f",
            "months": ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]},
@@ -3326,10 +3331,35 @@ def _packs(c, year):
     return out
 
 
+SPENT_ON = (("gift", "gift"), ("reaction", "reaction"), ("subscri", "subscription"), ("message", "message"),
+            ("payment", "payment"), ("purchase", "payment"), ("media", "payment"), ("bot", "payment"))
+
+
+def _spent(ask, year):
+    """The Stars the user spent in the year (or ever): the outgoing transactions of stars_history, a page of
+    100 at a time, by what they went on (SPENT_ON; the rest is "other"). A withdrawal is not spending. None if
+    Telegram did not answer."""
+    stars, kinds, offset = 0, collections.Counter(), 0
+    dates = {"from_date": f"{year}-01-01", "until_date": f"{year}-12-31"} if year else {}
+    for _ in range(30):
+        page = ask("stars_history", direction="outgoing", limit=100, offset=offset, **dates)
+        if page is None:
+            return {"stars": stars, "kinds": dict(kinds)} if stars else None
+        for x in _records(page, "transactions", "items"):
+            kind, amount = str(_get(x, "kind", "type") or "").lower(), _int(_get(x, "amount", "stars")) or 0
+            if amount < 0 and "withdraw" not in kind:
+                stars += -amount
+                kinds[next((name for word, name in SPENT_ON if word in kind), "other")] += -amount
+        offset = _get(page, "next_offset") if isinstance(page, dict) else None
+        if not offset or not _get(page, "more"):
+            break
+    return {"stars": stars, "kinds": dict(kinds)}
+
+
 def _more(root, me, f, year, w, t):
-    """The tiles of the recap's "And also" page: the own channels' views this year, Stars, profile gifts, the
-    favourite bot, a collectible username, the contacts. One call each, kept a day in .collect; what a tool
-    does not answer is left out."""
+    """The tiles of the recap's "And also" page: the own channels' views this year, the Stars spent and on
+    balance, profile gifts, the favourite bot, the contacts. One call each (the Stars spent: a page per 100),
+    kept a day in .collect; what a tool does not answer is left out."""
     path = root / ".collect" / f"extras-{year or 'all'}.json"
     raw = _load(path, hours=24)
 
@@ -3343,13 +3373,16 @@ def _more(root, me, f, year, w, t):
         ids = {r.get("title"): k for k, r in done.items() if r.get("kind") == "channel"}
         own = [ids[c["title"]] for c in f.get("own_channels") or [] if c.get("mine") and c.get("title") in ids][:3]
         contacts, total = _contacts(ask)
-        raw = {"stars": ask("stars_balance"), "gifts": ask("profile_gifts", limit=50),
-               "nick": me.get("username") and ask("collectible_info", username="@" + me["username"]),
+        raw = {"stars": ask("stars_balance"), "gifts": ask("profile_gifts", limit=50), "spent": _spent(ask, year),
                "views": [ask("audience_stats", chat=int(k) if k.lstrip("-").isdigit() else k, graphs=["views"],
                              from_date=f"{year}-01-01") for k in own] if year else [],
                "contacts": {"total": total or len(contacts), "ids": [str(_get(c, "id", "chat_id")) for c in contacts]}}
         if raw["stars"] is not None or raw["gifts"] is not None:      # Telegram answered: keep it for the posters
             path.parent.mkdir(parents=True, exist_ok=True)
+            _keep(path, raw)
+    elif "spent" not in raw:                             # kept before the Stars spent were asked
+        raw["spent"] = _spent(ask, year)
+        if raw["spent"] is not None:
             _keep(path, raw)
     out = []
 
@@ -3379,13 +3412,15 @@ def _more(root, me, f, year, w, t):
     worth = sum(_number(g, "stars", "stars_value", "value", "star_count") or 0 for g in gifts)
     if count:
         tile(w.num(count), t["gifts"], "gift.fill", "#ff4f8b", t["worth"].format(n=w.num(worth)) * bool(worth))
+    spent = raw.get("spent") or {}
+    if spent.get("stars"):
+        on, most = max((spent.get("kinds") or {}).items(), key=lambda kv: kv[1], default=("", 0))
+        what = t["spentOn"].get(on, "")
+        tile(w.num(spent["stars"]), w.plural("spentstar", spent["stars"]), "cart.fill", "#ff9f0a",
+             (t["allOn"].format(what=what) if most >= spent["stars"] else f"{w.num(most)} {what}") if what else "")
     stars = _number(raw.get("stars"), "balance", "stars", "amount")
     if stars:
         tile(w.num(stars), t["stars"], "star.fill", "#ffb300")
-    ton = next((_int(v.get("amount")) for k, v in _walk(raw.get("nick"))
-                if isinstance(v, dict) and str(v.get("currency")).upper() == "TON"), None)
-    if ton:
-        tile("@" + me["username"], t["nick"], "at", "#00b8f0", t["ton"].format(n=w.num(ton)))
     bot = (f.get("top_bots") or [{}])[0]
     if bot.get("mine"):
         tile(bot.get("title") or "?", t["bot"], "heart.fill", "#ff5a5f",
@@ -3471,7 +3506,7 @@ def widget(argv):
         "topSets": [{"name": r["name"], "n": r[k], "v": num(r[k])} for r in sets],
         "more": more, "final": final[:6], "story": rest[:6],
         "pairs": [dict(x, l=short.get(x["i"], x["l"])) for x in rest[:4]],      # the card is small: one word each
-        "t": dict({x: v for x, v in t.items() if x != "months"}, recap=t["recap"] if a.year else t["recap_ever"],
+        "t": dict({x: v for x, v in t.items() if x not in ("months", "spentOn")}, recap=t["recap"] if a.year else t["recap_ever"],
                   messagesIn=f'{plural("message", n)} {t["in"].format(year=a.year) if a.year else t["in_ever"]}',
                   people=plural("person_to", chats["person"]), groups=plural("group_in", chats["group"]),
                   postsIn=f'{plural("post", posts)} {t["postsIn"]}',

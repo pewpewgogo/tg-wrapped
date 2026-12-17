@@ -915,8 +915,7 @@ class Recap(Base):
                "own_channels": [{"title": "Alex Ships", "mine": 40}], "top_bots": [{"title": "Weather Bot", "mine": 50}]}
     EXTRAS = {"stars": {"stars": 0},
               "gifts": {"gifts": [{"stars": 100}, {"stars": 25}, {"title": "Cake"}], "total": 5},
-              "nick": {"username": "alex", "crypto_price": {"amount": 250, "currency": "TON"},
-                       "price": {"amount": 900, "currency": "USD"}},
+              "spent": {"stars": 265, "kinds": {"gift": 250, "reaction": 15}},
               "views": [{"graphs": {"views": {"from": "2026-09-16", "to": "2026-12-16", "series": [
                   {"name": "Views", "total": 1200}, {"name": "Shares", "total": 30}]}}}],
               "contacts": {"total": 3, "ids": ["1", "2"]}}
@@ -939,9 +938,42 @@ class Recap(Base):
         self.assertEqual([(m["i"], m["v"], m["s"]) for m in more], [
             ("eye.fill", "1,200", "since 16 Sep"),     # the views series, not the shares; Telegram keeps months, not the year
             ("gift.fill", "5", "worth 125 Stars"),     # no Stars on the balance: no tile
-            ("at", "@alex", "bought for 250 TON"),     # the price in TON, not in dollars
+            ("cart.fill", "265", "250 on gifts"),      # the Stars spent, and on what the most
             ("heart.fill", "Weather Bot", "50 messages"),
             ("person.crop.circle.fill", "3", "")])    # two of three contacts known: no tile of strangers
+
+    def test_the_stars_spent_are_the_outgoing_ones_page_by_page(self):
+        pages = {0: {"transactions": [{"amount": -250, "kind": "gift"}, {"amount": -15, "kind": "paid reaction"},
+                                      {"amount": 40, "kind": "refund"}], "more": True, "next_offset": 100},
+                 100: {"transactions": [{"amount": -5000, "kind": "withdrawal"}, {"amount": -100, "kind": "paid message"},
+                                        {"amount": -35, "kind": "premium"}], "more": False}}
+        asked = []
+
+        def ask(tool, **arguments):
+            asked.append(arguments)
+            return pages[arguments["offset"]]
+        self.assertEqual(wrapped._spent(ask, 2026), {"stars": 400, "kinds": {"gift": 250, "reaction": 15, "message": 100,
+                                                                           "other": 35}})
+        self.assertEqual(asked[0], {"direction": "outgoing", "limit": 100, "offset": 0,
+                                    "from_date": "2026-01-01", "until_date": "2026-12-31"})
+        self.assertEqual(wrapped._spent(lambda tool, **a: None, 2026), None)      # no answer: no tile, ask again
+        words = wrapped.Words("ru")
+        self.assertEqual(words.plural("spentstar", 400), "звёзд потрачено")
+        self.assertEqual(words.plural("spentstar", 2), "звезды потрачено")
+
+    def test_a_day_s_extras_kept_before_the_stars_spent_ask_for_them_once(self):
+        from unittest import mock
+        root = self.home()
+        old = {k: v for k, v in self.EXTRAS.items() if k != "spent"}
+        (root / ".collect" / "extras-2026.json").write_text(json.dumps(old), encoding="utf-8")
+        answer = {"transactions": [{"amount": -30, "kind": "subscription"}], "more": False}
+        with mock.patch.object(wrapped, "harness", return_value=answer) as asked:
+            more = wrapped._more(root, {"username": "alex"}, self.SUMMARY, 2026, wrapped.Words("ru"), wrapped.RECAP["ru"])
+            again = wrapped._more(root, {"username": "alex"}, self.SUMMARY, 2026, wrapped.Words("ru"), wrapped.RECAP["ru"])
+        self.assertEqual(asked.call_count, 1)                                     # then it comes from the day's cache
+        self.assertEqual(next((m["v"], m["l"], m["s"]) for m in more if m["i"] == "cart.fill"),
+                         ("30", "звёзд потрачено", "всё на подписки"))
+        self.assertEqual(more, again)
 
     def test_a_long_dash_from_the_chat_is_two_hyphens(self):
         import contextlib
