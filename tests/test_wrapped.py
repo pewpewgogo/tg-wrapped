@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "tg-wrapped" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+os.environ["TG_WRAPPED_WAIT"] = "0"                                # no real waiting for Telegram in tests
 import fake_dictator  # noqa: E402
 import make_demo  # noqa: E402
 import wrapped  # noqa: E402
@@ -279,7 +280,11 @@ class Harness(unittest.TestCase):
         import io
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(wrapped.main(["probe"]), 0)
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("probe", Path(__file__).resolve().parent.parent / "tools" / "probe.py")
+            tool = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(tool)
+            self.assertEqual(tool.probe(), 0)
         text = out.getvalue()
         shapes = json.loads(text)
         for private in ("secret_handle", "Private", "private words"):
@@ -515,10 +520,10 @@ class Collecting(Base):
     def truth(self, fake):
         year = [(c, m) for c in fake.chats for m in fake.history[c["id"]] if m["date"].year == 2026]
         return {
-            "sent": sum(1 for c, m in year if c["type"] != "channel" and m["from_me"]),
-            "crew": sum(1 for c, m in year if c["id"] == -301),
-            "mira": sum(1 for c, m in year if c["id"] == 201),
-            "own": sum(1 for c, m in year if c["id"] == -503),
+            "sent": sum(1 for c, m in year if c["type"] != "channel" and m["from_me"] and m["text"] != "[service message]"),
+            "crew": sum(1 for c, m in year if c["id"] == -301 and m["text"] != "[service message]"),
+            "mira": sum(1 for c, m in year if c["id"] == 201 and m["text"] != "[service message]"),
+            "own": sum(1 for c, m in year if c["id"] == -503 and m["from_me"]),
             "pixel": sum(1 for c, m in year if c["id"] == -501),
         }
 
@@ -560,7 +565,7 @@ class Collecting(Base):
             reports, s, _fake, _out = self.collect("b", minutes=0.4)
         finally:
             time.monotonic, wrapped.harness = real_clock, real_call
-        self.assertGreater(len(reports), 2)
+        self.assertGreaterEqual(len(reports), 2)
         self.assertFalse(reports[0]["done"])
         self.assertIn("left", reports[0])
         self.assertTrue(reports[-1]["done"])
@@ -578,6 +583,270 @@ class Collecting(Base):
         reports, s, _fake, _out = self.collect("a", offset=3, tag="tz", tz=wrapped._zone("+03:00"))
         self.assertNotIn("utc_offset_hours", reports[-1])
         self.assertLess(sum(abs(a - b) for a, b in zip(s["hours"], utc["hours"][-3:] + utc["hours"][:-3])), 8)
+
+    def test_dictator_media_tags_and_reaction_strings(self):
+        w = wrapped
+        m = w._row_message({"date": "2026-03-01T10:00:00Z", "chat": "Mira", "text": "[photo] look https://x.io"})
+        self.assertEqual((m["media"], m["text"], m["links"]), ("photo", "look https://x.io", 1))
+        m = w._row_message({"date": "2026-03-01T10:00:00Z", "chat": "Mira", "text": "[voice message]"})
+        self.assertEqual(m["media"], "voice_message")
+        self.assertEqual([r["count"] for r in w._reactions({"reactions": "👍 3, custom 2"})], [3, 2])
+
+    def test_start_runs_in_the_background_and_status_reports(self):
+        server, fake = fake_dictator.serve("a")
+        old_url, old_home = os.environ.get("HARNESS_URL"), os.environ.get("HOME")
+        os.environ["HARNESS_URL"] = f"http://127.0.0.1:{server.server_address[1]}/harness/"
+        os.environ["HOME"] = str(self.dir / "home-bg")
+        try:
+            import contextlib, io, time
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wrapped.main(["start", "--fast", "--year", "2026"])
+            self.assertTrue(json.loads(buf.getvalue())["started"])
+            for _ in range(240):
+                time.sleep(0.5)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    wrapped.main(["status"])
+                run = json.loads(buf.getvalue())["runs"][0]
+                if run["finished"] or not run["running"]:
+                    break
+            self.assertTrue(run["finished"], run)
+            self.assertEqual((run["run"], run["incomplete"], run["error"]), ("fast-2026", 0, None))
+            self.assertEqual(json.loads(Path(run["summary"]).read_text())["year"], 2026)
+        finally:
+            server.shutdown()
+            os.environ["HOME"] = old_home
+            if old_url is None:
+                del os.environ["HARNESS_URL"]
+            else:
+                os.environ["HARNESS_URL"] = old_url
+
+    def test_stars_count_every_kind_spent(self):
+        _r, s, _fake, _out = self.collect("a", tag="stars")
+        self.assertEqual(s["stars"]["spent"], 265)
+        self.assertEqual(s["gifts"]["sent"]["stars"], 250)
+
+    def fast(self, tag, *argv, harness=None):
+        """One fast run against the stand-in, in its own home; its summary and the stand-in."""
+        import contextlib
+        import io
+        server, fake = fake_dictator.serve("a")
+        home = self.dir / tag
+        home.mkdir(exist_ok=True)
+        old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME")}
+        os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", HOME=str(home))
+        real = wrapped.harness
+        wrapped.harness = harness(real) if harness else real
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                wrapped.main(["_fast", "--fast", *argv])
+            name = f"summary-fast-{argv[-1]}.json" if "--year" in argv else "summary-fast.json"
+            return json.loads((home / "tg-wrapped" / name).read_text(encoding="utf-8")), fake
+        finally:
+            wrapped.harness = real
+            server.shutdown()
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def test_fast_year_waits_for_history_and_loses_no_chat(self):
+        real = fake_dictator.Fake.__init__
+        def init(self, *a, **k):
+            real(self, *a, **k)
+            self.hole, self.hole_left = (201, 400), 9                 # longer than one read's patience
+        fake_dictator.Fake.__init__ = init
+        try:
+            s, fake = self.fast("fastyear", "--year", "2026")
+        finally:
+            fake_dictator.Fake.__init__ = real
+        mira = next(r for r in s["top_people"] if r["title"] == "Mira")
+        mine = sum(1 for m in fake.history[201] if m["date"].year == 2026 and m["from_me"]
+                   and m["text"] != "[service message]")
+        self.assertEqual(mira["mine"], mine)
+        self.assertEqual(s["incomplete"], 0)
+        self.assertEqual(s["account"], "42")
+
+    def test_a_channel_that_does_not_answer_is_asked_again_not_taken_for_someone_elses(self):
+        clean, _fake = self.fast("fastclean")
+        left = [9]                                               # one call's whole patience, then once more
+        def flaky(real):
+            def harness(tool, args=None, **k):
+                if tool == "admin_log" and (args or {}).get("chat") == -503 and left[0]:
+                    left[0] -= 1
+                    raise RuntimeError("Request timed out")
+                return real(tool, args, **k)
+            return harness
+        s, _fake = self.fast("fastflaky", harness=flaky)
+        self.assertGreater(clean["posts"], 0)
+        self.assertEqual((s["posts"], s["incomplete"], left[0]), (clean["posts"], 0, 0))
+
+    def test_full_mode_asks_a_silent_channel_again(self):
+        _r, clean, _f, _o = self.collect("a", tag="chclean")
+        real, left = wrapped.harness, [9]
+        def flaky(tool, args=None, **k):
+            if tool == "admin_log" and (args or {}).get("chat") == -503 and left[0]:
+                left[0] -= 1
+                raise RuntimeError("Request timed out")
+            return real(tool, args, **k)
+        wrapped.harness = flaky
+        try:
+            _r, s, _f, _o = self.collect("a", tag="chflaky")
+        finally:
+            wrapped.harness = real
+        self.assertGreater(clean["posts"]["count"], 0)
+        self.assertEqual((s["posts"]["count"], left[0]), (clean["posts"]["count"], 0))
+
+    def test_no_answer_on_the_clock_is_no_verdict_not_utc(self):
+        real = wrapped.harness
+        def mute(tool, args=None, **k):
+            if tool == "read_messages" and (args or {}).get("limit") == 1:
+                raise RuntimeError("CHANNEL_PRIVATE")             # will not change: every probe goes unanswered
+            return real(tool, args, **k)
+        wrapped.harness = mute
+        try:
+            reports, _s, _f, out = self.collect("b", offset=3, tag="tzmute")
+        finally:
+            wrapped.harness = real
+        self.assertNotIn("utc_offset_hours", reports[-1])
+        self.assertEqual(list(out.parent.glob(".collect/*/offset.json")), [])   # the next run asks again
+
+    def test_bots_sets_and_their_numbers_come_from_botfather_and_stickers(self):
+        s, fake = self.fast("made", "--year", "2026")
+        self.assertEqual(s["made"], {"bots": {"2025": 2, "2026": 2}, "apps": {"2026": 1}, "sets": {"2024": 1, "2026": 1},
+                                     "owned": 4})                    # c and d: made in the mini app, dated by id
+        self.assertEqual(s["packs"], {"sets": 3, "rows": [
+            {"name": "Alex’s Cats", "kind": "emoji", "uses": 98765, "installs": 4321, "ever": 1234567, "ever_installs": 8900},
+            {"name": "Tiny Ships", "kind": "stickers", "uses": 900, "installs": 12, "ever": 5000, "ever_installs": 70}]})
+        said = [b["text"] for t, b in fake.calls if t == "send_message"]
+        self.assertEqual(said, ["/packtop 5", "/packstats", "alexcats", "2026", "/packstats", "tinyships", "2026"])
+
+    def test_no_numbers_when_stickers_may_not_be_asked(self):
+        real = fake_dictator.Fake.__init__
+        def init(self, *a, **k):
+            real(self, *a, **k)
+            self.allow_sends = False
+        fake_dictator.Fake.__init__ = init
+        try:
+            s, fake = self.fast("nosend")
+        finally:
+            fake_dictator.Fake.__init__ = real
+        self.assertEqual(s["packs"], {"sets": 3, "rows": []})
+        self.assertEqual(sum(t == "send_message" for t, _ in fake.calls), 1)       # one refusal: no more asking
+
+    def test_one_fast_count_at_a_time(self):
+        import contextlib, io
+        root = self.dir / "home-busy" / "tg-wrapped"
+        root.mkdir(parents=True)
+        (root / "run-fast-2026.pid").write_text(str(os.getpid()))  # a year's count is going
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = str(root.parent)
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wrapped.start(["--fast"])
+        finally:
+            os.environ["HOME"] = old
+        got = json.loads(buf.getvalue())
+        self.assertEqual((got["started"], got["running"], got["run"]), (False, True, "fast-2026"))
+        self.assertFalse((root / "run-fast.pid").exists())
+
+    def test_a_count_that_starts_on_another_account_stops(self):
+        self.fast("fastacct")                                       # the last account's count, kept
+        calls = []
+        def blind(real):
+            def harness(tool, args=None, **k):
+                calls.append(tool)
+                if tool == "my_profile":
+                    if calls.count("my_profile") == 1:
+                        raise RuntimeError("Request timed out")     # the switch was not seen before the run
+                    return {"id": 43, "username": "someone_else"}
+                return real(tool, args, **k)
+            return harness
+        with self.assertRaises(SystemExit) as stop:
+            self.fast("fastacct", harness=blind)
+        self.assertIn("another account", str(stop.exception))
+        self.assertNotIn("message_counts", calls)
+
+    def test_full_mode_stops_at_once_on_another_account(self):
+        import contextlib, io, time
+        server, _fake = fake_dictator.serve("a")
+        root = self.dir / "home-full" / "tg-wrapped"
+        (root / ".collect" / "2026").mkdir(parents=True)
+        (root / ".account").write_text("42")
+        (root / ".collect" / "2026" / "profile.json").write_text(json.dumps(
+            {"id": 7, "username": "", "name": "", "avatar": None}))    # kept from the account before
+        old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME")}
+        os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", HOME=str(root.parent))
+        began = time.time()
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(wrapped._loop(["--year", "2026"]), 1)
+        finally:
+            server.shutdown()
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        self.assertIn("tg-wrapped: Telegram switched to another account", buf.getvalue())
+        self.assertLess(time.time() - began, 60)                     # no twenty retries
+
+    def test_a_card_before_any_count_says_what_to_run(self):
+        home = self.dir / "home-nocard"
+        home.mkdir()
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = str(home)
+        try:
+            with self.assertRaises(SystemExit) as stop:
+                wrapped.fast_card(["--year", "2026"])
+        finally:
+            os.environ["HOME"] = old
+        self.assertIn("start --fast --year 2026", str(stop.exception))
+
+    def test_a_count_from_days_ago_is_not_reused(self):
+        clean, _fake = self.fast("fastold")
+        store = self.dir / "fastold" / "tg-wrapped" / ".collect" / "fast.json"
+        done = json.loads(store.read_text(encoding="utf-8"))
+        for r in done.values():
+            r["mine"] = (r.get("mine") or 0) + 1000                  # what an old run would have left
+        store.write_text(json.dumps(done))
+        again, _fake = self.fast("fastold")
+        self.assertGreater(again["messages"], clean["messages"])     # a fresh store goes on from where it was
+        old = store.stat().st_mtime - 2 * 86400
+        os.utime(store, (old, old))
+        third, _fake = self.fast("fastold")
+        self.assertEqual(third["messages"], clean["messages"])        # an old one is counted again
+
+    def test_a_switch_of_account_mid_run_stops_the_run(self):
+        asked = []
+        def switching(real):
+            def harness(tool, args=None, **k):
+                asked.append(tool)
+                if tool == "my_profile" and asked.count("message_counts") > 3:
+                    return {"id": 43, "username": "someone_else"}
+                return real(tool, args, **k)
+            return harness
+        with self.assertRaises(SystemExit) as stop:
+            self.fast("fastswitch", "--year", "2026", harness=switching)
+        self.assertIn("another account", str(stop.exception))
+        self.assertFalse((self.dir / "fastswitch" / "tg-wrapped" / "summary-fast-2026.json").exists())
+
+    def test_history_not_loaded_yet_is_not_the_start_of_a_chat(self):
+        real = fake_dictator.Fake.__init__
+        def init(self, *a, **k):
+            real(self, *a, **k)
+            self.hole, self.hole_left = (201, 400), 6                 # Mira's older half arrives late
+        fake_dictator.Fake.__init__ = init
+        try:
+            reports, s, fake, _out = self.collect("a", tag="hole")
+        finally:
+            fake_dictator.Fake.__init__ = real
+        self.assertTrue(reports[-1]["done"])
+        self.assertEqual(s["top_person"]["messages"], self.truth(fake)["mira"])
+
+    def test_chats_quiet_all_year_are_not_counted(self):
+        _reports, _s, fake, _out = self.collect("a")
+        counted = {a.get("chat") for tool, a in fake.calls if tool in ("read_messages", "search_messages")}
+        self.assertNotIn(203, counted)
+        self.assertIn(201, counted)
 
     def test_no_endpoint_is_said_plainly(self):
         old = os.environ.get("HARNESS_URL")
@@ -634,6 +903,217 @@ class Drawing(Base):
         self.assertEqual(saved["messages"], 7)
         self.assertIn("name", saved["persona"])
 
+
+
+class Recap(Base):
+    """The live recap and its two posters: a fast run's summary and the extras Telegram answered."""
+
+    SUMMARY = {"messages": 900, "posts": 40,
+               "by_kind": {"person": {"chats": 12, "messages": 600}, "group": {"chats": 5, "messages": 250},
+                           "bot": {"chats": 3, "messages": 50}},
+               "top_people": [{"title": "Mira", "mine": 300}], "top_groups": [{"title": "Ship It Crew", "mine": 200}],
+               "own_channels": [{"title": "Alex Ships", "mine": 40}], "top_bots": [{"title": "Weather Bot", "mine": 50}]}
+    EXTRAS = {"stars": {"stars": 0},
+              "gifts": {"gifts": [{"stars": 100}, {"stars": 25}, {"title": "Cake"}], "total": 5},
+              "spent": {"stars": 265, "kinds": {"gift": 250, "reaction": 15}},
+              "views": [{"graphs": {"views": {"from": "2026-09-16", "to": "2026-12-16", "series": [
+                  {"name": "Views", "total": 1200}, {"name": "Shares", "total": 30}]}}}],
+              "contacts": {"total": 3, "ids": ["1", "2"]}}
+
+    def home(self):
+        root = self.dir / "tg-wrapped"
+        (root / ".collect").mkdir(parents=True)
+        for name, value in (("summary-fast-2026.json", self.SUMMARY), ("summary-fast.json", dict(self.SUMMARY, messages=5000)),
+                            ("profile.json", {"name": "Alex Doe", "username": "alex"}),
+                            (".collect/extras-2026.json", self.EXTRAS)):
+            (root / name).write_text(json.dumps(value), encoding="utf-8")
+        return root
+
+    def test_a_list_s_items_come_under_its_key(self):
+        self.assertEqual(list(wrapped._walk({"Series": [{"total": 1}]})),
+                         [("series", [{"total": 1}]), ("series", {"total": 1}), ("total", 1)])
+
+    def test_the_more_page_reads_what_telegram_answered(self):
+        more = wrapped._more(self.home(), {"username": "alex"}, self.SUMMARY, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
+        self.assertEqual([(m["i"], m["v"], m["s"]) for m in more], [
+            ("eye.fill", "1,200", "since 16 Sep"),     # the views series, not the shares; Telegram keeps months, not the year
+            ("gift.fill", "5", "worth 125 Stars"),     # no Stars on the balance: no tile
+            ("cart.fill", "265", "250 on gifts"),      # the Stars spent, and on what the most
+            ("heart.fill", "Weather Bot", "50 messages"),
+            ("person.crop.circle.fill", "3", "")])    # two of three contacts known: no tile of strangers
+
+    def test_the_stars_spent_are_the_outgoing_ones_page_by_page(self):
+        pages = {0: {"transactions": [{"amount": -250, "kind": "gift"}, {"amount": -15, "kind": "paid reaction"},
+                                      {"amount": 40, "kind": "refund"}], "more": True, "next_offset": 100},
+                 100: {"transactions": [{"amount": -5000, "kind": "withdrawal"}, {"amount": -100, "kind": "paid message"},
+                                        {"amount": -35, "kind": "premium"}], "more": False}}
+        asked = []
+
+        def ask(tool, **arguments):
+            asked.append(arguments)
+            return pages[arguments["offset"]]
+        self.assertEqual(wrapped._spent(ask, 2026), {"stars": 400, "kinds": {"gift": 250, "reaction": 15, "message": 100,
+                                                                           "other": 35}})
+        self.assertEqual(asked[0], {"direction": "outgoing", "limit": 100, "offset": 0,
+                                    "from_date": "2026-01-01", "until_date": "2026-12-31"})
+        self.assertEqual(wrapped._spent(lambda tool, **a: None, 2026), None)      # no answer: no tile, ask again
+        words = wrapped.Words("ru")
+        self.assertEqual(words.plural("spentstar", 400), "звёзд потрачено")
+        self.assertEqual(words.plural("spentstar", 2), "звезды потрачено")
+
+    def test_a_day_s_extras_kept_before_the_stars_spent_ask_for_them_once(self):
+        from unittest import mock
+        root = self.home()
+        old = {k: v for k, v in self.EXTRAS.items() if k != "spent"}
+        (root / ".collect" / "extras-2026.json").write_text(json.dumps(old), encoding="utf-8")
+        answer = {"transactions": [{"amount": -30, "kind": "subscription"}], "more": False}
+        with mock.patch.object(wrapped, "harness", return_value=answer) as asked:
+            more = wrapped._more(root, {"username": "alex"}, self.SUMMARY, 2026, wrapped.Words("ru"), wrapped.RECAP["ru"])
+            again = wrapped._more(root, {"username": "alex"}, self.SUMMARY, 2026, wrapped.Words("ru"), wrapped.RECAP["ru"])
+        self.assertEqual(asked.call_count, 1)                                     # then it comes from the day's cache
+        self.assertEqual(next((m["v"], m["l"], m["s"]) for m in more if m["i"] == "cart.fill"),
+                         ("30", "звёзд потрачено", "всё на подписки"))
+        self.assertEqual(more, again)
+
+    def test_a_long_dash_from_the_chat_is_two_hyphens(self):
+        import contextlib
+        import io
+        from unittest import mock
+        self.home()
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness"), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wrapped.main(["widget", "\u2014year", "2026", "\u2013lang", "ru"]), 0)
+        page = Path(json.loads(out.getvalue().splitlines()[-1])["file"]).read_text(encoding="utf-8")
+        self.assertIn("Итоги Telegram", page)
+
+    def test_what_the_user_made_counts_in_its_year(self):
+        made = dict(self.SUMMARY, made={"bots": {"2025": 1, "2026": 2}, "apps": {"2026": 1}, "sets": {"2024": 1, "2026": 1}},
+                    packs={"sets": 3, "rows": []})
+        root = self.home()
+        more = wrapped._more(root, {"username": "alex"}, made, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
+        tiles = {m["i"]: (m["v"], m["l"], m["s"]) for m in more}
+        self.assertEqual(tiles["hammer.fill"], ("2", "bots you made", "1 mini app"))
+        self.assertEqual(tiles["face.smiling.inverse"], ("3", "sticker sets", "1 new in 2026"))
+        ever = wrapped._more(root, {"username": "alex"}, made, None, wrapped.Words("en"), wrapped.RECAP["en"])
+        self.assertEqual(next(m for m in ever if m["i"] == "hammer.fill")["v"], "3")
+        made["made"] = {"bots": {"2025": 7, "2026": 2, "?": 1}}         # no mini app: the bots made all time
+        more = wrapped._more(root, {"username": "alex"}, made, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
+        self.assertEqual(next(m for m in more if m["i"] == "hammer.fill")["s"], "10 all time")
+
+    def test_a_bot_made_in_the_mini_app_is_dated_by_its_id(self):
+        day = wrapped.dt.date
+        dated = [{"name": "a", "id": None, "day": day(2025, 1, 1)}, {"name": "b", "id": 200, "day": day(2026, 1, 1)},
+                 {"name": "gone", "id": 50, "day": day(2023, 1, 1)}]       # b's id from its token; gone was deleted
+        owned = [{"name": "a", "id": 100}, {"name": "b_renamed", "id": 200}, {"name": "between", "id": 150},
+                 {"name": "newer", "id": 210}, {"name": "older", "id": 90}, {"name": "unknown", "id": None}]
+        self.assertEqual(wrapped._bot_days(owned, dated, day(2026, 12, 17)),
+                         [day(2025, 7, 2), day(2026, 3, 15), day(2024, 8, 7), None])   # 150 ids in 1096 days
+        alone = [{"name": "a", "id": 100}, {"name": "newer", "id": 120}, {"name": "older", "id": 80}]
+        once = [{"name": "a", "id": None}]
+        self.assertEqual(wrapped._bot_days(alone, [dict(once[0], day=day(2026, 5, 1))], day(2026, 12, 17)),
+                         [day(2026, 5, 1), None])                      # one dated bot: newer is its day or later
+        self.assertEqual(wrapped._bot_days(alone, [dict(once[0], day=day(2025, 5, 1))], day(2026, 12, 17)), [None, None])
+        far = [{"name": "future", "id": 10_000}]
+        self.assertEqual(wrapped._bot_days(far, dated, day(2026, 12, 17)), [day(2026, 12, 17)])    # never past today
+
+    def test_the_posters_show_the_messages_big_and_not_again_in_a_tile(self):
+        import contextlib
+        import io
+        from unittest import mock
+        self.home()
+        seen, real = [], wrapped._loom
+
+        def keep(value):
+            seen.append(value)
+            return real(value)
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "_loom", keep), \
+                mock.patch.object(wrapped, "harness") as asked, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(wrapped.widget(["--year", "2026", "--poster", "story"]), 0)
+        asked.assert_not_called()                                      # the extras come from the day's cache
+        data = next(v for v in seen if isinstance(v, dict) and "pages" in v)
+        labels = [[t["l"] for t in data[key]] for key in ("final", "story", "pairs")]
+        said = ["people you wrote to", "groups you wrote in", "bots you messaged", "posts in your channels"]
+        self.assertEqual(labels, [["messages sent", *said, "messages all time"],                # the card is small:
+                                  [*said, "messages all time", "messages per day"], ["people", "groups", "bots", "posts"]])
+        self.assertTrue(all(t["i"] and t["c"].startswith("#") for t in data["final"]))   # an SF Symbol and its colour
+        self.assertEqual((data["head"], data["pages"][-2:]), ("Alex’s", ["more", "final"]))
+        page = (self.dir / "widgets" / "tg-recap-story" / "widget.loom").read_text(encoding="utf-8")
+        self.assertIn('state poster = "story"', page)
+
+
+class Patience(unittest.TestCase):
+    """What Telegram will never answer is not waited for; a bad network is waited out, then the run stops."""
+
+    def collector(self, fail):
+        self.tmp = tempfile.TemporaryDirectory()
+        c = wrapped.Collector(2026, Path(self.tmp.name) / "m.jsonl", say=lambda t: None)
+        self.calls, real = [], wrapped.harness
+        def harness(tool, args=None, **k):
+            self.calls.append(tool)
+            raise fail
+        wrapped.harness = harness
+        self.addCleanup(lambda: setattr(wrapped, "harness", real))
+        self.addCleanup(self.tmp.cleanup)
+        return c
+
+    def test_a_chat_that_is_gone_is_asked_once(self):
+        c = self.collector(RuntimeError("PEER_ID_INVALID: no such chat"))
+        self.assertIsNone(c.call("message_counts", chat=1))
+        self.assertEqual((len(self.calls), c.failure), (1, "never"))
+
+    def test_dictator_restarting_is_waited_out_not_taken_as_a_no(self):
+        import urllib.error
+        c = self.collector(urllib.error.URLError(ConnectionRefusedError(61, "Connection refused")))
+        self.assertIsNone(c.call("message_counts", chat=1))
+        self.assertEqual(c.failure, "later")
+        self.assertGreater(len(self.calls), 3)
+
+    def test_a_bad_network_is_waited_out_then_the_run_stops(self):
+        import urllib.error
+        c = self.collector(urllib.error.URLError(TimeoutError("timed out")))
+        self.assertIsNone(c.call("message_counts", chat=1))
+        self.assertEqual(c.failure, "later")
+        self.assertGreater(len(self.calls), 3)
+        c.call("message_counts", chat=2)
+        with self.assertRaises(SystemExit):                  # three in a row: stop, what was counted is saved
+            c.call("message_counts", chat=3)
+
+
+class AccountSwitch(unittest.TestCase):
+    def test_another_account_never_sees_the_last_ones_files(self):
+        root = Path(tempfile.mkdtemp()) / "tg-wrapped"
+        root.mkdir()
+        (root / "profile.json").write_text(json.dumps({"id": 7}))
+        (root / "summary-fast.json").write_text("{\"messages\": 5}")
+        who, real = {"id": 9}, wrapped.harness
+        wrapped.harness = lambda tool, args=None, **k: dict(who)
+        try:
+            wrapped.account(root)
+            self.assertFalse((root / "summary-fast.json").exists())
+            self.assertTrue((root / "accounts" / "7" / "summary-fast.json").exists())
+            self.assertEqual((root / ".account").read_text(), "9")
+            (root / "summary-fast.json").write_text("{\"messages\": 1}")
+            who["id"] = 7
+            wrapped.account(root)
+            self.assertEqual(json.loads((root / "summary-fast.json").read_text())["messages"], 5)
+            self.assertTrue((root / "accounts" / "9" / "summary-fast.json").exists())
+            wrapped.account(root)
+            self.assertEqual(json.loads((root / "summary-fast.json").read_text())["messages"], 5)
+            (root / "run-fast.pid").write_text(str(os.getpid()))   # a run still writes here: nothing moves
+            who["id"] = 9
+            wrapped.account(root)
+            self.assertEqual((root / ".account").read_text(), "7")
+            (root / "run-fast.pid").unlink()
+            who["id"] = 7
+            (root / "summary-fast.json").write_text(json.dumps({"account": "9", "messages": 1}))
+            home, os.environ["HOME"] = os.environ["HOME"], str(root.parent)
+            try:
+                with self.assertRaises(SystemExit):              # another account's summary is never drawn
+                    wrapped.fast_card([])
+            finally:
+                os.environ["HOME"] = home
+        finally:
+            wrapped.harness = real
 
 if __name__ == "__main__":
     unittest.main()

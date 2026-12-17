@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -120,6 +120,9 @@ def _row_extra(row):
                  comments=num("comments"), forwards=num("forwards"))
     elif row.get("story") is not None:
         m.update(x="story", views=num("views"), reactions=num("reactions"))
+    elif row.get("stars_tx") is not None:
+        m.update(x="stars", kind=str(row["stars_tx"] or "other"), amount=int(row.get("amount") or 0),
+                 who=str(row.get("with") or ""))
     else:
         side = "sent" if str(row["gift"]).lower() in ("sent", "out", "outgoing", "given") else "received"
         who = row.get("to") if side == "sent" else row.get("from")
@@ -130,7 +133,7 @@ def _row_extra(row):
 
 def _row_message(row):
     """One line of the JSONL format (see SKILL.md) -> the dict Year.add() expects."""
-    if any(row.get(key) is not None for key in ("channel", "post", "story", "gift")):
+    if any(row.get(key) is not None for key in ("channel", "post", "story", "gift", "stars_tx")):
         return _row_extra(row)
     when = _when(row["date"])
     chat = str(row.get("chat") or "Unknown")
@@ -156,11 +159,21 @@ def _row_message(row):
     else:
         rx = [(r.get("emoji"), int(r.get("count") or 0), bool(r.get("mine"))) if isinstance(r, dict)
               else (r[0], int(r[1]), False) for r in rx]
+    text, media, sticker = str(row.get("text") or ""), row.get("media"), row.get("sticker_emoji")
+    tag = re.match(r"\[([^\]\n]{1,40})\](?::?\s*)", text) if not media else None
+    if tag:                                              # Dictator writes media as text: "[photo] caption"
+        label = tag.group(1).lower()
+        found = next((name for word, name in _MEDIA if word in label), None)
+        if found:
+            media, text = found, text[tag.end():]
+            if found == "sticker" and not sticker:
+                sticker = (EMOJI.findall(tag.group(1)) or [None])[0]
+    links = int(row.get("links") or 0) or len(re.findall(r"https?://|(?<![\w.])t\.me/", text))
     m.update(
-        me=bool(row.get("from_me", True)) or kind == "saved", text=str(row.get("text") or ""),
-        media=row.get("media"), dur=int(row.get("duration") or 0), sticker=row.get("sticker_emoji"),
+        me=bool(row.get("from_me", True)) or kind == "saved", text=text,
+        media=media, dur=int(row.get("duration") or 0), sticker=sticker,
         fwd=bool(row.get("forwarded")), edited=bool(row.get("edited")), reply=bool(row.get("reply")),
-        links=int(row.get("links") or 0), reactions=rx,
+        links=links, reactions=rx,
     )
     return m
 
@@ -386,6 +399,8 @@ class Year:
         self.stories = collections.Counter()             # count, views, reactions
         self.gifts = {side: {"n": 0, "stars": 0, "collectibles": 0, "who": collections.Counter()}
                       for side in ("received", "sent")}
+        self.stars = collections.Counter()               # spent, earned, and spent by kind
+        self.stars_kinds = collections.Counter()
 
     def extra(self, m):
         kind = m["x"]
@@ -401,6 +416,13 @@ class Year:
             if self.top_post is None or m["views"] > self.top_post["views"]:
                 self.top_post = {"chat": m["chat"], "date": m["dt"].date().isoformat() if m["dt"] else None,
                                  "views": m["views"], "reactions": m["reactions"]}
+        elif kind == "stars":
+            if m["amount"] < 0:
+                self.stars["spent"] += -m["amount"]
+                self.stars_kinds[m["kind"]] += -m["amount"]
+            else:
+                self.stars["earned"] += m["amount"]
+            self.stars["count"] += 1
         elif kind == "story":
             self.stories["count"] += 1
             self.stories["views"] += m["views"]
@@ -617,6 +639,8 @@ class Year:
                              "top": _top(g["who"], 1)[0] if g["who"] else None}
                       for side, g in self.gifts.items()},
         }
+        s["stars"] = {"spent": self.stars["spent"], "earned": self.stars["earned"],
+                      "transactions": self.stars["count"], "spent_on": _top(self.stars_kinds, 3)}
         s["gifts"]["received"]["list"] = [{"stars": stars, "from": who, "collectible": bool(rare)} for stars, who, rare
                                           in sorted(self.gift_list, key=lambda g: (-g[2], -g[0]))[:6]]
         s["persona"] = persona(s)
@@ -690,18 +714,46 @@ def count(messages, year=None):
     return years[year].result(first_seen, has_older=oldest is not None and oldest < year), with_data
 
 
+def summary(argv):
+    """tg-wrapped summary FILE... [--year Y]: the numbers behind the cards, as JSON, drawing nothing."""
+    ap = argparse.ArgumentParser(prog="tg-wrapped summary")
+    ap.add_argument("input", nargs="+", help="messages-YEAR.jsonl files from collect (globs work), or an export")
+    ap.add_argument("--year", type=int)
+    ap.add_argument("--lang", choices=sorted(TEXT), default="en")
+    ap.add_argument("--out", help="also write the JSON here")
+    a = ap.parse_args(argv)
+    import glob, itertools
+    paths = [p for pattern in a.input for p in (sorted(glob.glob(os.path.expanduser(pattern))) or [pattern])]
+    messages = itertools.chain.from_iterable(read(p)[1] for p in paths)
+    s = count(messages, a.year)[0]
+    name, emoji, why = Words(a.lang).persona(s)
+    s["persona"].update(name=name, emoji=emoji, reason=why)
+    text = json.dumps(s, ensure_ascii=False, default=str)
+    if a.out:
+        _keep(Path(a.out).expanduser(), text=text)
+    print(text)
+    return 0
+
+
 # --------------------------------------------------------------------------- wording
 
 PLURAL = {
-    "en": {"day": ("day", "days"), "chat_in": ("chat", "chats"), "voice": ("voice note", "voice notes"),
+    "en": {"day": ("day", "days"), "chat_in": ("chat", "chats"), "chat": ("chat", "chats"), "voice": ("voice note", "voice notes"),
            "sticker": ("sticker", "stickers"), "message": ("message", "messages"), "call": ("call", "calls"),
            "circle": ("video circle", "video circles"), "forward": ("forward", "forwards"),
            "newchat": ("new chat", "new chats"), "gif": ("GIF", "GIFs"), "note": ("note", "notes"),
            "reaction": ("reaction", "reactions"), "word": ("word", "words"),
            "channel": ("channel", "channels"), "post": ("post", "posts"), "story": ("story", "stories"),
            "gift": ("gift", "gifts"), "bot": ("bot", "bots"), "command": ("command", "commands"),
-           "comment": ("comment", "comments")},
-    "ru": {"day": ("день", "дня", "дней"), "chat_in": ("чате", "чатах", "чатах"),
+           "comment": ("comment", "comments"), "person": ("person", "people"), "person_to": ("person", "people"),
+           "group": ("group", "groups"), "group_in": ("group", "groups"),
+           "sentmsg": ("message sent", "messages sent"), "peer": ("person you wrote to", "people you wrote to"),
+           "groupw": ("group you wrote in", "groups you wrote in"), "botw": ("bot you messaged", "bots you messaged"),
+           "postw": ("post in your channels", "posts in your channels"),
+           "chatw": ("chat you wrote in", "chats you wrote in"), "madebot": ("bot you made", "bots you made"),
+           "app": ("mini app", "mini apps"), "set": ("sticker set", "sticker sets"), "time": ("time", "times"),
+           "spentstar": ("Star spent", "Stars spent")},
+    "ru": {"day": ("день", "дня", "дней"), "chat_in": ("чате", "чатах", "чатах"), "chat": ("чат", "чата", "чатов"),
            "voice": ("голосовое", "голосовых", "голосовых"), "sticker": ("стикер", "стикера", "стикеров"),
            "message": ("сообщение", "сообщения", "сообщений"), "call": ("звонок", "звонка", "звонков"),
            "circle": ("кружок", "кружка", "кружков"), "forward": ("пересылка", "пересылки", "пересылок"),
@@ -711,7 +763,19 @@ PLURAL = {
            "post": ("пост", "поста", "постов"), "story": ("история", "истории", "историй"),
            "gift": ("подарок", "подарка", "подарков"), "bot": ("бот", "бота", "ботов"),
            "command": ("команда", "команды", "команд"),
-           "comment": ("комментарий", "комментария", "комментариев")},
+           "comment": ("комментарий", "комментария", "комментариев"),
+           "person": ("человек", "человека", "человек"), "person_to": ("человеку", "людям", "людям"),
+           "group": ("группа", "группы", "групп"), "group_in": ("группе", "группах", "группах"),
+           "sentmsg": ("сообщение отправлено", "сообщения отправлено", "сообщений отправлено"),
+           "peer": ("собеседник", "собеседника", "собеседников"),
+           "groupw": ("группа, где вы писали", "группы, где вы писали", "групп, где вы писали"),
+           "botw": ("бот в переписке", "бота в переписке", "ботов в переписке"),
+           "postw": ("пост в ваших каналах", "поста в ваших каналах", "постов в ваших каналах"),
+           "chatw": ("чат, где вы писали", "чата, где вы писали", "чатов, где вы писали"),
+           "madebot": ("бот создан", "бота создано", "ботов создано"),
+           "app": ("мини-приложение", "мини-приложения", "мини-приложений"),
+           "set": ("набор стикеров", "набора стикеров", "наборов стикеров"), "time": ("раз", "раза", "раз"),
+           "spentstar": ("звезда потрачена", "звезды потрачено", "звёзд потрачено")},
 }
 
 TEXT = {
@@ -733,6 +797,9 @@ TEXT = {
         "stories": "{n} {story}, {views} views", "stories0": "{n} {story}",
         "gifts_in": "{n} {gift} received", "gifts_out": "{n} {gift} sent", "gifts_both": "{n} {gift} in, {m} out",
         "x": {
+            "fast": "Telegram {year}", "fast_all": "All my Telegram", "pin_fast": "your main conversation",
+            "fa_people": "People", "fa_people_sub": "Your messages, and theirs", "fa_theirs": "{k} to you",
+            "fa_mine": "your messages", "fa_groups": "Groups", "fa_groups_sub": "Where you wrote the most",
             "channels": "Channels {year}", "calls": "Calls {year}", "gifts": "Gifts {year}", "bots": "Bots {year}",
             "posts": "Posts {year}",
             "st_channels": "{n} {channel} followed", "st_calls": "{n} {call}", "st_gifts": "{n} {gift}",
@@ -810,6 +877,9 @@ TEXT = {
         "gifts_in": "подарков получено: {n}", "gifts_out": "подарков отправлено: {n}",
         "gifts_both": "подарки: {n} вам, {m} от вас",
         "x": {
+            "fast": "Telegram {year}", "fast_all": "Весь мой Telegram", "pin_fast": "твой главный собеседник",
+            "fa_people": "Люди", "fa_people_sub": "Твои сообщения и их", "fa_theirs": "{k} тебе",
+            "fa_mine": "твоих сообщений", "fa_groups": "Группы", "fa_groups_sub": "Где ты писал больше всего",
             "channels": "Каналы {year}", "calls": "Звонки {year}", "gifts": "Подарки {year}", "bots": "Боты {year}",
             "posts": "Посты {year}",
             "st_channels": "{n} {channel} в подписках", "st_calls": "{n} {call}", "st_gifts": "{n} {gift}",
@@ -874,8 +944,9 @@ TEXT = {
 
 class Words:
     def __init__(self, lang):
-        self.lang = lang if lang in TEXT else "en"
-        self.t = TEXT[self.lang]
+        texts = globals().get("TEXT", RECAP)            # the Dictator plugin carries no card texts, only RECAP
+        self.lang = lang if lang in texts else "en"
+        self.t = texts[self.lang]
         self.sep = self.t.get("sep", ",")
 
     def num(self, n):
@@ -1668,7 +1739,31 @@ def render_card(kind, s, handle="", theme="day", lang="en", private=False, credi
     dot = " "
     parts = [f"  {period}"]
 
-    if kind == "channels":
+    if kind == "fast":
+        f, bk = s["fast"], s["fast"]["by_kind"]
+        people, groups = f["top_people"][:4], f["top_groups"][:2]
+        meta = f'<div class="meta">{ICON["ticks"]}</div>'          # no times in a fast run: no clock
+        name = lambda r, i, k: w.t["kinds"][k] + f" {i + 1}" if private else r["title"]
+        chats = sum(v["chats"] for v in bk.values())
+        icon, status = "💬", w.num(chats) + " " + w.plural("chat", chats)
+        pin = f'💬 <b>{esc(name(people[0], 0, "person"))}</b>, {esc(x["pin_fast"])}' if people else f"💬 <b>{esc(status)}</b>"
+        foot = "".join(pill(e, compact(bk[k]["messages"])) for e, k in (("👤", "person"), ("👥", "group"), ("🤖", "bot"))
+                       if k in bk) + (pill("✍️", compact(f["posts"])) if f.get("posts") else "")
+        parts.append(hero("out", w("sent"), w.num(f["messages"]), w("sent_sub_low", chats=w.num(chats),
+                          chat_in=w.plural("chat_in", chats)), foot))
+        if people:
+            most = people[0]["mine"]
+            parts.append(rows(x["fa_people"], x["fa_people_sub"], [
+                (name(r, i, "person"), say("fa_theirs", k=w.num(r["theirs"])) if r.get("theirs") else x["fa_mine"],
+                 compact(r["mine"]), "", r["mine"] / most) for i, r in enumerate(people)]))
+        if groups:
+            most = groups[0]["mine"]
+            parts.append(rows(x["fa_groups"], x["fa_groups_sub"], [
+                (name(r, i, "group"), x["fa_mine"], compact(r["mine"]), "", r["mine"] / most) for i, r in enumerate(groups)]))
+        if not s.get("year_known", True):
+            kind, parts[0] = "fast_all", ""
+
+    elif kind == "channels":
         ch = s["channels"]
         icon, status = "📢", say("st_channels", ch["followed"])
         top = ch["top"]
@@ -1841,19 +1936,21 @@ def to_png(html_path, png_path, scale=1.5):
         return "playwright"
     except Exception:
         pass
+    png = Path(png_path).resolve()
     for exe in _browsers():
-        try:
+        png.unlink(missing_ok=True)
+        try:   # no keychain: on a Mac a browser in another HOME would ask for one in a window
             subprocess.run(
-                [exe, "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
-                 "--disable-background-networking", "--disable-component-update", "--disable-sync",
-                 "--no-first-run", "--disable-default-apps", "--disable-extensions",
+                [exe, "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--use-mock-keychain",
+                 "--password-store=basic", "--disable-background-networking", "--disable-component-update",
+                 "--disable-sync", "--no-first-run", "--disable-default-apps", "--disable-extensions",
                  f"--force-device-scale-factor={scale}", f"--window-size={W},{H}",
-                 "--virtual-time-budget=4000", f"--screenshot={Path(png_path).resolve()}", url],
-                check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if Path(png_path).is_file():
-                return os.path.basename(exe)
+                 "--virtual-time-budget=4000", f"--screenshot={png}", url],
+                timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
-            continue
+            pass
+        if png.is_file() and png.stat().st_size:        # the shot is what counts, not how the browser quit
+            return os.path.basename(exe)
     return None
 
 
@@ -1874,6 +1971,94 @@ def harness(tool, arguments=None, service="telegram", timeout=180):
     if payload.get("ok") is False:
         raise RuntimeError(str(payload.get("error") or "failed"))
     return payload.get("result")
+
+
+def _keep(path, value=None, indent=None, text=None):
+    """Write a file whole or not at all (JSON of value, or text). A full disk stops the run with a plain
+    message; what was saved stays."""
+    path = Path(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")   # two runs never write one tmp
+    try:
+        tmp.write_text(json.dumps(value, ensure_ascii=False, indent=indent) if text is None else text, encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as error:
+        tmp.unlink(missing_ok=True)
+        raise SystemExit(f"tg-wrapped: could not save {path.name} ({error.strerror or error}). If the VM's disk is "
+                         "full, free some space and run the same command again: it goes on from the last save.")
+
+
+def _load(path, hours=12):
+    """A saved pass to go on from: a recent one only (an old one holds old counts), and a readable one."""
+    import time
+    try:
+        if time.time() - path.stat().st_mtime < hours * 3600:
+            return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _pause(seconds):
+    """Wait for Telegram. TG_WRAPPED_WAIT scales every wait (the tests set 0); read now, not at import."""
+    import time
+    time.sleep(seconds * float(os.environ.get("TG_WRAPPED_WAIT") or 1))
+
+
+def _alive(pid_file):
+    """The run a pid file names is still going: the pid lives and is ours (a restarted VM reuses pids)."""
+    try:
+        pid = int(pid_file.read_text())
+        os.kill(pid, 0)
+        cmd = Path(f"/proc/{pid}/cmdline")
+        return not cmd.exists() or b"wrapped" in cmd.read_bytes()
+    except (OSError, ValueError):
+        return False
+
+
+def _my_id():
+    """The id of the account Telegram is on now; "" if it does not say."""
+    try:
+        got = harness("my_profile", timeout=30)
+        return str(_get(got.get("user") if isinstance(got.get("user"), dict) else got, "id", "user_id") or "")
+    except Exception:
+        return ""
+
+
+def _same_account(ref):
+    """Stop a run whose Telegram account changed under it: what it counts next would be another account's."""
+    now = _my_id()
+    if now and str(ref).lstrip("-").isdigit() and now != str(ref):
+        raise SystemExit("tg-wrapped: Telegram switched to another account during the count. Switch back and run "
+                         "the same start again.")
+
+
+def account(root=None):
+    """Each Telegram account keeps its own ~/tg-wrapped: on a switch the last account's files go to
+    accounts/<id>/ and this one's come back, so no card ever shows another account's counts."""
+    import shutil
+    root = Path(root or "~/tg-wrapped").expanduser()
+    if any(_alive(p) for p in root.glob("run-*.pid")):   # a run writes here: its files move once it stops
+        return
+    now = _my_id()
+    mark, shelf = root / ".account", root / "accounts"
+    was = mark.read_text().strip() if mark.exists() else ""
+    if not was:
+        was = str(_load(root / "profile.json", 1e6).get("id") or "")
+    if not now or was == now:
+        return mark.write_text(now) if now and root.exists() else None
+    mine = [p for p in root.iterdir() if p.name != "accounts"] if root.exists() else []
+    if mine:
+        old = shelf / (was or "unknown")
+        old.mkdir(parents=True, exist_ok=True)
+        for p in mine:
+            shutil.move(str(p), str(old / p.name))
+    back = shelf / now
+    if back.is_dir():
+        for p in list(back.iterdir()):
+            shutil.move(str(p), str(root / p.name))
+        back.rmdir()
+    root.mkdir(parents=True, exist_ok=True)
+    mark.write_text(now)
 
 
 _PLAIN = {"type", "kind", "media", "media_type", "direction", "status", "role"}
@@ -1933,51 +2118,6 @@ def _first(value, test):
     return None
 
 
-def probe():
-    """Call each tool a no-export collection needs once, and print the shape of what comes back."""
-    out = {}
-
-    def step(label, tool, **arguments):
-        try:
-            result = harness(tool, arguments)
-        except Exception as error:                       # the point is to see what works here
-            out[label] = f"error: {str(error)[:200]}"
-            return None
-        out[label] = _shape(result)
-        return result
-
-    today = dt.date.today()
-    me = _find(step("my_profile", "my_profile"), ("id", "user_id", "username"))
-    chats = step("list_chats", "list_chats", limit=100)
-    chat = _find(chats, ("id", "chat_id"))
-    if chat is not None:
-        mine = {"from": me} if me is not None else {}
-        step("message_counts", "message_counts", chat=chat, since=f"{today.year}-01-01", **mine)
-        step("message_counts by day", "message_counts", chat=chat, since=today.replace(day=1).isoformat(),
-             by="day", **mine)
-        step("message_counts by type", "message_counts", chat=chat, since=f"{today.year}-01-01", by="type", **mine)
-        step("read_messages", "read_messages", chat=chat, limit=5)
-    step("read_messages me", "read_messages", chat="me", limit=5)
-    step("recent_calls", "recent_calls", limit=3)
-    step("profile_photo", "profile_photo")
-    # the rest of Telegram: a channel the user follows, their stories, gifts and Stars spent on gifts
-    channel = _first(chats, lambda c: "channel" in str(c.get("type") or c.get("kind") or "").lower())
-    channel = _find(channel, ("id", "chat_id")) if channel else None
-    if channel is not None:
-        step("message_counts channel", "message_counts", chat=channel, since=f"{today.year}-01-01",
-             until=f"{today.year + 1}-01-01")
-        step("read_messages channel", "read_messages", chat=channel, limit=3)
-        step("read_messages channel before the year", "read_messages", chat=channel,
-             date=f"{today.year - 1}-12-31", limit=1)
-        step("admin_log channel", "admin_log", chat=channel, limit=1)
-    step("list_folders", "list_folders")
-    step("story_archive", "story_archive", limit=3)
-    step("profile_gifts", "profile_gifts", limit=3)
-    step("stars_history outgoing", "stars_history", direction="outgoing", from_date=f"{today.year}-01-01", limit=5)
-    print(json.dumps(out, ensure_ascii=False, indent=1))
-    return 0
-
-
 # --------------------------------------------------------------------------- collecting in dictator
 #
 # `tg-wrapped collect` gathers the year through Dictator's own Telegram tools and writes the rows
@@ -1991,6 +2131,20 @@ def _get(d, *keys):
             if d.get(k) not in (None, "", [], {}):
                 return d[k]
     return None
+
+
+def _contacts(call):
+    """Every contact and the total Telegram gives: list_contacts returns at most 500 and has no cursor; its
+    query matches names and usernames, so past 500 the rest come in one letter or digit at a time."""
+    rows, total = {}, None
+    for query in [None, *"aeiouyнаоеиктсрлвмдп", *"bcdfghjklmnpqrstvwxzбгжзйфхцчшщъыьэюяё", *"0123456789_. "]:
+        got = call("list_contacts", limit=500, **({"query": query} if query else {}))
+        page = [c for c in _records(got, "contacts", "users", "items") if isinstance(c, dict)]
+        total = _int(_get(got, "total")) if isinstance(got, dict) and total is None else total
+        rows.update((str(_get(c, "id", "chat_id")), c) for c in page)
+        if not total or len(rows) >= total or (query is None and len(page) < 500):
+            break
+    return list(rows.values()), total
 
 
 def _records(result, *prefer):
@@ -2108,6 +2262,8 @@ def _media(msg):
 
 def _reactions(msg):
     rx = _get(msg, "reactions")
+    if isinstance(rx, str):                              # Dictator: "👍 3, ❤️ 1, custom 2, ⭐️ 5"
+        rx = [part for part in rx.split(", ") if part.strip()]
     if isinstance(rx, dict):
         rx = _records(rx, "reactions", "items") or [{"emoji": k, "count": v} for k, v in rx.items()
                                                     if isinstance(v, (int, float)) and not isinstance(v, bool)]
@@ -2136,6 +2292,12 @@ def _from_me(msg, me):
     return sender is not None and str(sender).lstrip("@") in me
 
 
+def _service(msg):
+    """A join, a pin, a title change: Dictator gives these as "[service message]", not as a message."""
+    return bool(_get(msg, "service", "action", "is_service")) or \
+        str(_get(msg, "text", "message") or "").strip() == "[service message]"
+
+
 def _who(record):
     who = _get(record, "name", "title", "with", "user", "peer", "contact", "sender", "from", "counterparty", "chat")
     if isinstance(who, dict):
@@ -2143,35 +2305,60 @@ def _who(record):
     return str(who) if who not in (None, "") else ""
 
 
+CHAT_PAGE = 10           # list_chats page size: 100 stops at the loaded part (100 chats); 10 reaches all
+CHATS = "chats-3.json"   # the chat list, shared by every run for a few hours
+
+
 class Collector:
     """One resumable pass over the year. Everything it learns is cached per chat, so a run that hits
     its time limit loses nothing and the next run carries on."""
 
-    def __init__(self, year, out, tz=None, minutes=2.5, coverage=0.8, max_messages=60000, say=None):
+    def __init__(self, year, out, tz=None, minutes=2.5, say=None, since=None, cache=None):
         import time
         self.year, self.tz = year, tz
         self.out = Path(out).expanduser()
-        self.cache = self.out.parent / ".collect" / str(year)
+        self.cache = self.out.parent / ".collect" / (cache or str(year) + (f"-{since}" if since else ""))
         self.cache.mkdir(parents=True, exist_ok=True)
         self.clock, self.deadline = time.monotonic, time.monotonic() + minutes * 60
-        self.coverage, self.max_messages = coverage, max_messages
         self.warnings, self.shapes, self.calls_made = [], {}, 0
+        self.outage, self.failure = 0, None              # calls in a row Telegram did not answer; why the last failed
         self.say = say or (lambda text: print(text, file=sys.stderr, flush=True))
         today = dt.date.today()
         self.last_day = min(today, dt.date(year, 12, 31)).isoformat()
-        self.since, self.until = f"{year}-01-01", f"{year + 1}-01-01"
+        self.since, self.until = since or f"{year}-01-01", f"{year + 1}-01-01"
 
     # -- plumbing
     def left(self):
         return self.clock() < self.deadline
 
     def call(self, tool, **arguments):
+        """One tool call. A slow network, a flood wait or a busy Telegram is waited out (up to ~4 min a call);
+        an answer that will not change (no such chat, not allowed) comes back as None at once."""
+        import time
+        import urllib.error
         self.calls_made += 1
-        try:
-            result = harness(tool, arguments, timeout=75)
-        except Exception as error:
-            self.shapes.setdefault(tool + " error", str(error)[:160])
-            return None
+        wait = 2
+        while True:
+            try:
+                result = harness(tool, arguments, timeout=75)
+                self.outage = 0
+                break
+            except Exception as error:
+                text = str(error)
+                flood = re.search(r"FLOOD_WAIT_(\d+)|retry after (\d+)", text, re.I)
+                gone = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
+                passing = flood or (isinstance(error, OSError) and not gone) or re.search(
+                    r"time ?out|timed out|temporar|network|connection|unavailable|too many|busy|internal", text, re.I)
+                if not passing or wait > 128 or not self.left():
+                    self.shapes.setdefault(tool + " error", text[:160])
+                    self.failure = "later" if passing or self.failure == "later" else "never"   # never: a chat gone
+                    self.outage += bool(passing and wait > 128)  # cut short by the clock is not the network
+                    if self.outage >= 3:
+                        raise SystemExit("tg-wrapped: Telegram has not answered for over ten minutes (the network?). "
+                                         "Everything counted so far is saved: run the same command again later.")
+                    return None
+                _pause(min(int(next(g for g in flood.groups() if g)) + 1, 300) if flood else wait)
+                wait *= 2
         self.shapes.setdefault(tool + (" by " + arguments["by"] if arguments.get("by") else ""), _shape(result))
         return result
 
@@ -2183,53 +2370,72 @@ class Collector:
                 self.save("utc.json", True)
         return _local(value, self.tz)
 
-    def shift(self, talk, counts, done_ids):
-        """Hours to add to UTC times so they match the user's days.
+    def shift(self, talk, done_ids):
+        """Hours to add to UTC times so they match the user's days, per month (summer time).
 
-        message_counts counts by the user's local days. Sliding the messages read from the biggest
-        chats until their days line up with those counts gives the user's offset, per month so that
-        summer time is followed, without asking anyone for a time zone."""
+        read_messages with date=D returns the newest message before midnight at the end of D on the
+        user's Mac. Against the UTC times of the messages around it, that midnight pins the offset:
+        a few probes per month in the chats read in full, no time zone asked."""
         if self.tz is not None or not (getattr(self, "utc_source", False) or self.load("utc.json")):
             return {}
-        stamps, tally = [], collections.Counter()
-        for chat in sorted(talk, key=lambda c: -((counts.get(str(c["id"])) or {}).get("sent") or 0)):
-            known = counts.get(str(chat["id"])) or {}
+        cached = self.load("offset.json")
+        if cached:
+            return {("all" if k == "all" else int(k)): v for k, v in cached.items()}
+        stamps = {}                                      # chat -> sorted UTC times, chats read whole only
+        for chat in talk:
             path = self.cache / f"full_{chat['id']}.jsonl"
-            if chat["id"] not in done_ids or not known.get("days") or not path.exists():
-                continue
-            for line in path.read_text(encoding="utf-8").splitlines():
-                row = json.loads(line)
-                if row["from_me"]:
-                    stamps.append((chat["id"], dt.datetime.fromisoformat(row["date"])))
-            for day, n in known["days"].items():
-                tally[(chat["id"], day)] += n
-            if len(stamps) > 20000:
-                break
+            if chat["id"] in done_ids and path.exists():
+                times = sorted(dt.datetime.fromisoformat(json.loads(line)["date"])
+                               for line in path.read_text(encoding="utf-8").splitlines())
+                if len(times) >= 20:
+                    stamps[chat["id"]] = times
+        import bisect
 
-        def fits(pairs, days):
-            """Every offset, in half hours, that explains the day counts as well as the best one does."""
-            scores = {}
-            for half in range(-24, 29):
-                seen = collections.Counter((cid, (t + dt.timedelta(minutes=30 * half)).date().isoformat()) for cid, t in pairs)
-                scores[half] = sum(abs(seen[k] - days[k]) for k in set(seen) | set(days))
-            low = min(scores.values())
-            return [half for half in scores if scores[half] == low]
+        def before(times, instant):                      # the newest message before an instant
+            k = bisect.bisect_left(times, instant)
+            return times[k - 1] if k else None
 
-        if len(stamps) < 50:
+        by_month = {}
+        for month in sorted({t.month for times in stamps.values() for t in times}):
+            alive = [h / 2 for h in range(-24, 29)]      # every offset, in half hours
+            tried, probes, heard = set(), 0, 0
+            while len(alive) > 1 and probes < 10 and self.left():
+                best = None                              # the probe whose answer splits the offsets most
+                for cid, times in stamps.items():
+                    for day in sorted({t.date() for t in times if t.month == month}):
+                        if (cid, day) in tried:
+                            continue
+                        midnight = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(), times[0].tzinfo)
+                        guess = collections.Counter(before(times, midnight - dt.timedelta(hours=h)) for h in alive)
+                        split = len(alive) - max(guess.values())
+                        if split and (best is None or split > best[0]):
+                            best = (split, cid, day, midnight)
+                if best is None:
+                    break
+                _split, cid, day, midnight = best
+                tried.add((cid, day))
+                probes += 1
+                got = self.call("read_messages", chat=cid, date=day.isoformat(), limit=1)
+                if got is None:                          # no answer is no verdict
+                    continue
+                msgs = _records(got, "messages", "results", "items")
+                last = max((self.when(_get(m, "date", "time")) for m in msgs if _get(m, "date", "time")), default=None)
+                times = stamps[cid]
+                if last is not None and last.tzinfo is None and times[0].tzinfo is not None:
+                    last = last.replace(tzinfo=times[0].tzinfo)
+                if last is not None and last not in times:   # a message not read (a service one): no verdict
+                    continue
+                heard += 1
+                alive = [h for h in alive if before(times, midnight - dt.timedelta(hours=h)) == last]
+            if alive and heard:                          # nothing answered is no verdict, not UTC
+                whole = [h for h in alive if h == int(h)] or alive
+                by_month[month] = min(whole, key=abs)
+        if not by_month:
             return {}
-        found = fits(stamps, tally)
-        whole = [half for half in found if half % 2 == 0] or found
-        overall = min(whole, key=lambda half: (abs(half - (found[0] + found[-1]) / 2), abs(half)))
-        hours = {"all": overall / 2}
-        for month in range(1, 13):                       # summer time: a month may sit an hour off the rest
-            pairs = [(cid, t) for cid, t in stamps if (t + dt.timedelta(hours=overall / 2)).month == month]
-            days = collections.Counter({k: n for k, n in tally.items() if int(k[1][5:7]) == month})
-            if len(pairs) < 150:
-                continue
-            near = [half for half in fits(pairs, days) if abs(half - overall) <= 2]
-            if near and overall not in near:
-                near = [half for half in near if half % 2 == 0] or near
-                hours[month] = min(near, key=lambda half: abs(half - overall)) / 2
+        overall = collections.Counter(by_month.values()).most_common(1)[0][0]
+        hours = {"all": overall, **{m: h for m, h in by_month.items() if h != overall}}
+        if self.left():                                  # probing cut short by the clock: again next run
+            self.save("offset.json", {str(k): v for k, v in hours.items()})
         return hours
 
     def warn(self, text):
@@ -2241,7 +2447,7 @@ class Collector:
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
     def save(self, name, value):
-        (self.cache / name).write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+        _keep(self.cache / name, value)
 
     # -- who and where
     def profile(self):
@@ -2250,7 +2456,7 @@ class Collector:
             return got
         mine = self.call("my_profile")
         if not isinstance(mine, dict):
-            raise SystemExit("Dictator's Telegram tools did not answer (" + str(self.shapes.get("my_profile error"))
+            raise SystemExit("tg-wrapped: Dictator's Telegram tools did not answer (" + str(self.shapes.get("my_profile error"))
                              + "). This command runs inside Dictator's VM, with Telegram connected.")
         user = mine.get("user") if isinstance(mine.get("user"), dict) else mine
         name = " ".join(str(x) for x in (_get(user, "first_name"), _get(user, "last_name")) if x) or _get(user, "name")
@@ -2263,29 +2469,75 @@ class Collector:
         self.save("profile.json", got)
         return got
 
+    def listing(self, **arguments):
+        """One whole chat list, page by page (list_chats with cursor). Falls back to one page of 100.
+
+        Small pages: a page of 100 ends where the client stopped loading and says done, while pages of 10
+        give Telegram time to load the next part of the list, so the list keeps going (100 vs 197 chats
+        on a test account)."""
+        pages, cursor = [], "start"
+        for _page in range(1000):
+            if not self.left():
+                break
+            result = self.call("list_chats", limit=CHAT_PAGE, cursor=cursor, **arguments)
+            if result is None:
+                break
+            pages.append(result)
+            cursor = _get(result, "next_cursor") if isinstance(result, dict) else None
+            if not cursor or (isinstance(result, dict) and result.get("done")):
+                break
+            if isinstance(result, dict) and result.get("note") and "still loading" in str(result["note"]):
+                _pause(2)
+        return pages or [self.call("list_chats", limit=100, **arguments)]
+
     def chats(self, me):
-        got = self.load("chats.json")
-        if got:
-            return got
+        """Every chat the account has, with the day of its last message. Shared by all years and both
+        modes, and refreshed after six hours."""
+        shared, mark = self.cache.parent / CHATS, self.cache.parent / (CHATS + ".complete")
+        # A list Telegram cut short (a main list ending on a round hundred) is kept only briefly, so the
+        # next run asks for it again.
+        got = _load(shared, 6 if mark.exists() else 1 / 6)
+        if got.get("chats"):
+            return got["chats"]
         found = {}
-        lists = [self.call("list_chats", limit=100), self.call("list_chats", limit=100, archived=True)]
-        for folder in _records(self.call("list_folders"), "folders"):
+        main = self.listing()
+        shown = sum(len(_records(page, "chats", "items")) for page in main)
+        lists = main + self.listing(archived=True)
+        mark.touch() if not (shown and shown % 100 == 0 and shown <= 100) else mark.unlink(missing_ok=True)
+        for folder in _records(self.call("list_folders"), "folders"):   # chats the main list may not have loaded
             ref = _get(folder, "id", "title", "name")
             if ref is not None:
                 lists.append(self.call("list_chats", limit=100, folder=str(ref)))
+        # list_chats pages only the chats this client has loaded (often ~100 plus folders). Telegram's own
+        # server lists reach further: every contact (a private chat to look in) and the groups and channels
+        # the account has gone quiet in. Their last message is unknown, so every year looks in them.
+        # list_contacts returns at most 500 and has no cursor; its query matches names and usernames, so past
+        # 500 the rest come in by one letter or digit at a time (2026-12-17: 50 contacts with 5k messages lost).
+        lists.append({"chats": [dict(c, type=c.get("type") or "private", last_message=None)
+                                for c in _contacts(self.call)[0]]})
+        # last_active is the account's own last activity there: no outgoing message is newer.
+        lists.append({"chats": [dict(c, last_message=c.get("last_active")) for c in
+                                _records(self.call("inactive_chats"), "chats", "items") if isinstance(c, dict)]})
         for listing in lists:
             for chat in _records(listing, "chats", "items"):
                 cid = _get(chat, "id", "chat_id")
                 if cid is None or str(cid) in found:
                     continue
+                last = _get(chat, "last_message", "last_message_date", "last_date")
+                last = _get(last, "date", "time") if isinstance(last, dict) else last
                 found[str(cid)] = {"id": cid, "title": str(_get(chat, "title", "name") or "Unknown"),
-                                   "kind": _chat_kind(chat, me), "unread": _int(_get(chat, "unread", "unread_count")) or 0}
+                                   "kind": _chat_kind(chat, me), "unread": _int(_get(chat, "unread", "unread_count")) or 0,
+                                   "last": _local(last).date().isoformat() if last and _local(last) else None}
         if not found:
-            raise SystemExit("list_chats returned no chats. Run `tg-wrapped probe` to see what the tools return, "
-                             "then follow references/collect.md by hand.")
+            raise SystemExit("tg-wrapped: Telegram listed no chats. Follow "
+                             "~/.harness/plugins/tg-wrapped/references/collect.md by hand.")
         got = list(found.values())
-        self.save("chats.json", got)
+        _keep(shared, {"chats": got})
         return got
+
+    def in_year(self, chats):
+        """Chats that can hold a message from this year: a chat whose last message is older cannot."""
+        return [c for c in chats if not c.get("last") or c["last"] >= self.since]
 
     # -- counting without reading
     def total(self, **arguments):
@@ -2293,52 +2545,6 @@ class Collector:
         if result is None:
             return None
         return _int(result) if not isinstance(result, dict) else _int(_get(result, "count", "total", "matches", "messages"))
-
-    def by_period(self, by, **arguments):
-        result = self.call("message_counts", by=by, **arguments)
-        out = {}
-        for rec in _records(result, "periods", "days", "months", "counts", "buckets", "by_" + by):
-            day = _get(rec, "date", "day", "period", "start", "since", "from", "month")
-            n = _int(_get(rec, "count", "total", "messages"))
-            if day is not None and n:
-                out[str(day)[:10]] = out.get(str(day)[:10], 0) + n
-        if not out and isinstance(result, dict):          # {"2026-03-01": 12, ...}, possibly one level down
-            for value in [result] + [v for v in result.values() if isinstance(v, dict)]:
-                for key, n in value.items():
-                    if re.match(r"\d{4}-\d\d", str(key)) and _int(n):
-                        out[str(key)[:10]] = _int(n)
-        return out
-
-    def count_chat(self, chat, me_ref):
-        """Day-by-day tallies of what the user sent in one chat, plus how much the others sent."""
-        name = f"count_{chat['id']}.json"
-        got = self.load(name)
-        if got is not None:
-            return got
-        mine = self.total(chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
-        got = {"sent": mine, "days": {}, "others": None}
-        if mine:
-            months = self.by_period("month", chat=chat["id"], since=self.since, until=self.until, **{"from": me_ref})
-            busy = sorted({key[:7] for key in months}) or [f"{self.year}-{m:02d}" for m in range(1, 13)]
-            for month in busy:
-                if month + "-01" > self.last_day:
-                    continue
-                y, m = int(month[:4]), int(month[5:7])
-                end = f"{y + (m == 12)}-{m % 12 + 1:02d}-01"
-                got["days"].update(self.by_period("day", chat=chat["id"], since=month + "-01", until=end,
-                                                  **{"from": me_ref}))
-            got["days"] = {day: n for day, n in got["days"].items() if day[:4] == str(self.year)}
-            if chat["kind"] in ("person", "bot"):
-                got["others"] = self.total(chat=chat["id"], since=self.since, until=self.until, **{"from": chat["id"]})
-            elif chat["kind"] == "group":
-                everyone = self.total(chat=chat["id"], since=self.since, until=self.until)
-                if everyone is not None:                 # only supergroups answer, and their ids run in order
-                    span = self.id_span(chat["id"])
-                    everyone = min(everyone, span) if span else everyone
-                    got["others"] = max(0, everyone - mine)
-        if mine == 0 or (mine and got["days"]):          # an answer that failed is asked again next run
-            self.save(name, got)
-        return got
 
     def newest_id(self, chat_id, day):
         msgs = _records(self.call("read_messages", chat=chat_id, date=day, limit=1), "messages", "items")
@@ -2350,7 +2556,7 @@ class Collector:
         return max(0, last - (self.newest_id(chat_id, f"{self.year - 1}-12-31") or 0)) if last else None
 
     # -- reading a chat in full
-    def pages(self, chat_id, limit=None, before=None):
+    def pages(self, chat_id, limit=None, before=None, give_up=True):
         """Messages of the year, newest page first, as (page, cursor): page is a list of (when, message)
         and cursor is where the next page starts. When time runs out it yields (None, cursor) and stops."""
         arguments = {"chat": chat_id, "limit": 100, "before": before} if before else \
@@ -2360,7 +2566,30 @@ class Collector:
             if not self.left():
                 yield None, arguments.get("before")
                 return
-            result = self.call("read_messages", **arguments)
+            result, tries = None, 0
+            while tries < 7:                             # Telegram loads older history from its servers: ~2 min
+                result = self.call("read_messages", **arguments)
+                if isinstance(result, (dict, list)) and (_records(result, "messages", "items") or
+                                                         not _get(result if isinstance(result, dict) else {}, "older_not_loaded")):
+                    break
+                tries += 1
+                _pause(min(2 ** tries, 60))
+            if result is None or (isinstance(result, dict) and result.get("older_not_loaded")
+                                  and not _records(result, "messages", "items")):
+                # not loaded yet: not the start of the chat. Keep the place; a later run tries again,
+                # and after a few runs the chat is taken as far as it loaded, with a warning
+                if not give_up:                          # the caller keeps the place and never cuts it short
+                    yield None, arguments.get("before")
+                    return
+                misses = self.load("unloaded.json") or {}
+                key = str(chat_id)
+                misses[key] = misses.get(key, 0) + 1
+                self.save("unloaded.json", misses)
+                if misses[key] < 4:
+                    yield None, arguments.get("before")
+                    return
+                self.warn(f"Telegram did not load the older history of one chat (id {chat_id}): it may count short")
+                return
             msgs = _records(result, "messages", "items")
             ids = [_int(_get(m, "id", "message_id")) for m in msgs]
             fresh = [(m, i) for m, i in zip(msgs, ids) if i is None or i not in seen]
@@ -2373,14 +2602,14 @@ class Collector:
                 if when is None:
                     continue
                 oldest = when if oldest is None or when < oldest else oldest
-                if when.year == self.year:
+                if when.year == self.year and when.date().isoformat() >= self.since:
                     page.append((when, m))
             n += len(page)
             before = _get(result, "next_before") if isinstance(result, dict) else None
             known = [i for i in ids if i is not None]
             before = before if before is not None else (min(known) if known else None)
             yield page, before
-            if before is None or oldest is None or oldest.year < self.year or (limit and n >= limit):
+            if before is None or oldest is None or oldest.date().isoformat() < self.since or (limit and n >= limit):
                 return
             arguments = {"chat": chat_id, "limit": 100, "before": before}
 
@@ -2394,44 +2623,46 @@ class Collector:
             if state.get("before") and part.exists() else []
         for page, cursor in self.pages(chat["id"], before=state.get("before") if rows else None):
             if page is None:
-                part.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+                _keep(part, text="".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
                 self.save(f"part_{chat['id']}.json", {"before": cursor})
                 return False
             for when, m in page:
-                if _get(m, "service", "action", "is_service"):
+                if _service(m):
                     continue
-                kind, seconds, emoji = _media(m)
-                row = {"date": when.isoformat(timespec="seconds"), "chat": chat["title"], "chat_id": chat["id"],
-                       "chat_type": chat["kind"], "from_me": _from_me(m, me)}
-                text = _get(m, "text", "caption", "message")
-                if isinstance(text, str):
-                    row["text"] = text
-                if kind:
-                    row["media"] = kind
-                if seconds:
-                    row["duration"] = seconds
-                if emoji:
-                    row["sticker_emoji"] = emoji
-                for key, names in (("forwarded", ("forwarded", "forward", "forwarded_from", "forward_from", "fwd_from")),
-                                   ("edited", ("edited", "edit_date", "edited_at")),
-                                   ("reply", ("reply_to", "reply", "reply_to_message_id", "replies_to"))):
-                    if _get(m, *names):
-                        row[key] = True
-                rx = _reactions(m)
-                if rx:
-                    row["reactions"] = rx
-                rows.append(row)
+                rows.append(self.row(chat, when, m, me))
         rows.sort(key=lambda r: r["date"])
-        path = self.cache / f"full_{chat['id']}.jsonl"
-        path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        _keep(self.cache / f"full_{chat['id']}.jsonl", text="".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
         for name in (part, self.cache / f"part_{chat['id']}.json"):
             if name.exists():
                 name.unlink()
         return True
 
+    def row(self, chat, when, m, me):
+        kind, seconds, emoji = _media(m)
+        row = {"date": when.isoformat(timespec="seconds"), "chat": chat["title"], "chat_id": chat["id"],
+               "chat_type": chat["kind"], "from_me": _from_me(m, me)}
+        text = _get(m, "text", "caption", "message")
+        if isinstance(text, str):
+            row["text"] = text
+        if kind:
+            row["media"] = kind
+        if seconds:
+            row["duration"] = seconds
+        if emoji:
+            row["sticker_emoji"] = emoji
+        for key, names in (("forwarded", ("forwarded", "forward", "forwarded_from", "forward_from", "fwd_from")),
+                           ("edited", ("edited", "edit_date", "edited_at")),
+                           ("reply", ("reply_to", "reply", "reply_to_message_id", "replies_to"))):
+            if _get(m, *names):
+                row[key] = True
+        rx = _reactions(m)
+        if rx:
+            row["reactions"] = rx
+        return row
+
     # -- the rest of Telegram
     def small_extras(self):
-        if self.load("extras.json") is not None:
+        if self.load("extras-2.json") is not None:
             return
         rows = []
         calls = self.call("recent_calls", limit=100) or self.call("recent_calls")
@@ -2461,13 +2692,17 @@ class Collector:
                              or "unique" in label or "t.me/nft" in label})
         offset = 0
         for _page in range(30):
-            page = self.call("stars_history", direction="outgoing", from_date=self.since,
+            page = self.call("stars_history", direction="all", from_date=self.since,
                              until_date=f"{self.year}-12-31", limit=100, offset=offset)
             for t in _records(page, "transactions", "items"):
                 when = self.when(_get(t, "date", "time"))
-                if when and when.year == self.year and "gift" in str(_get(t, "kind", "type") or "").lower():
-                    rows.append({"gift": "sent", "date": when.date().isoformat(),
-                                 "stars": abs(_int(_get(t, "amount", "stars")) or 0), "to": _who(t)})
+                if not when or when.year != self.year:
+                    continue
+                kind = str(_get(t, "kind", "type") or "other").lower()
+                amount = _int(_get(t, "amount", "stars")) or 0
+                rows.append({"stars_tx": kind, "amount": amount, "date": when.date().isoformat(), "with": _who(t)})
+                if "gift" in kind and amount < 0:
+                    rows.append({"gift": "sent", "date": when.date().isoformat(), "stars": -amount, "to": _who(t)})
             offset = _get(page, "next_offset") if isinstance(page, dict) else None
             if not offset or not _get(page, "more"):
                 break
@@ -2476,20 +2711,26 @@ class Collector:
             if when and when.year == self.year:
                 rows.append({"story": True, "date": when.date().isoformat(), "views": _int(_get(st, "views")) or 0,
                              "reactions": _int(_get(st, "reactions")) or 0})
-        self.save("extras.json", rows)
+        self.save("extras-2.json", rows)
 
     def channel(self, chat):
         """A followed channel: posts this year and how many are still unread. An own channel: its posts."""
-        name = f"channel_{chat['id']}.json"
+        name = f"channel2_{chat['id']}.json"
         if self.load(name) is not None:
             return True
-        if self.call("admin_log", chat=chat["id"], limit=1) is not None:          # the user runs this channel
+        self.failure = None
+        own = self.call("admin_log", chat=chat["id"], limit=1) is not None   # admins only: the user runs it
+        if self.failure == "later":                      # no answer: ask next run, never take it for someone else's
+            return False
+        if own:
             rows = []
             for page, _cursor in self.pages(chat["id"], limit=3000):
                 if page is None:
                     return False
                 for when, m in page:
-                    if _get(m, "service", "action", "is_service"):
+                    if _service(m):
+                        continue
+                    if _get(m, "outgoing", "out", "from_me") is False:   # an admin's channel: only your own posts
                         continue
                     rows.append({"post": chat["title"], "date": when.isoformat(timespec="seconds"),
                                  "views": _int(_get(m, "views")) or 0, "forwards": _int(_get(m, "forwards", "shares")) or 0,
@@ -2509,55 +2750,34 @@ class Collector:
     # -- the whole run
     def run(self):
         me_info = self.profile()
+        _same_account(me_info["id"])                     # kept from the last run: still this account?
         me = {str(x).lstrip("@") for x in (me_info["id"], me_info["username"], me_info["name"], "me") if x}
-        me_ref = me_info["id"] if me_info["id"] is not None else (me_info["username"] or "me")
-        chats = self.chats(me)
+        everything = self.chats(me)
+        chats = self.in_year(everything)
         talk = [c for c in chats if c["kind"] != "channel"]
         channels = [c for c in chats if c["kind"] == "channel"]
-        self.say(f"{len(chats)} chats, {len(channels)} of them channels")
-
-        todo = {"counting": 0, "channels": 0, "reading": 0}
-        counts = {}
-        for chat in talk:                                # 1. exact day counts, no text read
-            if not self.left():
-                todo["counting"] += 1
-                continue
-            counts[str(chat["id"])] = self.count_chat(chat, me_ref)
+        self.say(f"{len(chats)} of {len(everything)} chats were active in {self.year}, {len(channels)} of them channels")
+        todo = {"channels": 0, "reading": 0}
         if self.left():
-            self.small_extras()                          # 2. calls, gifts, stories
-        for chat in channels:                            # 3. channels read, own posts
+            self.small_extras()                          # 1. calls, gifts, stories
+        for chat in channels:                            # 2. channels read, own posts
             if not self.left() or not self.channel(chat):
                 todo["channels"] += 1
-
-        # 4. full reads, biggest chats first, until enough of the year is covered
-        sized = sorted(talk, key=lambda c: -((counts.get(str(c["id"])) or {}).get("sent") or 0))
-        unknown = [c for c in talk if str(c["id"]) in counts and counts[str(c["id"])]["sent"] is None]
-        sent_total = sum((c.get("sent") or 0) for c in counts.values())
+        # 3. every chat read in full: in private chats Telegram's counts ignore dates, so only messages count
         done_ids = {c["id"] for c in talk if (self.cache / f"full_{c['id']}.jsonl").exists()}
-
-        def covered():
-            return sum((counts.get(str(i)) or {}).get("sent") or 0 for i in done_ids)
-
-        read_rows = 0
-        for chat in unknown + [c for c in sized if c not in unknown]:
-            known = counts.get(str(chat["id"]))
-            if chat["id"] in done_ids or known is None or known["sent"] == 0:
+        for chat in talk:
+            if chat["id"] in done_ids:
                 continue
-            enough = sent_total and covered() >= self.coverage * sent_total
-            if enough and known["sent"] is not None or read_rows >= self.max_messages:
-                break
             if not self.left() or not self.read_chat(chat, me):
                 todo["reading"] += 1
                 break
             done_ids.add(chat["id"])
-            read_rows += (known["sent"] or 0) + (known["others"] or 0)
-            self.say(f"read {chat['kind']} chat {len(done_ids)}: {covered()} of {sent_total} messages covered")
+            self.say(f"read {chat['kind']} chat {len(done_ids)} of {len(talk)}")
+        return self.assemble(me_info, talk, channels, done_ids, todo)
 
-        return self.assemble(me_info, talk, channels, counts, done_ids, todo)
-
-    def assemble(self, me_info, talk, channels, counts, done_ids, todo):
-        lines, sent, detailed = [], 0, 0
-        hours = self.shift(talk, counts, done_ids)
+    def assemble(self, me_info, talk, channels, done_ids, todo):
+        lines, sent = [], 0
+        hours = self.shift(talk, done_ids)
         moved = bool(hours) and any(hours.values())
 
         def local(text):
@@ -2574,45 +2794,25 @@ class Collector:
                 out.append(json.dumps(row, ensure_ascii=False))
             return "\n".join(out) + "\n" if out else ""
         for chat in talk:
-            known = counts.get(str(chat["id"]))
             full = self.cache / f"full_{chat['id']}.jsonl"
             if chat["id"] in done_ids and full.exists():
                 text = local(full.read_text(encoding="utf-8"))
                 lines.append(text)
-                mine = text.count('"from_me": true')
-                sent += mine
-                detailed += mine
-                continue
-            if not known or not known["sent"]:
-                if known and known["sent"] is None:
-                    self.warn("message_counts gave no number for some chats; they are left out until they are read")
-                continue
-            base = {"chat": chat["title"], "chat_id": chat["id"], "chat_type": chat["kind"]}
-            if known["days"]:
-                for day, n in sorted(known["days"].items()):
-                    lines.append(json.dumps(dict(base, date=day, from_me=True, count=n), ensure_ascii=False) + "\n")
-                sent += sum(known["days"].values())
-            else:
-                self.warn("no day-by-day counts for some chats; their messages are left out until they are read")
-                continue
-            if known["others"]:
-                first = min(known["days"])
-                lines.append(json.dumps(dict(base, date=first, from_me=False, count=known["others"]),
-                                        ensure_ascii=False) + "\n")
-        for row in self.load("extras.json") or []:
+                sent += text.count('"from_me": true')
+        for row in self.load("extras-2.json") or []:
             lines.append(local(json.dumps(row, ensure_ascii=False)))
         posts = followed = 0
         for chat in channels:
-            for row in self.load(f"channel_{chat['id']}.json") or []:
+            for row in self.load(f"channel2_{chat['id']}.json") or []:
                 lines.append(local(json.dumps(row, ensure_ascii=False)))
                 posts += "post" in row
                 followed += "channel" in row
-        self.out.write_text("".join(lines), encoding="utf-8")
-        (self.out.parent / "profile.json").write_text(json.dumps(me_info, ensure_ascii=False), encoding="utf-8")
-        (self.out.parent / "shapes.json").write_text(json.dumps(self.shapes, ensure_ascii=False, indent=1), encoding="utf-8")
+        _keep(self.out, text="".join(lines))
+        _keep(self.out.parent / "profile.json", me_info)
+        _keep(self.out.parent / "shapes.json", self.shapes, 1)
         done = not any(todo.values())
         report = {"out": str(self.out), "done": done, "year": self.year, "chats": len(talk), "messages": sent,
-                  "detail_coverage": round(detailed / sent, 4) if sent else 0, "channels": followed, "own_posts": posts,
+                  "channels": followed, "own_posts": posts,
                   "handle": "@" + me_info["username"] if me_info["username"] else "", "avatar": me_info["avatar"],
                   "tool_calls": self.calls_made, "warnings": self.warnings}
         if hours:
@@ -2641,35 +2841,858 @@ def collect(argv):
     ap = argparse.ArgumentParser(prog="tg-wrapped collect",
                                  description="Collect a year from Dictator's Telegram tools into messages.jsonl.")
     ap.add_argument("--year", type=int, default=None, help="default: this year (last year when run in January)")
-    ap.add_argument("--out", default="~/tg-wrapped/messages.jsonl")
+    ap.add_argument("--out", help="default: ~/tg-wrapped/messages-YEAR.jsonl")
     ap.add_argument("--tz", help="the user's time zone, e.g. Europe/London or +03:00; default: this machine's")
-    ap.add_argument("--minutes", type=float, default=2.5, help="stop after this long; run again to continue")
-    ap.add_argument("--coverage", type=float, default=0.8, help="share of sent messages to read in full")
+    ap.add_argument("--minutes", type=float, default=0.75, help="stop after this long (the agent's terminal cuts at 60 s); run again to continue")
     ap.add_argument("--fresh", action="store_true", help="forget what earlier runs collected")
+    ap.add_argument("--since", help="start on this day (YYYY-MM-DD) instead of January 1: a short test run")
     a = ap.parse_args(argv)
     today = dt.date.today()
     year = a.year or (today.year - 1 if today.month == 1 else today.year)
-    out = Path(a.out).expanduser()
+    out = Path(a.out or f"~/tg-wrapped/messages-{year}.jsonl").expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
-    if a.fresh:
+    run_name = str(year) + (f"-{a.since}" if a.since else "")
+    mark = out.parent / ".collect" / f"fresh-{run_name}-{out.stem}"
+    import time as _time
+    if a.fresh and not (mark.exists() and _time.time() - mark.stat().st_mtime < 3600):
+        # An agent repeats the very same command to continue: a fresh start counts once an hour.
         import shutil
-        shutil.rmtree(out.parent / ".collect" / str(year), ignore_errors=True)
-    report = Collector(year, out, _zone(a.tz), a.minutes, a.coverage).run()
+        shutil.rmtree(out.parent / ".collect" / run_name, ignore_errors=True)
+        (out.parent / ".collect" / CHATS).unlink(missing_ok=True)
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.touch()
+    report = Collector(year, out, _zone(a.tz), a.minutes, since=a.since).run()
     print(json.dumps(report, ensure_ascii=False))
     return 0 if report["messages"] else 1
+
+
+def _run_name(args):
+    year = args[args.index("--year") + 1] if "--year" in args else None
+    if "--fast" in args:
+        return "fast" + (f"-{year}" if year else "")
+    return year or str(dt.date.today().year)
+
+
+def fast(argv):
+    """tg-wrapped _fast: the whole history in one pass, counts only, one call per chat.
+
+    Telegram's search counts the user's messages in a chat on the server without sending them, and in private
+    chats it ignores dates anyway, so one count per chat is the all-time total. No reading, so no hours, words
+    or peak day: the totals, the top contacts and groups, and own channels' posts. Resumable: every answer is
+    kept in .collect/fast.json."""
+    import time
+    import shutil
+    root = Path("~/tg-wrapped").expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(root).free < 50 * 2 ** 20:
+        raise SystemExit("tg-wrapped: under 50 MB free on the VM's disk. Free some space and start again.")
+    c = Collector(dt.date.today().year, root / "fast.jsonl", minutes=600, cache="fast")
+    me_info = c.profile()
+    me = {str(x).lstrip("@") for x in (me_info["id"], me_info["username"], me_info["name"], "me") if x}
+    me_ref = me_info["id"] if me_info["id"] is not None else (me_info["username"] or "me")
+    _same_account(me_ref)                              # the profile is kept from the last run
+    _keep(root / "profile.json", me_info)              # the card's header
+    chats = c.chats(me)
+    store = root / ".collect" / "fast.json"
+    done = _load(store)
+    order = sorted(chats, key=lambda ch: ch.get("last") or "", reverse=True)   # recent chats first, channels last
+    order.sort(key=lambda ch: ch["kind"] == "channel")
+    began, calls0, asked = time.time(), c.calls_made, 0
+
+    def report(final=False):
+        mine = sum((r.get("mine") or 0) for r in done.values())
+        left = sum(1 for ch in order if str(ch["id"]) not in done)
+        took = time.time() - began
+        print(json.dumps({"done": final, "current": {"run": "fast", "messages": mine, "left": {"chats": left}},
+                          "chats_asked": asked, "calls": c.calls_made - calls0, "seconds": int(took),
+                          "per_second": round((c.calls_made - calls0) / took, 2) if took else None},
+                         ensure_ascii=False), flush=True)
+
+    def ask(chat):
+        got = {"title": chat["title"], "kind": chat["kind"], "last": chat.get("last")}
+        if chat["kind"] != "channel":
+            got["mine"] = c.total(chat=chat["id"], **{"from": me_ref})
+            return got if got["mine"] is not None else None
+        # Telegram gives the admin log to admins only: an answer means the user runs the channel.
+        # chat_info's is_owner is only the creator, and misses channels the user posts in as admin.
+        got["admin"] = c.call("admin_log", chat=chat["id"], limit=1) is not None
+        if got["admin"]:
+            # posts signed by the user: concept channels with many admins count 0 here
+            got["own"], got["posts"] = True, c.total(chat=chat["id"])
+            got["mine"] = c.total(chat=chat["id"], **{"from": me_ref})
+        return got
+
+    def needed(chat):
+        r = done.get(str(chat["id"]))
+        return r is None or chat["kind"] == "channel" and (
+            "admin" not in r or r.get("admin") and "mine" not in r)
+
+    pending, refused = [ch for ch in order if needed(ch)], []
+    try:
+        for attempt in range(4):                         # chats that did not answer get three more tries
+            missed = []
+            for chat in pending:
+                c.failure = None
+                got = ask(chat)
+                if got is None or c.failure == "later":  # no answer now: again later; never: not waited for
+                    (missed if c.failure == "later" else refused).append(chat)
+                    continue
+                done[str(chat["id"])] = got
+                asked += 1
+                if asked % 50 == 0:
+                    _keep(store, done)
+                    _same_account(me_ref)
+                    report()
+            pending = missed
+            if not missed or attempt == 3:
+                break
+            _keep(store, done)
+            _pause(30 * (attempt + 1))
+    finally:                                             # stopped for any reason: what was counted stays
+        _keep(store, done)
+
+    def top(kind, n=10, by="mine"):
+        rows = [r for r in done.values() if r["kind"] in kind and (r.get(by) or 0) > 0]
+        rows.sort(key=lambda r: -(r.get(by) or 0))
+        return [{"title": r["title"], "mine": r.get("mine"), "posts": r.get("posts"),
+                 "last": r.get("last")} for r in rows[:n]]
+
+    by_kind = {}
+    for r in done.values():
+        if r.get("mine") and r["kind"] != "channel":
+            k = by_kind.setdefault(r["kind"], {"chats": 0, "messages": 0})
+            k["chats"] += 1
+            k["messages"] += r["mine"]
+    out = {"mode": "fast", "messages": sum(v["messages"] for v in by_kind.values()), "by_kind": by_kind,
+           "chats_listed": len(chats), "chats_with_mine": sum(v["chats"] for v in by_kind.values()),
+           "incomplete": len(pending), "no_answer": len(refused), "account": str(me_ref),
+           "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
+           "own_channels": top(("channel",), 10),
+           "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
+    out["posts"] = sum(r.get("mine") or 0 for r in done.values() if r["kind"] == "channel")
+    year = int(argv[argv.index("--year") + 1]) if "--year" in argv else dt.date.today().year
+    extra = {}
+    for key, get in (("made", lambda: _made(c, me)), (f"packs-{year}", lambda: _packs(c, year))):
+        path = root / ".collect" / f"{key}.json"         # once a day: @Stickers is asked by message
+        kept = _load(path, hours=24)
+        if key == "made" and kept and "owned" not in kept:         # kept before the owned bots were asked
+            kept = None
+        extra[key[:5]] = kept or get()
+        if key == "made" or extra[key[:5]]["rows"] or not extra[key[:5]]["sets"]:   # unanswered: ask next time
+            _keep(path, extra[key[:5]])
+    out.update(extra)
+    _keep(root / "summary-fast.json", out, 1)
+    if "--year" in argv:                                 # "finished" only once the year is done too
+        return fast_year(year, done, me, me_ref, root, extra)
+    report(final=True)
+    print(json.dumps({"finished": True, "run": "fast", "summary": str(root / "summary-fast.json"),
+                      "incomplete": len(pending)}), flush=True)
+    return 0
+
+
+def fast_year(year, done, me, me_ref, root, extra=None):
+    """One year on top of the all-time pass. A chat with none of the user's messages ever, or quiet since
+    before the year, has none in it either. Groups and channels count by date on Telegram's side; private
+    chats ignore dates in search, so the year's part of them is read, newest first, down to January 1."""
+    import time
+    c = Collector(year, root / f"fast-{year}.jsonl", minutes=600, cache=f"fast-{year}")
+    store = root / ".collect" / f"fast-{year}.json"
+    got = _load(store)
+    began, calls0 = time.time(), c.calls_made
+    todo = [k for k, r in done.items() if r.get("mine")
+            and (r.get("last") or "9999") >= c.since and (k not in got or "cursor" in got[k])]
+
+    def one(key):
+        """The year in one chat. A private chat read part way keeps its counts and its place (cursor): the next
+        try goes on from there, so a slow network or Telegram still loading old history never loses a chat."""
+        r, ref = done[key], int(key) if key.lstrip("-").isdigit() else key
+        if r["kind"] in ("group", "channel"):
+            mine = c.total(chat=ref, since=c.since, until=c.until, **{"from": me_ref})
+            return None if mine is None else {"mine": mine}
+        row = dict(got.get(key) or {"mine": 0, "theirs": 0})
+        cursor, newest = row.pop("cursor", None), row.pop("newest", None)
+        for page, cursor in c.pages(ref, before=cursor, give_up=False):
+            if page is None:
+                return dict(row, cursor=cursor, newest=newest)
+            for when, m in page:
+                if not _service(m):
+                    row["mine" if _from_me(m, me) else "theirs"] += 1
+                    newest = max(newest or when.isoformat(), when.isoformat())
+        return dict(row, last=newest and newest[:10])
+
+    try:
+        for attempt in range(4):                         # what stopped part way gets three more tries
+            missed = []
+            for n, key in enumerate(todo):
+                c.failure = None
+                row = one(key)
+                if row is None and c.failure == "later" or row is not None and "cursor" in row:
+                    missed.append(key)
+                if row is not None:
+                    got[key] = dict(row, title=done[key]["title"], kind=done[key]["kind"])
+                if n % 20 == 0:
+                    _keep(store, got)
+                    _same_account(me_ref)
+                    print(json.dumps({"done": False, "current": {"run": f"fast-{year}", "left": {"chats": len(todo) - n}},
+                                      "calls": c.calls_made - calls0, "seconds": int(time.time() - began)}), flush=True)
+            todo = missed
+            if not missed or attempt == 3:
+                break
+            _keep(store, got)
+            _pause(30 * (attempt + 1))
+    finally:
+        _keep(store, got)
+
+    # The views of the year's posts in the user's own channels: Telegram's stats keep three months only.
+    seen = root / ".collect" / f"views-{year}.json"
+    views = _load(seen, hours=24)
+    if not views:
+        for key, r in done.items():
+            if r.get("kind") == "channel" and r.get("own"):
+                total = 0
+                for page, _cursor in c.pages(int(key) if key.lstrip("-").isdigit() else key, give_up=False):
+                    if page is None:
+                        total = None
+                        break
+                    total += sum(_int(_get(m, "views", "view_count")) or 0 for _when, m in page)
+                if total is not None:
+                    views[key] = total
+        _keep(seen, views)
+
+    def top(kinds, n=10):
+        rows = sorted((r for r in got.values() if r["kind"] in kinds and r.get("mine")), key=lambda r: -r["mine"])
+        return [{k: r.get(k) for k in ("title", "mine", "theirs")} for r in rows[:n]]
+    by_kind = {}
+    for r in got.values():
+        if r.get("mine") and r["kind"] != "channel":
+            k = by_kind.setdefault(r["kind"], {"chats": 0, "messages": 0})
+            k["chats"], k["messages"] = k["chats"] + 1, k["messages"] + r["mine"]
+    out = {"mode": "fast", "year": year, "messages": sum(v["messages"] for v in by_kind.values()), "by_kind": by_kind,
+           "posts": sum(r["mine"] or 0 for r in got.values() if r["kind"] == "channel"),
+           "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
+           "own_channels": top(("channel",)), "seconds": int(time.time() - began), "calls": c.calls_made - calls0,
+           "incomplete": len(todo), "account": str(me_ref), "views": sum(views.values()), **(extra or {})}
+    path = root / f"summary-fast-{year}.json"
+    _keep(path, out, 1)
+    print(json.dumps({"finished": True, "run": f"fast-{year}", "summary": str(path), "incomplete": len(todo)}),
+          flush=True)
+    return 0
+
+
+def _fast_summary(root, year, needed=True):
+    """(summary of a fast run, profile) for a year or all time; None for a summary that is not there or is
+    another account's, unless it is needed: then a plain stop that says what to run."""
+    path = root / f"summary-fast{f'-{year}' if year else ''}.json"
+    f = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    mark = root / ".account"
+    if f and f.get("account") and mark.exists() and mark.read_text().strip() not in ("", f["account"]):
+        if needed:
+            raise SystemExit("tg-wrapped: this summary is another Telegram account's. Run tg-wrapped start for this one.")
+        f = None
+    if f is None and needed:
+        raise SystemExit(f"tg-wrapped: nothing counted to draw yet. Run tg-wrapped start --fast"
+                         f"{f' --year {year}' if year else ''} and wait for finished.")
+    me = json.loads((root / "profile.json").read_text(encoding="utf-8")) if (root / "profile.json").exists() else {}
+    return f, me
+
+
+# The live recap: the user's numbers and words go into one line of widget/recap.loom.
+RECAP = {
+    "en": {"recap": "Telegram Recap", "recap_ever": "All-time Telegram Recap", "ever": "All time", "your": "Your",
+           "open": "Open", "sent": "You sent", "in": "in {year}", "in_ever": "in total", "perDay": "per day",
+           "allTime": "all time", "wrote": "You wrote to", "groupsIn": "You wrote in",
+           "split": "Where your messages went", "toPeople": "to people", "inGroups": "in groups", "toBots": "to bots",
+           "posted": "You posted", "postsIn": "in your channels", "more": "And also", "again": "Play Recap",
+           "story": "Stories", "chat": "Send to a chat", "askStory": "Post my Telegram Recap to Stories",
+           "askChat": "Send my Telegram Recap to a chat", "views": "views in your channels",
+           "stars": "Stars on balance", "gifts": "gifts received", "worth": "worth {n} Stars", "since": "since {d}",
+           "bot": "favorite bot", "contacts": "contacts", "allOn": "all {what}",
+           "spentOn": {"gift": "on gifts", "reaction": "on reactions", "subscription": "on subscriptions",
+                       "message": "on messages", "payment": "on purchases"}, "strangers": "people outside contacts you wrote to",
+           "packsTop": "Your stickers and emoji were used", "new": "{n} new in {year}",
+           "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]},
+    "ru": {"recap": "Итоги Telegram", "recap_ever": "Итоги Telegram за всё время", "ever": "Всё время", "your": "Мои",
+           "open": "Открыть", "sent": "Вы отправили", "in": "за {year} год", "in_ever": "за всё время",
+           "perDay": "в день", "allTime": "за всё время", "wrote": "Вы написали", "groupsIn": "Вы писали в",
+           "split": "Кому ушли сообщения", "toPeople": "людям", "inGroups": "в группы", "toBots": "ботам",
+           "posted": "Вы опубликовали", "postsIn": "в своих каналах", "more": "А ещё", "again": "Смотреть итоги",
+           "story": "В сторис", "chat": "Отправить в чат", "askStory": "Опубликуй мои итоги в сторис",
+           "askChat": "Отправь мои итоги в чат", "views": "просмотры в каналах", "stars": "звёзды на балансе",
+           "gifts": "полученные подарки", "worth": "на {n} звёзд", "since": "с {d}", "bot": "любимый бот",
+           "contacts": "контакты", "allOn": "всё {what}",
+           "spentOn": {"gift": "на подарки", "reaction": "на реакции", "subscription": "на подписки",
+                       "message": "на сообщения", "payment": "на покупки"},
+           "strangers": "не из контактов, кому вы писали", "packsTop": "Ваши стикеры и эмодзи отправили",
+           "new": "{n} новых за {year}", "sep": "\u202f",
+           "months": ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]},
+}
+
+
+def _loom(value):
+    """A JSON-like value as a Loom literal."""
+    if value is None:
+        return "nil"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(int(value)) if float(value).is_integer() else repr(float(value))
+    if isinstance(value, str):
+        return '"' + re.sub(r"[\x00-\x1f]", " ", value.replace("\\", "\\\\").replace('"', '\\"')) + '"'
+    if isinstance(value, dict):
+        return "[" + ", ".join(f"{_loom(str(k))}: {_loom(v)}" for k, v in value.items()) + "]" if value else "[:]"
+    return "[" + ", ".join(_loom(v) for v in value) + "]"
+
+
+def _decor():
+    """The widget's decor as path data: the city lights on the planet and the links between them.
+    Seeded, so every recap looks the same. Each path spans a 1000 x 1000 box (Loom fits a path
+    to its own bounds); the planet is the circle inscribed in it."""
+    import random
+    box, end, rnd = "M0 0L0 0", "M1000 1000L1000 1000", random.Random(2026)
+
+    def rim(x):
+        return 500 - math.sqrt(max(0.0, 250000 - (x - 500) ** 2))
+
+    def below(x, t):                                     # t: 0 at the horizon, 1 deep; dense near the horizon
+        return x, rim(x) + 170 * t ** 1.6
+
+    def dots(points, size):
+        return box + "".join(f"M{x:.0f} {y:.0f}h{size}v{size}h-{size}z" for x, y in points) + end
+
+    cities = [below(rnd.uniform(290, 710), rnd.uniform(0.05, 0.85)) for _ in range(18)]
+    bright, dim, links = [], [], []
+    for cx, cy in cities:
+        for _ in range(rnd.randint(7, 16)):
+            x, y = cx + rnd.gauss(0, 10), cy + rnd.gauss(0, 5)
+            if y > rim(x) + 2:
+                (bright if rnd.random() < 0.5 else dim).append((x, y))
+    dim += [below(rnd.uniform(265, 735), rnd.random()) for _ in range(170)]
+    for _ in range(11):
+        (x1, y1), (x2, y2) = rnd.sample(cities, 2)
+        if abs(x2 - x1) >= 60:
+            mx = (x1 + x2) / 2
+            links.append(f"M{x1:.0f} {y1:.0f}Q{mx:.0f} {max(min(y1, y2) - abs(x2 - x1) * 0.18, rim(mx) + 3):.0f} "
+                         f"{x2:.0f} {y2:.0f}")
+    return {"cityLights": dots(bright, 3), "cityGlow": dots(dim, 2), "cityLinks": box + "".join(links) + end}
+
+
+def recap_head(name, lang):
+    """The cover's first line: the first name with an English possessive (Alex’s, James’s), or the name
+    alone where an English ’s would not fit (another script, or Russian)."""
+    words = (name or "").split()
+    if not words:
+        return RECAP[lang]["your"]
+    first = words[0]
+    return first + "’s" if lang == "en" and re.search(r"[A-Za-z]$", first) else first
+
+
+def _walk(x, key=""):
+    """Every (key, value) in a tool's answer, depth first; a list's items come under the list's key."""
+    for k, v in x.items() if isinstance(x, dict) else ((key, v) for v in x) if isinstance(x, list) else ():
+        yield str(k).lower(), v
+        yield from _walk(v, str(k).lower())
+
+
+def _number(x, *keys):
+    """The first number under one of keys, in that order, anywhere in an answer."""
+    for key in keys:
+        for k, v in _walk(x):
+            if k == key and not isinstance(v, (list, bool)) and _int(v) is not None:
+                return _int(v)
+    return None
+
+
+def _views(x):
+    """The total of the views series in an audience_stats answer."""
+    for k, v in _walk(x):
+        if isinstance(v, dict) and (k == "views" or str(v.get("name")).lower() == "views") and _int(v.get("total")):
+            return _int(v["total"])
+    return None
+
+
+def _made(c, me):
+    """Bots and mini apps made through @BotFather and sets started in @Stickers, by year: both chats read
+    whole (a few calls), nothing sent. A bot made in @BotFather's chat is dated by its "Congratulations on
+    your new bot" there; one made in @BotFather's mini app leaves nothing in the chat, so the bots the user
+    owns (my_bots, one approval) are added, dated by their ids (_bot_days)."""
+    out, dated = {"bots": {}, "apps": {}, "sets": {}}, []
+    for bot in ("@BotFather", "@Stickers"):
+        before = None
+        for _ in range(80):
+            got = c.call("read_messages", chat=bot, limit=100, **({"before": before} if before else {}))
+            msgs = _records(got, "messages", "items")
+            for m in msgs:
+                text, mine = str(_get(m, "text", "message") or ""), _from_me(m, me)
+                kind = ("bots" if not mine and "Congratulations on your new bot" in text else
+                        "apps" if mine and text.startswith("/newapp") else
+                        "sets" if mine and re.match(r"/new(pack|emojipack|video|animated|masks)\b", text) else "")
+                when = c.when(_get(m, "date", "time", "timestamp"))
+                if kind and when:
+                    out[kind][str(when.year)] = out[kind].get(str(when.year), 0) + 1
+                if kind == "bots" and when:            # its link, and its id from its token: the token is not kept
+                    link, token = re.search(r"t\.me/(\w+)", text), re.search(r"\b(\d{5,}):[\w-]{30,}", text)
+                    dated.append({"name": link.group(1).lower() if link else "", "day": when.date(),
+                                  "id": int(token.group(1)) if token else None})
+            ids = [i for i in (_int(_get(m, "id", "message_id")) for m in msgs) if i]
+            before = _get(got, "next_before") if isinstance(got, dict) else None
+            before = before or (min(ids) if len(msgs) >= 100 else None)
+            if not before:
+                break
+    owned = [{"name": str(_get(b, "username", "bot", "handle") or "").lstrip("@").lower(),
+              "id": _int(_get(b, "id", "user_id", "bot_id"))} for b in _records(c.call("my_bots"), "bots", "items")]
+    for b in owned:                                     # a list without ids: the id from the bot's profile
+        if not b["id"] and b["name"]:                   # (chat_info needs no approval)
+            b["id"] = _int(_get(c.call("chat_info", chat="@" + b["name"]), "id", "user_id", "chat_id"))
+    for day in _bot_days(owned, dated, dt.date.today()):
+        y = str(day.year) if day else "?"
+        out["bots"][y] = out["bots"].get(y, 0) + 1
+    out["owned"] = len(owned)
+    return out
+
+
+def _bot_days(owned, dated, today):
+    """The day each owned bot that @BotFather's chat does not date was made: owned is [{name, id}], dated
+    [{name, id, day}] from the chat, where a renamed bot is known by its id. Telegram hands out ids in order,
+    so such a bot's day goes in proportion to its id between the dated bots around it, and past them at their
+    own pace (ids a day, oldest to newest). None where nothing dates it."""
+    ids = {b["name"]: b["id"] for b in owned if b["name"] and b["id"]}
+    known = sorted({(d["id"] or ids[d["name"]], d["day"]) for d in dated if d["id"] or d["name"] in ids})
+    names, seen = {d["name"] for d in dated if d["name"]}, {k[0] for k in known}
+    pace = (known[-1][0] - known[0][0]) / (known[-1][1] - known[0][1]).days \
+        if len(known) > 1 and known[-1][1] > known[0][1] and known[-1][0] > known[0][0] else None
+    days = []
+    for b in owned:
+        if b["name"] in names or b["id"] in seen:
+            continue
+        if not b["id"]:
+            days.append(None)
+            continue
+        lo = max((k for k in known if k[0] < b["id"]), default=None)
+        hi = min((k for k in known if k[0] > b["id"]), default=None)
+        if lo and hi:
+            day = lo[1] + (hi[1] - lo[1]) * ((b["id"] - lo[0]) / (hi[0] - lo[0]))
+        elif pace and (lo or hi):
+            day = (lo or hi)[1] + dt.timedelta(days=(b["id"] - (lo or hi)[0]) / pace)
+        else:                                           # one dated bot: newer than it is its day or later
+            day = lo[1] if lo and lo[1].year == today.year else None
+        days.append(min(day, today) if day else None)
+    return days
+
+
+def _ask_stickers(c, texts, wanted):
+    """Say texts to @Stickers one by one; its answer to the last, if it holds wanted. Only replies newer than
+    the newest message before each text count. Dictator asks the user to allow each message."""
+    def newer(than):                                    # the bot's messages after id than, and the newest id
+        got = _records(c.call("read_messages", chat="@Stickers", limit=10), "messages", "items")
+        top = max([_int(_get(m, "id", "message_id")) or 0 for m in got] or [0])
+        return [m for m in got if (_int(_get(m, "id", "message_id")) or 0) > than
+                and not _get(m, "outgoing", "out", "from_me")], top
+    reply = None
+    for text in texts:
+        top = newer(0)[1]
+        if c.call("send_message", chat="@Stickers", text=text) is None:    # not allowed: no more asking
+            print(json.dumps({"stickers": "not sent", "why": c.shapes.get("send_message error")}), flush=True)
+            return None
+        reply = None
+        for _ in range(20):
+            _pause(1.5)
+            got, _top = newer(top)
+            if got:
+                _pause(2)                                # a long answer comes in several messages
+                got, _top = newer(top)
+                got.sort(key=lambda m: _int(_get(m, "id", "message_id")) or 0)
+                reply = "\n".join(str(_get(m, "text", "message") or "") for m in got)
+                break
+        if reply is None:
+            return None
+    return reply if wanted.lower() in reply.lower() else None
+
+
+def _packs(c, year):
+    """The user's own sticker and emoji sets: how many, and for @Stickers' top five (/packtop) the uses and
+    installs in the year and ever. @Stickers answers messages only: 1 + 3 per set, each allowed by the user."""
+    sets = _records(c.call("my_sticker_sets", action="list"), "sets", "items")
+    out = {"sets": len(sets), "rows": []}
+    by = {str(_get(x, "title") or "").strip(): x for x in sets}
+    top = _ask_stickers(c, ["/packtop 5"], "#1") if sets else None
+
+    def num(text, label):
+        hit = re.search(label + r":\s*([\d,. \u202f]+)", text or "")
+        return int(re.sub(r"\D", "", hit.group(1)) or 0) if hit else 0
+    for title in re.findall(r"^#\d+\s+(.+)$", top or "", re.M)[:5]:
+        x = by.get(title.strip())
+        short = _get(x or {}, "short_name", "name")
+        total = _ask_stickers(c, ["/packstats", short], "Total usage") if short else None
+        part = total and _ask_stickers(c, [str(year)], str(year))
+        if total:
+            out["rows"].append({"name": title.strip(), "kind": _get(x, "kind") or "stickers",
+                                "uses": num(part, "Usage"), "installs": num(part, "Installed"),
+                                "ever": num(total, "Total usage"), "ever_installs": num(total, "Total installed")})
+    return out
+
+
+SPENT_ON = (("gift", "gift"), ("reaction", "reaction"), ("subscri", "subscription"), ("message", "message"),
+            ("payment", "payment"), ("purchase", "payment"), ("media", "payment"), ("bot", "payment"))
+
+
+def _spent(ask, year):
+    """The Stars the user spent in the year (or ever): the outgoing transactions of stars_history, a page of
+    100 at a time, by what they went on (SPENT_ON; the rest is "other"). A withdrawal is not spending. None if
+    Telegram did not answer."""
+    stars, kinds, offset = 0, collections.Counter(), 0
+    dates = {"from_date": f"{year}-01-01", "until_date": f"{year}-12-31"} if year else {}
+    for _ in range(30):
+        page = ask("stars_history", direction="outgoing", limit=100, offset=offset, **dates)
+        if page is None:
+            return {"stars": stars, "kinds": dict(kinds)} if stars else None
+        for x in _records(page, "transactions", "items"):
+            kind, amount = str(_get(x, "kind", "type") or "").lower(), _int(_get(x, "amount", "stars")) or 0
+            if amount < 0 and "withdraw" not in kind:
+                stars += -amount
+                kinds[next((name for word, name in SPENT_ON if word in kind), "other")] += -amount
+        offset = _get(page, "next_offset") if isinstance(page, dict) else None
+        if not offset or not _get(page, "more"):
+            break
+    return {"stars": stars, "kinds": dict(kinds)}
+
+
+def _more(root, me, f, year, w, t):
+    """The tiles of the recap's "And also" page: the own channels' views this year, the Stars spent and on
+    balance, profile gifts, the favourite bot, the contacts. One call each (the Stars spent: a page per 100),
+    kept a day in .collect; what a tool does not answer is left out."""
+    path = root / ".collect" / f"extras-{year or 'all'}.json"
+    raw = _load(path, hours=24)
+
+    def ask(tool, **arguments):
+        try:
+            return harness(tool, arguments, timeout=90)
+        except Exception:
+            return None
+    if not raw:
+        done = _load(root / ".collect" / "fast.json", hours=24 * 366)
+        ids = {r.get("title"): k for k, r in done.items() if r.get("kind") == "channel"}
+        own = [ids[c["title"]] for c in f.get("own_channels") or [] if c.get("mine") and c.get("title") in ids][:3]
+        contacts, total = _contacts(ask)
+        raw = {"stars": ask("stars_balance"), "gifts": ask("profile_gifts", limit=50), "spent": _spent(ask, year),
+               "views": [ask("audience_stats", chat=int(k) if k.lstrip("-").isdigit() else k, graphs=["views"],
+                             from_date=f"{year}-01-01") for k in own] if year else [],
+               "contacts": {"total": total or len(contacts), "ids": [str(_get(c, "id", "chat_id")) for c in contacts]}}
+        if raw["stars"] is not None or raw["gifts"] is not None:      # Telegram answered: keep it for the posters
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _keep(path, raw)
+    elif "spent" not in raw:                             # kept before the Stars spent were asked
+        raw["spent"] = _spent(ask, year)
+        if raw["spent"] is not None:
+            _keep(path, raw)
+    out = []
+
+    def tile(v, label, i, c, sub=""):
+        out.append({"v": v, "l": label, "s": sub, "i": i, "c": c})
+    answers = [v for v in raw.get("views") or [] if _views(v)]
+    views = sum(_views(v) for v in answers)
+    start = min((g["from"][:10] for v in answers for k, g in _walk(v) if k == "views" and isinstance(g, dict)
+                 and str(g.get("from"))[:2] == "20"), default="")          # Telegram keeps only the last months
+    if f.get("views"):                                   # the year's posts, counted by the year's run
+        tile(w.num(f["views"]), t["views"], "eye.fill", "#2f80ff")
+    elif views:
+        tile(w.num(views), t["views"], "eye.fill", "#2f80ff",
+             t["since"].format(d=w.day(start)) if year and start > f"{year}-01-01" else "")
+    made = f.get("made") or {}
+
+    def mine(kind):                                     # made in the year, or ever
+        got = made.get(kind) or {}
+        return int(got.get(str(year)) or 0) if year else sum(got.values())
+    bots, apps, ever = mine("bots"), mine("apps"), sum((made.get("bots") or {}).values())
+    if bots:
+        tile(w.num(bots), w.plural("madebot", bots), "hammer.fill", "#1fc7a5",
+             f'{w.num(apps)} {w.plural("app", apps)}' if apps else
+             f'{w.num(ever)} {t["allTime"]}' if year and ever > bots else "")
+    gifts = _records(raw.get("gifts"), "gifts", "items")
+    count = _int(_get(raw.get("gifts"), "count", "total")) or len(gifts)
+    worth = sum(_number(g, "stars", "stars_value", "value", "star_count") or 0 for g in gifts)
+    if count:
+        tile(w.num(count), t["gifts"], "gift.fill", "#ff4f8b", t["worth"].format(n=w.num(worth)) * bool(worth))
+    spent = raw.get("spent") or {}
+    if spent.get("stars"):
+        on, most = max((spent.get("kinds") or {}).items(), key=lambda kv: kv[1], default=("", 0))
+        what = t["spentOn"].get(on, "")
+        tile(w.num(spent["stars"]), w.plural("spentstar", spent["stars"]), "cart.fill", "#ff9f0a",
+             (t["allOn"].format(what=what) if most >= spent["stars"] else f"{w.num(most)} {what}") if what else "")
+    stars = _number(raw.get("stars"), "balance", "stars", "amount")
+    if stars:
+        tile(w.num(stars), t["stars"], "star.fill", "#ffb300")
+    bot = (f.get("top_bots") or [{}])[0]
+    if bot.get("mine"):
+        tile(bot.get("title") or "?", t["bot"], "heart.fill", "#ff5a5f",
+             f'{w.num(bot["mine"])} {w.plural("message", bot["mine"])}')
+    sets, new = int((f.get("packs") or {}).get("sets") or 0), mine("sets")
+    if sets:
+        tile(w.num(sets), w.plural("set", sets), "face.smiling.inverse", "#8e5bff",
+             t["new"].format(n=w.num(new), year=year) if year and new else "")
+    c = raw.get("contacts") or {}
+    if c.get("total"):
+        tile(w.num(c["total"]), t["contacts"], "person.crop.circle.fill", "#34c759")
+    known = set(c.get("ids") or [])
+    if known and len(known) >= c["total"]:
+        store = _load(root / ".collect" / (f"fast-{year}.json" if year else "fast.json"), hours=24 * 366)
+        strangers = sum(1 for k, r in store.items() if r.get("kind") == "person" and r.get("mine") and k not in known)
+        if strangers:
+            tile(w.num(strangers), t["strangers"], "hand.wave.fill", "#ff9f0a")
+    return out[:6]
+
+
+def widget(argv):
+    """tg-wrapped widget [--year Y] [--lang ru] [--poster story|card]: the recap as a live widget in the
+    assistant chat, ~/widgets/tg-recap/widget.loom, from the fast run; send_widget shows it. --poster writes the
+    last page standing still (tg-recap-story 9:16, tg-recap-card 16:9) for preview_widget to draw as a picture."""
+    ap = argparse.ArgumentParser(prog="tg-wrapped widget")
+    ap.add_argument("--year", type=int)
+    ap.add_argument("--lang", choices=sorted(RECAP), default="en")
+    ap.add_argument("--poster", choices=("story", "card"))
+    ap.add_argument("--page", help=argparse.SUPPRESS)    # one page standing open, for preview_widget
+    a = ap.parse_args(argv)
+    root = Path("~/tg-wrapped").expanduser()
+    f, me = _fast_summary(root, a.year)
+    w, t = Words(a.lang), RECAP[a.lang]
+    num, plural = w.num, w.plural
+    kinds = f.get("by_kind") or {}
+    chats = {k: int((kinds.get(k) or {}).get("chats") or 0) for k in ("person", "group", "bot")}
+    sent = {k: int((kinds.get(k) or {}).get("messages") or 0) for k in ("person", "group", "bot")}
+    n, posts, every = int(f.get("messages") or 0), int(f.get("posts") or 0), 0
+    if a.year:
+        ever = _fast_summary(root, None, needed=False)[0]
+        every = int(ever.get("messages") or 0) if ever else 0
+    days = ((min(dt.date.today(), dt.date(a.year, 12, 31)) - dt.date(a.year, 1, 1)).days + 1) if a.year else 0
+    per_day, all_chats = round(n / days) if days > 0 else 0, sum(chats.values())
+
+    def top(key):
+        return [{"name": r.get("title") or "?", "n": int(r["mine"]), "v": num(r["mine"])}
+                for r in f.get(key) or [] if r.get("mine")][:5]
+
+    def tile(v, label, i, c):                           # a number, what it counts, an SF Symbol and its colour
+        return [{"v": num(v), "l": label, "s": "", "i": i, "c": c}] if v else []
+
+    final = (tile(n, plural("sentmsg", n), "paperplane.fill", "#2f80ff")
+             + tile(chats["person"], plural("peer", chats["person"]), "person.2.fill", "#00b8f0")
+             + tile(chats["group"], plural("groupw", chats["group"]), "person.3.fill", "#8e5bff")
+             + tile(chats["bot"], plural("botw", chats["bot"]), "cpu.fill", "#1fc7a5")
+             + tile(posts, plural("postw", posts), "megaphone.fill", "#ff9f0a")
+             + tile(every, f'{plural("message", every)} {t["allTime"]}', "infinity", "#ff4f8b")
+             + tile(per_day, f'{plural("message", per_day)} {t["perDay"]}', "calendar", "#34c759")
+             + tile(all_chats, plural("chatw", all_chats), "bubble.left.and.bubble.right.fill", "#5e8bff"))
+    rest = final[1:]                                     # the posters show the messages big, so their tiles skip it
+    short = {"person.2.fill": plural("person", chats["person"]), "person.3.fill": plural("group", chats["group"]),
+             "cpu.fill": plural("bot", chats["bot"]), "megaphone.fill": plural("post", posts)}
+    split = [{"id": k, "count": sent[k], "color": c, "v": num(sent[k]), "l": t[label],
+              "s": f"{num(chats[k])} {plural('chat', chats[k])}"}
+             for k, c, label in (("person", "#2f80ff", "toPeople"), ("group", "#8e5bff", "inGroups"),
+                                 ("bot", "#1fc7a5", "toBots")) if sent[k]]
+    people, groups, channels = top("top_people"), top("top_groups"), top("own_channels")
+    k = "uses" if a.year else "ever"                     # the sets' numbers in the year, or ever
+    sets = sorted((r for r in (f.get("packs") or {}).get("rows") or [] if r.get(k)), key=lambda r: -r[k])[:5]
+    uses = sum(r[k] for r in sets)
+    more = _more(root, me, f, a.year, w, t)
+    pages = [("sent", True), ("split", len(split) > 1), ("people", people), ("groups", groups),
+             ("channels", posts and channels), ("stickers", sets), ("more", more), ("final", True)]
+    data = {
+        "head": recap_head(me.get("name"), a.lang), "year": str(a.year or ""), "big": str(a.year or t["ever"]),
+        "sep": w.sep, "cw": 0.64 if a.lang == "ru" else 0.53, "pages": [p for p, keep in pages if keep], "messages": n,
+        "v": {"messages": num(n), "people": num(chats["person"]), "groups": num(chats["group"]), "posts": num(posts),
+              "uses": num(uses)},
+        "chips": [{"i": i, "v": num(v)} for i, v in (("paperplane.fill", n), ("person.2.fill", chats["person"]),
+                                                    ("megaphone.fill", posts) if posts else ("person.3.fill", chats["group"])) if v],
+        "sentTiles": [x for x in final if x["i"] in ("calendar", "infinity", "bubble.left.and.bubble.right.fill")],
+        "split": split, "topPeople": people, "topGroups": groups, "topChannels": channels,
+        "topSets": [{"name": r["name"], "n": r[k], "v": num(r[k])} for r in sets],
+        "more": more, "final": final[:6], "story": rest[:6],
+        "pairs": [dict(x, l=short.get(x["i"], x["l"])) for x in rest[:4]],      # the card is small: one word each
+        "t": dict({x: v for x, v in t.items() if x not in ("months", "spentOn")}, recap=t["recap"] if a.year else t["recap_ever"],
+                  messagesIn=f'{plural("message", n)} {t["in"].format(year=a.year) if a.year else t["in_ever"]}',
+                  people=plural("person_to", chats["person"]), groups=plural("group_in", chats["group"]),
+                  postsIn=f'{plural("post", posts)} {t["postsIn"]}',
+                  usesIn=f'{plural("time", uses)} {t["in"].format(year=a.year) if a.year else t["in_ever"]}'),
+    }
+    name = "tg-recap" + (f"-{a.poster}" if a.poster else "") + (f"-{a.page}" if a.page else "")
+    lines = {"state data": data, "state poster": a.poster or "", **{f"func {k}()": v for k, v in _decor().items()}}
+    if a.page:
+        pages = data["pages"]
+        lines.update({"state stage": 2, "state page": pages.index(a.page) if a.page in pages else int(a.page)})
+    source = (Path(__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+    source, hits = re.subn(r"^(state data|state poster|state stage|state page|func \w+\(\)) = .*$",
+                           lambda m: f"{m[1]} = {_loom(lines[m[1]])}" if m[1] in lines else m[0], source, flags=re.M)
+    if hits < len(lines) or len(source.encode()) > 65536:
+        raise SystemExit("tg-wrapped: the widget template is damaged; install the plugin again.")
+    out = Path(f"~/widgets/{name}/widget.loom").expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _keep(out, text=source)
+    print(json.dumps({"widget": name, "file": str(out),
+                      "next": f'{"preview_widget" if a.poster else "send_widget"} {{"name": "{name}"}}'}))
+    return 0
+
+
+def fast_card(argv):
+    """tg-wrapped card [--year Y] [--lang ru] [--theme night] [--style S] [--private] [--png]: the card of a
+    fast run, from summary-fast(-Y).json. Without --year, the all-time one."""
+    ap = argparse.ArgumentParser(prog="tg-wrapped card")
+    ap.add_argument("--year", type=int)
+    ap.add_argument("--lang", choices=sorted(TEXT), default="en")
+    ap.add_argument("--theme", choices=("day", "night"), default="day")
+    ap.add_argument("--style", choices=("random",) + STYLES, default="random")
+    ap.add_argument("--private", action="store_true")
+    ap.add_argument("--png", action="store_true")
+    a = ap.parse_args(argv)
+    root = Path("~/tg-wrapped").expanduser()
+    name = f"fast-{a.year}" if a.year else "fast"
+    f, me = _fast_summary(root, a.year)
+    today = dt.date.today()
+    year = a.year or today.year
+    s = {"fast": f, "year": year, "year_known": bool(a.year), "peak_hour": None,
+         "range": (f"{year}-01-01", min(today, dt.date(year, 12, 31)).isoformat())}
+    handle = "@" + me["username"] if me.get("username") else me.get("name") or ""
+    out = root / f"card-{name}.html"
+    style = pick_style(a.style)
+    out.write_text(render_card("fast", s, handle, a.theme, a.lang, a.private, CREDIT, style), encoding="utf-8")
+    report = {"html": str(out), "style": style}
+    if a.png:
+        png = out.with_suffix(".png")
+        report["png"] = str(png) if to_png(out, png) else None
+    print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
+def start(argv):
+    """tg-wrapped start [collect options]: collect in the background until done, then write the summary.
+    The agent's terminal stops a command after a minute; this keeps going on its own."""
+    import subprocess
+    if "_loop" not in globals() and "--fast" not in argv:     # the plugin's copy has the fast count only
+        argv = ["--fast", *argv]
+    root = Path("~/tg-wrapped").expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    name = _run_name(argv)
+    # One fast count at a time: two would ask Telegram everything twice. A year's count writes the
+    # all-time summary too.
+    busy = [p for p in root.glob("run-fast*.pid" if "--fast" in argv else f"run-{name}.pid") if _alive(p)]
+    if busy:
+        print(json.dumps({"started": False, "running": True, "run": busy[0].stem[4:], "next": "tg-wrapped status"}))
+        return 0
+    pid_file, log = root / f"run-{name}.pid", root / f"run-{name}.log"
+    with open(log, "a", encoding="utf-8") as out:
+        out.write(json.dumps({"started": True}) + "\n")         # status reads from here: the last run's end is not this one's
+        out.flush()
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_fast" if "--fast" in argv else "_loop",
+                                 *argv], stdout=out,
+                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    pid_file.write_text(str(proc.pid))
+    print(json.dumps({"started": True, "run": name, "pid": proc.pid, "log": str(log),
+                      "next": "tg-wrapped status (any time; the run keeps going by itself)"}))
+    return 0
+
+
+def _loop(argv):
+    import subprocess, time
+    root = Path("~/tg-wrapped").expanduser()
+    name = _run_name(argv)
+    report, fails = None, 0
+    lang = argv[argv.index("--lang") + 1] if "--lang" in argv else "en"
+    if "--lang" in argv:
+        i = argv.index("--lang")
+        argv = argv[:i] + argv[i + 2:]
+    while True:
+        done = subprocess.run([sys.executable, os.path.abspath(__file__), "collect", "--minutes", "10", *argv],
+                              capture_output=True, text=True)
+        sys.stdout.write(done.stderr[-2000:] + done.stdout)
+        sys.stdout.flush()
+        if "tg-wrapped:" in done.stderr:                 # it stopped and said why, and status shows it
+            return 1
+        lines = [l for l in done.stdout.splitlines() if l.startswith("{")]
+        try:
+            report = json.loads(lines[-1])
+        except (IndexError, ValueError):
+            fails += 1
+            if fails > 20:
+                print(json.dumps({"stopped": "collect kept failing", "run": name}))
+                return 1
+            time.sleep(min(60, 5 * fails))
+            continue
+        fails = 0
+        if report.get("done"):
+            break
+        time.sleep(2)
+    args = [report.get("out")] + (["--year", argv[argv.index("--year") + 1]] if "--year" in argv else [])
+    summary_path = root / f"summary-{name}.json"
+    import contextlib, io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        try:
+            summary([a for a in args if a] + ["--lang", lang, "--out", str(summary_path)])
+        except SystemExit as e:
+            print(json.dumps({"summary_failed": str(e)}))
+    print(json.dumps({"finished": True, "run": name, "summary": str(summary_path)}))
+    return 0
+
+
+def status(_argv):
+    """tg-wrapped status: every background run, whether it is still going, and its latest progress."""
+    root = Path("~/tg-wrapped").expanduser()
+    runs = []
+    for pid_file in sorted(root.glob("run-*.pid")):
+        name, alive = pid_file.stem[4:], _alive(pid_file)
+        log = root / f"run-{name}.log"
+        last, incomplete, error, tail = None, None, None, None
+        finished = False
+        if log.exists():
+            for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-400:]:
+                if line.startswith("tg-wrapped:"):              # what a run stopped with, in its own words
+                    error = line
+                elif line.strip() and not line.startswith("{"):
+                    tail = line.strip()                         # a crash's last word, if it said nothing else
+                if line.startswith("{"):
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if row.get("started"):
+                        finished, last, incomplete, error, tail = False, None, None, None, None
+                    finished = finished or bool(row.get("finished"))
+                    incomplete = row.get("incomplete", incomplete) if row.get("finished") else incomplete
+                    if "done" in row:
+                        last = row
+        cur = (last or {}).get("current") or last or {}
+        runs.append({"run": name, "running": alive, "finished": finished,
+                     "summary": str(root / f"summary-{name}.json") if finished else None,
+                     "messages": cur.get("messages"), "left": cur.get("left"), "incomplete": incomplete,
+                     "error": None if alive or finished else error or tail})
+    print(json.dumps({"runs": runs}, ensure_ascii=False))
+    return 0
 
 
 # --------------------------------------------------------------------------- cli
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
-    if argv[:1] == ["probe"]:
-        return probe()
-    if argv[:1] == ["collect"]:
-        return collect(argv[1:])
+    # Telegram's text field turns -- into a long dash, and the agent copies what it was sent: —year is --year
+    argv = ["--" + x[1:] if len(x) > 1 and x[0] in "\u2014\u2013" else x for x in argv]
+    names = {"collect": "collect", "summary": "summary", "start": "start", "card": "fast_card", "widget": "widget",
+             "_fast": "fast", "_loop": "_loop", "status": "status"}
+    commands = {k: globals()[f] for k, f in names.items() if f in globals()}   # the plugin's copy has fewer
+    if argv[:1] and argv[0] in commands:
+        if argv[0] != "_loop":                           # the run's own steps: start already did this
+            account()
+        return commands[argv[0]](argv[1:])
+    if argv[:1] == ["--version"]:
+        print(__version__)
+        return 0
     if argv[:1] == ["call"]:                             # tg-wrapped call message_counts '{"chat": "me"}'
         print(json.dumps(harness(argv[1], json.loads(argv[2]) if len(argv) > 2 else {}), ensure_ascii=False))
         return 0
+    if "export_cards" not in globals():
+        raise SystemExit("tg-wrapped: this copy counts in Dictator only. Cards from a Telegram export: the full "
+                         "script at github.com/pewpewgogo/tg-wrapped.")
+    return globals()["export_cards"](argv)
+
+
+def export_cards(argv):
+    """Cards from a Telegram Desktop export (result.json, its folder or a .zip) and/or .jsonl rows."""
     ap = argparse.ArgumentParser(description="A year of your Telegram on one card.")
     ap.add_argument("input", nargs="+", help="Telegram Desktop export (result.json, its folder, or a .zip of it) "
                     "and/or .jsonl rows; several files are counted together")
@@ -2736,8 +3759,8 @@ def main(argv=None):
             shot = png.with_name(f"{png.stem}-{kind}.png")
             card["png"] = str(shot) if used and to_png(page, shot, a.scale) else None
         if not used:
-            report["png_hint"] = ("No headless browser found. Install one (pip install playwright && "
-                                  "playwright install chromium), or open the HTML and screenshot the card.")
+            report["png_hint"] = ("No headless browser in the VM: call mcp__harness__install_packages with apt "
+                                  "[\"chromium\", \"fonts-noto-color-emoji\"], then draw again. Not pip or playwright.")
     print(json.dumps(report, ensure_ascii=False))
     return 0
 

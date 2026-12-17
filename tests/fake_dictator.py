@@ -2,7 +2,9 @@
 
 Nobody knows the exact shape of the real results from outside Dictator, so the collector is tested
 against two spellings of the same data and has to count both the same way."""
-import datetime as dt, http.server, json, random, sys, threading
+import datetime as dt, http.server, json, os, random, sys, threading
+
+DELAY = float(os.environ.get("FAKE_DELAY") or 0)
 
 def build(seed=3):
     rnd = random.Random(seed)
@@ -16,28 +18,75 @@ def build(seed=3):
         {"id": -501, "title": "Pixel Weather", "type": "channel", "unread": 4},
         {"id": -502, "title": "Tiny Deploys", "type": "channel", "unread": 30},
         {"id": -503, "title": "Alex Ships", "type": "channel", "unread": 0},
+        {"id": 203, "title": "Old Friend", "type": "user", "unread": 0},     # quiet since 2024
     ]
     history = {}
     for c in chats:
-        n = {100: 40, 201: 900, 202: 120, -301: 1500, -302: 200, 401: 30, -501: 300, -502: 500, -503: 46}[c["id"]]
-        msgs, t = [], dt.datetime(2025, 11, 1, 9, 0, tzinfo=dt.timezone.utc)
+        n = {100: 40, 201: 900, 202: 120, -301: 1500, -302: 200, 401: 30, -501: 300, -502: 500, -503: 46, 203: 50}[c["id"]]
+        msgs, t = [], dt.datetime(2025 if c["id"] != 203 else 2023, 11, 1, 9, 0, tzinfo=dt.timezone.utc)
         for i in range(1, n + 1):
-            t += dt.timedelta(minutes=rnd.randint(20, 60 * 24 * 400 // n))
+            if not (c["id"] == -301 and i % 50 in (1, 2, 3)):    # an album now and then: same second, same text
+                t += dt.timedelta(minutes=rnd.randint(20, 60 * 24 * 400 // n))
             mine = c["type"] == "saved" or (c["type"] not in ("channel",) and rnd.random() < (0.5 if c["id"] > 0 else 0.25))
             m = {"id": i, "date": t, "from_me": mine, "text": rnd.choice(["ok", "private words 🔥", "ship it", ""])}
+            if c["id"] == -301 and i % 50 in (0, 1, 2, 3):
+                m.update(from_me=True, text="[video]")
+            if c["id"] in (-301, 201) and i % 97 == 5:              # a pin or a join: not a message
+                m.update(text="[service message]")
             r = rnd.random()
             if r < .08: m["media"] = {"type": "voice", "duration": rnd.randint(3, 90)}
             elif r < .2: m["media"] = {"type": "sticker", "emoji": rnd.choice("🫡😂")}
             if rnd.random() < .2: m["reactions"] = [{"emoji": "🔥", "count": rnd.randint(1, 3), "mine": not mine and rnd.random() < .5}]
+            if c["id"] == -503: m["from_me"] = i % 7 != 3          # your channel; every seventh post by another admin
             if c["type"] == "channel": m.update(views=rnd.randint(100, 9000), forwards=rnd.randint(0, 20), comments=rnd.randint(0, 9))
             msgs.append(m)
         history[c["id"]] = msgs
     return chats, history
 
+# @BotFather and @Stickers, read by username: two bots made (one this year), a mini app, two sets started.
+BOTS = {"@BotFather": [(2025, True, "/newbot"), (2025, False, "Done! Congratulations on your new bot. You will find it at t.me/a_bot."),
+                       (2026, True, "/newbot"), (2026, False, "Done! Congratulations on your new bot. You will find it at t.me/b_bot."),
+                       (2026, True, "/newapp")],
+        "@Stickers": [(2024, True, "/newemojipack"), (2026, True, "/newpack"), (2026, False, "Yay! A new sticker set.")]}
+# The bots the user owns: a (renamed since) and b were congratulated in @BotFather's chat, with their tokens;
+# c and d were made in its mini app, which says nothing in the chat (c between a and b, d after b).
+MY_BOTS = [{"id": 7_000_000_000, "username": "alex_helper_bot", "name": "A", "about": ""},
+           {"id": 7_600_000_000, "username": "c_bot", "name": "C", "about": ""},
+           {"id": 8_000_000_000, "username": "b_bot", "name": "B", "about": ""},
+           {"id": 8_200_000_000, "username": "d_bot", "name": "D", "about": ""}]
+SETS = [{"title": "Alex’s Cats", "short_name": "alexcats", "stickers": 12, "kind": "emoji"},
+        {"title": "Tiny Ships", "short_name": "tinyships", "stickers": 30, "kind": "stickers"},
+        {"title": "Made Elsewhere", "short_name": "elsewhere_by_somebot", "stickers": 5, "kind": "stickers"}]
+STATS = {"alexcats": (1234567, 8900, 98765, 4321), "tinyships": (5000, 70, 900, 12)}   # ever, installs; this year
+
+
 class Fake:
     def __init__(self, variant="a", offset=0):
         self.variant, self.offset, (self.chats, self.history) = variant, offset, build()
-        self.calls = []
+        self.calls, self.allow_sends, self.picked = [], True, None
+        self.bots = {name: [{"id": i, "date": dt.datetime(y, 3, i, 9, 0, tzinfo=dt.timezone.utc), "from_me": mine, "text": text}
+                            for i, (y, mine, text) in enumerate(rows, 1)] for name, rows in BOTS.items()}
+
+        for m in self.bots["@BotFather"]:                  # a token is made up here, not written in the file
+            if "t.me/" in m["text"]:
+                m["text"] += f"\n\nUse this token to access the HTTP API:\n{7 + (m['date'].year > 2025)}000000000:{'x' * 35}"
+
+    def stickers_say(self, text):
+        """@Stickers' answer, as the real bot words it."""
+        if text.startswith("/packtop"):
+            return ("#1 Alex’s Cats\nInstalled today: 3\nRemoved today: 1\n\n#2 Tiny Ships\nInstalled today: 1\n"
+                    "Removed today: 0\n\nYou can use '/packtop N' to get N results (max. 100).")
+        if text == "/packstats":
+            return "Choose a sticker set."
+        if text in STATS:
+            self.picked = text
+            ever, installs, _, _ = STATS[text]
+            return (f"Stats for the set {text}:\n\nUsage today: 5\nInstalled today: 3\nRemoved today: 1\n\n"
+                    f"Total usage: {ever:,}\nTotal installed: {installs:,}\nTotal removed: 120")
+        if text == "2026" and self.picked:
+            _, _, uses, installs = STATS[self.picked]
+            return f"Stats for the set {self.picked} for 2026:\n\nUsage: {uses:,}\nInstalled: {installs:,}\nRemoved: 55"
+        return "Sorry, I don't understand."
     def date(self, t):
         return int(t.timestamp()) if self.variant == "b" else t.isoformat().replace("+00:00", "Z")
     def msg(self, m):
@@ -65,7 +114,8 @@ class Fake:
         if name == "my_profile": return {"id": 42, "username": "secret_handle", "first_name": "Alex"}
         if name == "list_chats":
             if a.get("archived") or a.get("folder"): return {"chats": []}
-            rows = [dict(c) for c in self.chats]
+            rows = [dict(c, last_message={"from_me": False, "date": self.history[c["id"]][-1]["date"].isoformat()})
+                    for c in self.chats]
             if v == "b": rows = [{"chat_id": c["id"], "name": c["title"], "kind": c["type"], "unread_count": c["unread"]} for c in self.chats]
             return {"chats": rows} if v == "a" else rows
         if name == "list_folders": return {"folders": []}
@@ -82,15 +132,29 @@ class Fake:
                 tally[key] = tally.get(key, 0) + 1
             return {"count": len(ms), "periods": [{"start": k, "count": n} for k, n in sorted(tally.items())]} if v == "a" else {"total": len(ms), "by_" + by: tally}
         if name == "read_messages":
-            ms = self.history[a["chat"]]
+            hole = getattr(self, "hole", None)                       # older history not loaded yet, a few times
+            if hole and a.get("chat") == hole[0] and a.get("before") and a["before"] <= hole[1] and self.hole_left > 0:
+                self.hole_left -= 1
+                return {"messages": [], "older_not_loaded": "Older messages are not loaded yet."}
+            ms = self.bots[a["chat"]] if a["chat"] in self.bots else self.history[a["chat"]]
             if a.get("before"): ms = [m for m in ms if m["id"] < a["before"]]
             elif a.get("date"):
-                end = dt.datetime.fromisoformat(a["date"]).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
+                end = dt.datetime.fromisoformat(a["date"]).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1) \
+                    - dt.timedelta(hours=self.offset)                # the end of the day on the user's Mac
                 ms = [m for m in ms if m["date"] < end]
             page = ms[-a.get("limit", 20):]
             out = {"messages": [self.msg(m) for m in page]}
             if len(page) == a.get("limit", 20) and len(ms) > len(page): out["next_before"] = page[0]["id"]
             return out
+        if name == "my_sticker_sets": return {"sets": SETS}
+        if name == "my_bots": return {"bots": MY_BOTS}
+        if name == "send_message":
+            if not self.allow_sends or a.get("chat") != "@Stickers": raise KeyError("The user did not allow this message.")
+            chat = self.bots["@Stickers"]
+            for mine, text in ((True, a["text"]), (False, self.stickers_say(a["text"]))):
+                chat.append({"id": chat[-1]["id"] + 1, "date": dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc),
+                             "from_me": mine, "text": text})
+            return {"sent": True, "message_id": chat[-2]["id"]}
         if name == "admin_log":
             if a["chat"] != -503: raise KeyError("you are not an admin there")
             return {"events": []}
@@ -115,6 +179,10 @@ def serve(variant="a", port=0, offset=0):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
             tool = self.path.rsplit("/", 1)[-1]
             fake.calls.append((tool, body))
+            if DELAY:                                    # FAKE_DELAY=0.3: seconds per Telegram search, like the real one
+                import time
+                spans = {"day": 31, "week": 5, "month": 12}
+                time.sleep(DELAY * (spans.get(body.get("by"), 1) if tool == "message_counts" else 1))
             try: reply = {"ok": True, "result": fake.tool(tool, body)}
             except KeyError as e: reply = {"ok": False, "error": str(e)}
             data = json.dumps(reply).encode()
