@@ -48,6 +48,12 @@ BOTS = {"@BotFather": [(2025, True, "/newbot"), (2025, False, "Done! Congratulat
                        (2026, True, "/newbot"), (2026, False, "Done! Congratulations on your new bot. You will find it at t.me/b_bot."),
                        (2026, True, "/newapp")],
         "@Stickers": [(2024, True, "/newemojipack"), (2026, True, "/newpack"), (2026, False, "Yay! A new sticker set.")]}
+# The bots the user owns: a (renamed since) and b were congratulated in @BotFather's chat, with their tokens;
+# c and d were made in its mini app, which says nothing in the chat (c between a and b, d after b).
+MY_BOTS = [{"id": 7_000_000_000, "username": "alex_helper_bot", "name": "A", "about": ""},
+           {"id": 7_600_000_000, "username": "c_bot", "name": "C", "about": ""},
+           {"id": 8_000_000_000, "username": "b_bot", "name": "B", "about": ""},
+           {"id": 8_200_000_000, "username": "d_bot", "name": "D", "about": ""}]
 SETS = [{"title": "Alex’s Cats", "short_name": "alexcats", "stickers": 12, "kind": "emoji"},
         {"title": "Tiny Ships", "short_name": "tinyships", "stickers": 30, "kind": "stickers"},
         {"title": "Made Elsewhere", "short_name": "elsewhere_by_somebot", "stickers": 5, "kind": "stickers"}]
@@ -60,6 +66,10 @@ class Fake:
         self.calls, self.allow_sends, self.picked = [], True, None
         self.bots = {name: [{"id": i, "date": dt.datetime(y, 3, i, 9, 0, tzinfo=dt.timezone.utc), "from_me": mine, "text": text}
                             for i, (y, mine, text) in enumerate(rows, 1)] for name, rows in BOTS.items()}
+
+        for m in self.bots["@BotFather"]:                  # a token is made up here, not written in the file
+            if "t.me/" in m["text"]:
+                m["text"] += f"\n\nUse this token to access the HTTP API:\n{7 + (m['date'].year > 2025)}000000000:{'x' * 35}"
 
     def stickers_say(self, text):
         """@Stickers' answer, as the real bot words it."""
@@ -137,6 +147,7 @@ class Fake:
             if len(page) == a.get("limit", 20) and len(ms) > len(page): out["next_before"] = page[0]["id"]
             return out
         if name == "my_sticker_sets": return {"sets": SETS}
+        if name == "my_bots": return {"bots": MY_BOTS}
         if name == "send_message":
             if not self.allow_sends or a.get("chat") != "@Stickers": raise KeyError("The user did not allow this message.")
             chat = self.bots["@Stickers"]

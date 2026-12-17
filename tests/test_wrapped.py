@@ -712,7 +712,8 @@ class Collecting(Base):
 
     def test_bots_sets_and_their_numbers_come_from_botfather_and_stickers(self):
         s, fake = self.fast("made", "--year", "2026")
-        self.assertEqual(s["made"], {"bots": {"2025": 1, "2026": 1}, "apps": {"2026": 1}, "sets": {"2024": 1, "2026": 1}})
+        self.assertEqual(s["made"], {"bots": {"2025": 2, "2026": 2}, "apps": {"2026": 1}, "sets": {"2024": 1, "2026": 1},
+                                     "owned": 4})                    # c and d: made in the mini app, dated by id
         self.assertEqual(s["packs"], {"sets": 3, "rows": [
             {"name": "Alex’s Cats", "kind": "emoji", "uses": 98765, "installs": 4321, "ever": 1234567, "ever_installs": 8900},
             {"name": "Tiny Ships", "kind": "stickers", "uses": 900, "installs": 12, "ever": 5000, "ever_installs": 70}]})
@@ -963,6 +964,25 @@ class Recap(Base):
         self.assertEqual(tiles["face.smiling.inverse"], ("3", "sticker sets", "1 new in 2026"))
         ever = wrapped._more(root, {"username": "alex"}, made, None, wrapped.Words("en"), wrapped.RECAP["en"])
         self.assertEqual(next(m for m in ever if m["i"] == "hammer.fill")["v"], "3")
+        made["made"] = {"bots": {"2025": 7, "2026": 2, "?": 1}}         # no mini app: the bots made all time
+        more = wrapped._more(root, {"username": "alex"}, made, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
+        self.assertEqual(next(m for m in more if m["i"] == "hammer.fill")["s"], "10 all time")
+
+    def test_a_bot_made_in_the_mini_app_is_dated_by_its_id(self):
+        day = wrapped.dt.date
+        dated = [{"name": "a", "id": None, "day": day(2025, 1, 1)}, {"name": "b", "id": 200, "day": day(2026, 1, 1)},
+                 {"name": "gone", "id": 50, "day": day(2023, 1, 1)}]       # b's id from its token; gone was deleted
+        owned = [{"name": "a", "id": 100}, {"name": "b_renamed", "id": 200}, {"name": "between", "id": 150},
+                 {"name": "newer", "id": 210}, {"name": "older", "id": 90}, {"name": "unknown", "id": None}]
+        self.assertEqual(wrapped._bot_days(owned, dated, day(2026, 12, 17)),
+                         [day(2025, 7, 2), day(2026, 3, 15), day(2024, 8, 7), None])   # 150 ids in 1096 days
+        alone = [{"name": "a", "id": 100}, {"name": "newer", "id": 120}, {"name": "older", "id": 80}]
+        once = [{"name": "a", "id": None}]
+        self.assertEqual(wrapped._bot_days(alone, [dict(once[0], day=day(2026, 5, 1))], day(2026, 12, 17)),
+                         [day(2026, 5, 1), None])                      # one dated bot: newer is its day or later
+        self.assertEqual(wrapped._bot_days(alone, [dict(once[0], day=day(2025, 5, 1))], day(2026, 12, 17)), [None, None])
+        far = [{"name": "future", "id": 10_000}]
+        self.assertEqual(wrapped._bot_days(far, dated, day(2026, 12, 17)), [day(2026, 12, 17)])    # never past today
 
     def test_the_posters_show_the_messages_big_and_not_again_in_a_tile(self):
         import contextlib

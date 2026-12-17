@@ -2972,7 +2972,10 @@ def fast(argv):
     extra = {}
     for key, get in (("made", lambda: _made(c, me)), (f"packs-{year}", lambda: _packs(c, year))):
         path = root / ".collect" / f"{key}.json"         # once a day: @Stickers is asked by message
-        extra[key[:5]] = _load(path, hours=24) or get()
+        kept = _load(path, hours=24)
+        if key == "made" and kept and "owned" not in kept:         # kept before the owned bots were asked
+            kept = None
+        extra[key[:5]] = kept or get()
         if key == "made" or extra[key[:5]]["rows"] or not extra[key[:5]]["sets"]:   # unanswered: ask next time
             _keep(path, extra[key[:5]])
     out.update(extra)
@@ -3204,8 +3207,10 @@ def _views(x):
 
 def _made(c, me):
     """Bots and mini apps made through @BotFather and sets started in @Stickers, by year: both chats read
-    whole (a few calls), nothing sent."""
-    out = {"bots": {}, "apps": {}, "sets": {}}
+    whole (a few calls), nothing sent. A bot made in @BotFather's chat is dated by its "Congratulations on
+    your new bot" there; one made in @BotFather's mini app leaves nothing in the chat, so the bots the user
+    owns (my_bots, one approval) are added, dated by their ids (_bot_days)."""
+    out, dated = {"bots": {}, "apps": {}, "sets": {}}, []
     for bot in ("@BotFather", "@Stickers"):
         before = None
         for _ in range(80):
@@ -3219,12 +3224,54 @@ def _made(c, me):
                 when = c.when(_get(m, "date", "time", "timestamp"))
                 if kind and when:
                     out[kind][str(when.year)] = out[kind].get(str(when.year), 0) + 1
+                if kind == "bots" and when:            # its link, and its id from its token: the token is not kept
+                    link, token = re.search(r"t\.me/(\w+)", text), re.search(r"\b(\d{5,}):[\w-]{30,}", text)
+                    dated.append({"name": link.group(1).lower() if link else "", "day": when.date(),
+                                  "id": int(token.group(1)) if token else None})
             ids = [i for i in (_int(_get(m, "id", "message_id")) for m in msgs) if i]
             before = _get(got, "next_before") if isinstance(got, dict) else None
             before = before or (min(ids) if len(msgs) >= 100 else None)
             if not before:
                 break
+    owned = [{"name": str(_get(b, "username", "bot", "handle") or "").lstrip("@").lower(),
+              "id": _int(_get(b, "id", "user_id", "bot_id"))} for b in _records(c.call("my_bots"), "bots", "items")]
+    for b in owned:                                     # a list without ids: the id from the bot's profile
+        if not b["id"] and b["name"]:                   # (chat_info needs no approval)
+            b["id"] = _int(_get(c.call("chat_info", chat="@" + b["name"]), "id", "user_id", "chat_id"))
+    for day in _bot_days(owned, dated, dt.date.today()):
+        y = str(day.year) if day else "?"
+        out["bots"][y] = out["bots"].get(y, 0) + 1
+    out["owned"] = len(owned)
     return out
+
+
+def _bot_days(owned, dated, today):
+    """The day each owned bot that @BotFather's chat does not date was made: owned is [{name, id}], dated
+    [{name, id, day}] from the chat, where a renamed bot is known by its id. Telegram hands out ids in order,
+    so such a bot's day goes in proportion to its id between the dated bots around it, and past them at their
+    own pace (ids a day, oldest to newest). None where nothing dates it."""
+    ids = {b["name"]: b["id"] for b in owned if b["name"] and b["id"]}
+    known = sorted({(d["id"] or ids[d["name"]], d["day"]) for d in dated if d["id"] or d["name"] in ids})
+    names, seen = {d["name"] for d in dated if d["name"]}, {k[0] for k in known}
+    pace = (known[-1][0] - known[0][0]) / (known[-1][1] - known[0][1]).days \
+        if len(known) > 1 and known[-1][1] > known[0][1] and known[-1][0] > known[0][0] else None
+    days = []
+    for b in owned:
+        if b["name"] in names or b["id"] in seen:
+            continue
+        if not b["id"]:
+            days.append(None)
+            continue
+        lo = max((k for k in known if k[0] < b["id"]), default=None)
+        hi = min((k for k in known if k[0] > b["id"]), default=None)
+        if lo and hi:
+            day = lo[1] + (hi[1] - lo[1]) * ((b["id"] - lo[0]) / (hi[0] - lo[0]))
+        elif pace and (lo or hi):
+            day = (lo or hi)[1] + dt.timedelta(days=(b["id"] - (lo or hi)[0]) / pace)
+        else:                                           # one dated bot: newer than it is its day or later
+            day = lo[1] if lo and lo[1].year == today.year else None
+        days.append(min(day, today) if day else None)
+    return days
 
 
 def _ask_stickers(c, texts, wanted):
@@ -3322,10 +3369,11 @@ def _more(root, me, f, year, w, t):
     def mine(kind):                                     # made in the year, or ever
         got = made.get(kind) or {}
         return int(got.get(str(year)) or 0) if year else sum(got.values())
-    bots, apps = mine("bots"), mine("apps")
+    bots, apps, ever = mine("bots"), mine("apps"), sum((made.get("bots") or {}).values())
     if bots:
         tile(w.num(bots), w.plural("madebot", bots), "hammer.fill", "#1fc7a5",
-             f'{w.num(apps)} {w.plural("app", apps)}' if apps else "")
+             f'{w.num(apps)} {w.plural("app", apps)}' if apps else
+             f'{w.num(ever)} {t["allTime"]}' if year and ever > bots else "")
     gifts = _records(raw.get("gifts"), "gifts", "items")
     count = _int(_get(raw.get("gifts"), "count", "total")) or len(gifts)
     worth = sum(_number(g, "stars", "stars_value", "value", "star_count") or 0 for g in gifts)
