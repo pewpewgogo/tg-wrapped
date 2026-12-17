@@ -3388,16 +3388,14 @@ def fast(argv):
 
     for n, chat in enumerate(order):
         key = str(chat["id"])
-        if key in done and not (chat["kind"] == "channel" and "owner" not in done[key]):
+        if key in done and not (chat["kind"] == "channel" and "admin" not in done[key]):
             continue
         got = {"title": chat["title"], "kind": chat["kind"], "last": chat.get("last")}
         if chat["kind"] == "channel":
-            # admin_log answers in channels the user only reads; chat_info's is_owner is the creator flag
-            info = c.call("chat_info", chat=chat["id"])
-            if not isinstance(info, dict):
-                continue
-            got["owner"] = bool(_get(info, "is_owner"))
-            if got["owner"]:
+            # Telegram gives the admin log to admins only: an answer means the user runs the channel.
+            # chat_info's is_owner is only the creator, and misses channels the user posts in as admin.
+            got["admin"] = c.call("admin_log", chat=chat["id"], limit=1) is not None
+            if got["admin"]:
                 got["own"], got["posts"] = True, c.total(chat=chat["id"])
         else:
             got["mine"] = c.total(chat=chat["id"], **{"from": me_ref})
