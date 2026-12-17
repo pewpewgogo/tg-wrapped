@@ -126,8 +126,8 @@ commit and checks its SHA-256. That script installs `wrapped.py`, the fonts (eac
 against a pinned SHA-256) and a `tg-wrapped` command inside the agent's VM. Nothing is installed
 on the Mac, and the plugin adds `/wrapped` to the AI Assistant chat.
 
-- Without an export the agent runs `tg-wrapped start` in the background, which calls Dictator's
-  Telegram tools from code inside the VM. For the recap Telegram counts your messages in each
+- Without an export the agent runs `tg-wrapped start`, which counts in the background by calling
+  Dictator's Telegram tools from code inside the VM, and waits for it in the chat. For the recap Telegram counts your messages in each
   chat on its side, and only this year's part of private chats is read. The full set reads every
   chat of the year for voice time, stickers, reactions, reply time and the clock, then calls,
   channels, your own posts, stories and gifts. A run that stops continues where it stopped, and

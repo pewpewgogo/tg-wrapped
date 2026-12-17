@@ -299,6 +299,7 @@ class PlugAndPlay(unittest.TestCase):
             vm.setup()
             guide = (vm.folder / "GUIDE.md").read_text(encoding="utf-8")
             start = re.search(r"`(tg-wrapped start (?:--fast )?--year Y)`", guide).group(1)
+            wait = re.search(r"`(tg-wrapped status --wait)`", guide).group(1)    # the agent waits in its turn
             card = re.search(r"`(tg-wrapped card --year Y [^`]*)`", guide)      # the embedded file has the widget only
             recap = re.search(r"`(tg-wrapped widget --year Y --lang LANG)`", guide).group(1)
             server, fake = fake_dictator.serve("a")
@@ -320,7 +321,7 @@ class PlugAndPlay(unittest.TestCase):
                     year = " --year Y" if name != "fast" else ""
                     self.assertTrue(run(start.replace(" --year Y", year))["started"])
                     for _ in range(600):
-                        got = next(r for r in run("tg-wrapped status")["runs"] if r["run"] == name)
+                        got = next(r for r in run(wait)["runs"] if r["run"] == name)
                         if got["finished"] or not got["running"]:
                             break
                         time.sleep(0.2)

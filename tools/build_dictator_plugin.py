@@ -74,18 +74,20 @@ RECAP = """\
 `tg-wrapped` counts the user's Telegram messages in the VM and shows them as a live recap widget.
 LANG is ru if the user writes Russian, else en. Y is this year unless they name one.
 
-1. Count in the background (the terminal stops commands after a minute):
-   `tg-wrapped start --year Y`; for all time ("за всё время") leave out `--year`. It takes
-   2 to 15 minutes. Run `tg-wrapped status` when the user asks or once a minute; say one short
-   line. If Dictator asks whether to keep the program running, ask the user to press Allow;
-   reading messages must be allowed. Near the end it asks for the list of the user's bots (one
-   card: it counts the bots made in @BotFather's mini app) and asks @Stickers for the numbers of
-   the user's own sticker sets, by message: Dictator shows a card for each, the user allows them
-   or not. Wait for `finished`. On an `error`, or `incomplete` above 0, say so and run the same
-   start again: it goes on from where it stopped.
+1. Count: `tg-wrapped start --year Y`; for all time ("за всё время") leave out `--year`. Run it
+   as a plain command, not in the background: it waits up to 2.5 minutes and says `finished`, or
+   `running` and how far it got. While it is running, say one short line and run
+   `tg-wrapped status --wait` again until `finished`, in this same turn: a background job wakes
+   nobody when it ends. The first count takes 2 to 15 minutes. If Dictator asks whether to keep
+   the program running, ask the user to press Allow; reading messages must be allowed. Near the
+   end it asks for the list of the user's bots (one card: it counts the bots made in @BotFather's
+   mini app) and asks @Stickers for the numbers of the user's own sticker sets, by message:
+   Dictator shows a card for each, the user allows them or not. On an `error`, or `incomplete`
+   above 0, say so and run the same start again: it goes on from where it stopped.
 2. `tg-wrapped widget --year Y --lang LANG` (all time: no `--year`), then send_widget
-   {"name": "tg-recap"}. Don't edit its widget.loom. Add two or three facts from
-   ~/tg-wrapped/summary-fast-Y.json (summary-fast.json for all time).
+   {"name": "tg-recap"}. Don't edit its widget.loom. Then reply with two or three facts from
+   ~/tg-wrapped/summary-fast-Y.json (summary-fast.json for all time) in one short message, even
+   though send_widget says NO_REPLY: after your lines while counting, NO_REPLY shows as text.
 3. Its last page asks to share it. Stories: the same widget command with `--poster story`, then
    preview_widget {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then
    `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.

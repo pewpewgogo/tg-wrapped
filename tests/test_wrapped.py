@@ -622,6 +622,34 @@ class Collecting(Base):
             else:
                 os.environ["HARNESS_URL"] = old_url
 
+    def test_start_waits_for_a_short_count(self):
+        # The agent waits in its own turn: a job it leaves in the background wakes nobody when it ends.
+        server, fake = fake_dictator.serve("a")
+        old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME", "TG_WRAPPED_WAIT")}
+        os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/",
+                          HOME=str(self.dir / "home-wait"), TG_WRAPPED_WAIT="0.2")   # up to 30 s here
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wrapped.main(["start", "--fast", "--year", "2026"])
+            got = json.loads(buf.getvalue())
+            self.assertEqual((got["started"], got["running"], got["finished"], got["incomplete"], got["error"]),
+                             (True, False, True, 0, None), got)
+            self.assertNotIn("next", got)                            # nothing to wait for
+            self.assertEqual(json.loads(Path(got["summary"]).read_text())["year"], 2026)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wrapped.main(["status", "--wait"])                   # nothing runs: it answers at once
+            self.assertEqual([r["run"] for r in json.loads(buf.getvalue())["runs"]], ["fast-2026"])
+        finally:
+            server.shutdown()
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
     def test_stars_count_every_kind_spent(self):
         _r, s, _fake, _out = self.collect("a", tag="stars")
         self.assertEqual(s["stars"]["spent"], 265)

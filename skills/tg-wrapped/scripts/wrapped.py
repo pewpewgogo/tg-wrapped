@@ -3590,9 +3590,32 @@ def fast_card(argv):
     return 0
 
 
+WAIT = 150   # how long start and status --wait wait for a count: the agent's terminal stops a command at 180
+
+
+def _wait_for(root, name=None, proc=None):
+    """Wait until the run (without a name, every run) is over, at most WAIT seconds, scaled like every
+    wait. The agent waiting in its turn needs nothing to wake it: a job left in the background wakes
+    nobody when it ends."""
+    import time
+    end = time.time() + WAIT * float(os.environ.get("TG_WRAPPED_WAIT") or 1)
+    pids = [root / f"run-{name}.pid"] if name else sorted(root.glob("run-*.pid"))
+    while time.time() < end:
+        if (proc.poll() is not None) if proc else not any(_alive(p) for p in pids):
+            return
+        time.sleep(1)
+
+
+def _told(root, name, **head):
+    """What start says: the run as status shows it, and the next command while it still counts."""
+    row = next((r for r in _runs(root) if r["run"] == name), {"run": name})
+    return json.dumps({**head, **row, **({"next": "tg-wrapped status --wait"} if row.get("running") else {})},
+                      ensure_ascii=False)
+
+
 def start(argv):
     """tg-wrapped start [collect options]: collect in the background until done, then write the summary.
-    The agent's terminal stops a command after a minute; this keeps going on its own."""
+    It waits for the count up to WAIT seconds and says how it went; the count goes on by itself after."""
     import subprocess
     if "_loop" not in globals() and "--fast" not in argv:     # the plugin's copy has the fast count only
         argv = ["--fast", *argv]
@@ -3603,7 +3626,8 @@ def start(argv):
     # all-time summary too.
     busy = [p for p in root.glob("run-fast*.pid" if "--fast" in argv else f"run-{name}.pid") if _alive(p)]
     if busy:
-        print(json.dumps({"started": False, "running": True, "run": busy[0].stem[4:], "next": "tg-wrapped status"}))
+        _wait_for(root, busy[0].stem[4:])
+        print(_told(root, busy[0].stem[4:], started=False))
         return 0
     pid_file, log = root / f"run-{name}.pid", root / f"run-{name}.log"
     with open(log, "a", encoding="utf-8") as out:
@@ -3613,8 +3637,8 @@ def start(argv):
                                  *argv], stdout=out,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     pid_file.write_text(str(proc.pid))
-    print(json.dumps({"started": True, "run": name, "pid": proc.pid, "log": str(log),
-                      "next": "tg-wrapped status (any time; the run keeps going by itself)"}))
+    _wait_for(root, name, proc)
+    print(_told(root, name, started=True, pid=proc.pid, log=str(log)))
     return 0
 
 
@@ -3661,9 +3685,20 @@ def _loop(argv):
     return 0
 
 
-def status(_argv):
-    """tg-wrapped status: every background run, whether it is still going, and its latest progress."""
+def status(argv):
+    """tg-wrapped status [--wait]: every background run, whether it is still going, and its latest progress.
+    --wait first waits, up to WAIT seconds, until no run is going."""
+    ap = argparse.ArgumentParser(prog="tg-wrapped status")
+    ap.add_argument("--wait", action="store_true")
     root = Path("~/tg-wrapped").expanduser()
+    if ap.parse_args(argv).wait:
+        _wait_for(root)
+    print(json.dumps({"runs": _runs(root)}, ensure_ascii=False))
+    return 0
+
+
+def _runs(root):
+    """Every background run: whether it is still going, how it ended, and its latest progress."""
     runs = []
     for pid_file in sorted(root.glob("run-*.pid")):
         name, alive = pid_file.stem[4:], _alive(pid_file)
@@ -3692,8 +3727,7 @@ def status(_argv):
                      "summary": str(root / f"summary-{name}.json") if finished else None,
                      "messages": cur.get("messages"), "left": cur.get("left"), "incomplete": incomplete,
                      "error": None if alive or finished else error or tail})
-    print(json.dumps({"runs": runs}, ensure_ascii=False))
-    return 0
+    return runs
 
 
 # --------------------------------------------------------------------------- cli
