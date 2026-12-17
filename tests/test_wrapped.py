@@ -918,7 +918,8 @@ class Recap(Base):
               "spent": {"stars": 265, "kinds": {"gift": 250, "reaction": 15}},
               "views": [{"graphs": {"views": {"from": "2026-09-16", "to": "2026-12-16", "series": [
                   {"name": "Views", "total": 1200}, {"name": "Shares", "total": 30}]}}}],
-              "contacts": {"total": 3, "ids": ["1", "2"]}}
+              "contacts": {"total": 3, "ids": ["1", "2"]},
+              "calls": {"count": 0, "calls": []}, "stories": {"list": "archive", "total": 0, "stories": []}}
 
     def home(self):
         root = self.dir / "tg-wrapped"
@@ -941,6 +942,35 @@ class Recap(Base):
             ("cart.fill", "265", "250 on gifts"),      # the Stars spent, and on what the most
             ("heart.fill", "Weather Bot", "50 messages"),
             ("person.crop.circle.fill", "3", "")])    # two of three contacts known: no tile of strangers
+
+    def test_calls_and_stories_come_from_dictator_s_own_lists(self):
+        at = lambda *day: wrapped.dt.datetime(*day, 12).timestamp()          # noqa: E731
+        extras = dict(self.EXTRAS, calls={"count": 4, "calls": [            # recent_calls, newest first
+            {"name": "Mira", "chat_id": "7000000001", "date": at(2026, 11, 2), "outgoing": True, "count": 2,
+             "video": False, "duration_seconds": 1500, "result": "answered"},
+            {"name": "Mira", "chat_id": "7000000001", "date": at(2026, 10, 1), "outgoing": False, "count": 1,
+             "video": True, "result": "missed"},
+            {"name": "Sam", "chat_id": "7000000002", "date": at(2026, 3, 5), "outgoing": False, "count": 1,
+             "video": False, "duration_seconds": 2400, "result": "answered"},
+            {"name": "Sam", "chat_id": "7000000002", "date": at(2025, 12, 30), "outgoing": True, "count": 1,
+             "video": False, "duration_seconds": 60, "result": "answered"}]},
+            stories={"list": "archive", "total": 3, "stories": [                # story_archive, newest first
+                {"id": 3, "date": "2026-08-01T10:00:00Z", "views": 120, "media": "photo"},
+                {"id": 2, "date": "2026-02-01T10:00:00Z", "views": 80, "media": "video"},
+                {"id": 1, "date": "2025-05-01T10:00:00Z", "views": 40, "media": "photo"}]})
+        root = self.home()
+        for name in ("extras-2026.json", "extras-all.json"):
+            (root / ".collect" / name).write_text(json.dumps(extras), encoding="utf-8")
+        more = wrapped._more(root, {"username": "alex"}, self.SUMMARY, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
+        self.assertEqual([m["i"] for m in more], ["eye.fill", "circle.dashed", "gift.fill", "cart.fill", "phone.fill",
+                                                  "heart.fill"])              # six at most: the contacts wait
+        tiles = {m["i"]: (m["v"], m["l"], m["s"]) for m in more}
+        self.assertEqual(tiles["circle.dashed"], ("2", "stories", "200 views"))
+        self.assertEqual(tiles["phone.fill"], ("3", "calls", "1 h 5 min"))   # answered in 2026: two in a row, then one
+        ever = {m["i"]: (m["v"], m["l"], m["s"]) for m in
+                wrapped._more(root, {"username": "alex"}, self.SUMMARY, None, wrapped.Words("ru"), wrapped.RECAP["ru"])}
+        self.assertEqual(ever["circle.dashed"], ("3", "истории", "240 просмотров"))
+        self.assertEqual(ever["phone.fill"], ("4", "звонка", "1 ч 6 мин"))
 
     def test_the_stars_spent_are_the_outgoing_ones_page_by_page(self):
         pages = {0: {"transactions": [{"amount": -250, "kind": "gift"}, {"amount": -15, "kind": "paid reaction"},

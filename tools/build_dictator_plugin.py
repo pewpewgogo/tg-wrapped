@@ -144,7 +144,7 @@ FAST_ONLY_CUT = (
     "_text _when _export_message _row_extra _row_message _export_chats _guess_me _unzip read export_cards "
     # the full year's statistics and the cards' words
     "EMOJI WORD CYR LAT STOP _top Year persona count summary TEXT "
-    "Words.__call__ Words.span Words.persona "
+    "Words.__call__ Words.persona "
     # the HTML cards and their picture through Chrome
     "COLORS ICON _DOODLES _doodle _fonts CSS _hours_ring render STYLES STYLE_CSS pick_style CARDS GIFT_EMOJI "
     "cards_for _fit _shell render_card compact clock _browsers to_png _find _first fast_card "
