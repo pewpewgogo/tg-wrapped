@@ -1637,8 +1637,9 @@ class Recap(Base):
             wrapped.share(["story"])
 
     def test_pages_turn_by_their_own_transition(self):
-        """In a chat bubble Telegram plays a page's own enter and exit, but swaps a container's content at once,
-        so each page is a keyed child with its own slide, and its side is set before it turns."""
+        """In a chat bubble Telegram plays a page's own enter and exit, but swaps a container's content at once.
+        So each page is a keyed child: the old one drifts away by its own exit, the new one comes in part by part,
+        and nothing a turn changes restarts a part still on screen."""
         import re
         template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
         recap = template[template.index("component Recap("):template.index("component Story(")]
@@ -1646,11 +1647,23 @@ class Recap(Base):
         self.assertIn("for p in [page] key p {", recap)
         self.assertIn(".transition(turn())", recap)
         turn = re.search(r"^func turn\(\) = (.+)$", template, re.M).group(1)
-        self.assertIn('"slideRight@360/0.42/spring|slideLeft@360/0.42/spring"', turn)   # on: in from the right
-        self.assertIn('"slideLeft@360/0.42/spring|slideRight@360/0.42/spring"', turn)   # back: in from the left
+        self.assertIn('"|slideLeftFade@24/0.16+blur6"', turn)       # on: the old page drifts left
+        self.assertIn('"|slideRightFade@24/0.16+blur6"', turn)      # back: right
         self.assertIn('reduce ? "fade', turn)
         show = template[template.index("func show(to)"):template.index("func turn()")]
-        self.assertLess(show.index("dir = "), show.index("after(0.02) { withAnimation(0.42) { page = to } }"))
+        # The side is set before the turn; the side the new page came from changes with the page.
+        self.assertLess(show.index("dir = "), show.index("after(0.02) { withAnimation(0.42) { came = dir; page = to } }"))
+        self.assertIn("state came = 0", template)                  # the first page drawn stands still
+        enter = template[template.index("component Enter("):template.index("component Messages(")]
+        self.assertIn("let still = came == 0 || reduce", enter)
+        self.assertIn("still ? [1, 1, 1] : [0, 0, 1]", enter)
+        # Every part of every page comes in: no bare view is left to pop in at once.
+        pages = template[template.index("component Messages("):template.index("component ShareButton(")]
+        pages += template[template.index("component Final("):template.index("component Page(")]
+        for line in pages.splitlines():
+            if re.match(r"^ {8}(Line|Headline|Avatar|Plane|Trail|Loop|Sticker|Gift|Image|Rect)\(", line):
+                self.fail("not in Enter: " + line.strip())
+        self.assertGreaterEqual(pages.count("Enter(n: "), 30)
 
     def test_legacy_summary_including_saved_messages_cannot_be_shared(self):
         from unittest import mock
