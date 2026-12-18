@@ -1636,6 +1636,16 @@ class Recap(Base):
         with self.assertRaises(SystemExit):
             wrapped.share(["story"])
 
+    def test_no_component_has_an_if_for_a_body(self):
+        """A component whose body is an if has no layer: a modifier on it is dropped with a warning, and send_widget
+        refuses a widget that has one (".offset on Avatar is dropped: its body is an if")."""
+        import re
+        template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+        bodies = re.findall(r"^component (\w+)\(.*\) \{\n(?:    (?:let |//).*\n)*    (\S+)", template, flags=re.M)
+        self.assertGreater(len(bodies), 25)
+        for name, first in bodies:
+            self.assertNotEqual(first, "if", name)
+
     def test_pages_turn_by_their_own_transition(self):
         """In a chat bubble Telegram plays a page's own enter and exit, but swaps a container's content at once.
         So each page is a keyed child: the old one drifts away by its own exit, the new one comes in part by part,
@@ -1742,6 +1752,13 @@ class Recap(Base):
             self.assertIn(f'spritesheet {sheet}(image: "{sheet}Art", frame: {px}, ', source)
         self.assertIn('"faces": ["me": 92, "p0": 60, "p1": 60, "p2": 60]', source)
         self.assertIn("mask(path: planeOutline)", source)                 # Telegram's own plane
+        # Dictator refuses a palette of more colours: "pixels palette: has 1…60 colours".
+        import random
+        rng = random.Random(7)
+        busy = Image.new("RGB", (120, 120))
+        busy.putdata([(rng.randrange(256), rng.randrange(256), rng.randrange(256)) for _ in range(120 * 120)])
+        art = wrapped._pixels("me", busy, 92)[0]
+        self.assertLessEqual(len(re.findall(r'"\w": "#[0-9A-F]{6}"', art)), 60)
 
         # Two chats called Sam: the photo could be either's, so neither is shown.
         (root / ".collect" / "fast.json").write_text(json.dumps({"14": {"title": "Sam", "kind": "person"}}))

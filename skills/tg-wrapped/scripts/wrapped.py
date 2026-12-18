@@ -3600,10 +3600,11 @@ def _paper_data(root, me, f, year, poster):
 
 # Profile photos in the live recap. A message widget draws no image files and no vector art, but it draws pixel
 # art declared in its own source (Loom's game art), so the photos go in as that: cut square, shrunk to twice the
-# points they are drawn at (sharp on a Retina screen), in at most 62 colours, one character a pixel. recap.loom
+# points they are drawn at (sharp on a Retina screen), in at most 60 colours, one character a pixel. recap.loom
 # keeps a one-pixel sheet for each and draws a silhouette where data.faces has 0.
 FACES = {"me": 46, "p0": 30, "p1": 30, "p2": 30}         # sheet: the points it is drawn at, at most
 FACE_KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+FACE_COLOURS = 60          # Dictator refuses a palette of more: "pixels palette: has 1…60 colours"
 FACE_TIME = 10      # seconds the photos may take, all of them: the send that follows needs the rest
 # What the script cuts the template's blocks down to: a recap without photos, a poster (shared, so no one's
 # photo and nothing Telegram might draw only in the chat) and a recap Telegram refused them in.
@@ -3643,7 +3644,7 @@ def _pixels(sheet, picture, px):
     side = min(w, h)
     square = picture.crop(((w - side) // 2, (h - side) // 2, (w - side) // 2 + side, (h - side) // 2 + side))
     small = square.resize((px, px), getattr(Image, "Resampling", Image).LANCZOS)
-    indexed = small.quantize(colors=len(FACE_KEYS), method=0)       # median cut, Floyd–Steinberg dithering
+    indexed = small.quantize(colors=FACE_COLOURS, method=0)          # median cut, Floyd–Steinberg dithering
     pixels, rgb = indexed.tobytes(), indexed.getpalette()
     keys = {i: FACE_KEYS[n] for n, i in enumerate(sorted(set(pixels)))}
     palette = ", ".join(f'"{keys[i]}": "#{rgb[3 * i]:02X}{rgb[3 * i + 1]:02X}{rgb[3 * i + 2]:02X}"' for i in keys)

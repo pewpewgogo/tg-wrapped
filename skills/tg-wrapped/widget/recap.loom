@@ -135,12 +135,16 @@ component Face(sheet, size) {
 }
 // </faces>
 
+// A component whose body is an if has no layer of its own: an .offset on it is dropped, and Dictator refuses
+// to send a widget with that warning. So both keep a ZStack root.
 component Avatar(size) {
-    if facePx("me") > 0 {
-        Face(sheet: "me", size: size)
-    } else {
-        Person(back: "#C5E7FF", front: "#187BE1", size: size)
-    }
+    ZStack {
+        if facePx("me") > 0 {
+            Face(sheet: "me", size: size)
+        } else {
+            Person(back: "#C5E7FF", front: "#187BE1", size: size)
+        }
+    }.frame(width: size, height: size)
 }
 
 component Sticker(size) {
@@ -156,11 +160,13 @@ component Gift(size) {
 component Portrait(i, size) {
     let backs = ["#CDEAFF", "#FFE8B4", "#E3DAFF"]
     let fronts = ["#1275CF", "#183448", "#6552B4"]
-    if facePx("p\(min(i, 2))") > 0 {
-        Face(sheet: "p\(min(i, 2))", size: size)
-    } else {
-        Person(back: backs[min(i, 2)], front: fronts[min(i, 2)], size: size)
-    }
+    ZStack {
+        if facePx("p\(min(i, 2))") > 0 {
+            Face(sheet: "p\(min(i, 2))", size: size)
+        } else {
+            Person(back: backs[min(i, 2)], front: fronts[min(i, 2)], size: size)
+        }
+    }.frame(width: size, height: size)
 }
 
 component Trail(size) {
