@@ -227,6 +227,7 @@ class Release(unittest.TestCase):
         for guide in (module.GUIDE, module.GUIDE_FAST):
             self.assertIn("Paper Blue", guide)
             self.assertIn("Never ask for a theme", guide)
+            self.assertIn("Never read or count Saved Messages", guide)
             self.assertNotIn("--theme", guide.split("## Only when the user asks")[0])
             self.assertNotIn("ask day or night", guide.lower())
 
@@ -331,7 +332,7 @@ class PlugAndPlay(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                 return json.loads(done.stdout.strip().splitlines()[-1])
 
-            mine = [(c, m) for c in fake.chats if c["type"] != "channel" for m in fake.history[c["id"]] if m["from_me"]]
+            mine = [(c, m) for c in fake.chats if c["type"] not in ("channel", "saved") for m in fake.history[c["id"]] if m["from_me"]]
             truth = {"fast": len(mine), "fast-2026": sum(               # private chats are read: a pin is no message
                 1 for c, m in mine if m["date"].year == 2026 and ("group" in c["type"] or m["text"] != "[service message]"))}
             try:
@@ -351,6 +352,8 @@ class PlugAndPlay(unittest.TestCase):
                     self.assertEqual((row["finished"], row["incomplete"], row["error"]), (True, 0, None), row)
                     facts = json.loads((root / f"summary-{name}.json").read_text(encoding="utf-8"))   # step 4
                     self.assertEqual(facts["messages"], truth[name])
+                    self.assertNotIn("saved", facts["by_kind"])
+                    self.assertFalse(any(str(args.get("chat")) in ("100", "42", "me") for _, args in fake.calls))
                     self.assertEqual(facts["account"], "42")
                     page = (vm.home / "widgets" / "tg-recap" / "widget.loom").read_text(encoding="utf-8")
                     self.assertIn('"head": "Alex', page)

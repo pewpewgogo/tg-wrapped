@@ -73,6 +73,7 @@ RECAP = """\
 
 For /wrapped or a recap request, start the Paper Blue recap in step 1. Never ask for a theme.
 If the user only asked to install or update, stop after setup.
+Never read or count Saved Messages. Never ask for access to them, even on retries.
 LANG is ru or en: the language of the words the user adds to /wrapped or writes, or the one you
 know they prefer. Reply only where this guide says to.
 
@@ -113,7 +114,7 @@ GUIDE = RECAP.replace("`tg-wrapped start --lang LANG`", "`tg-wrapped start --fas
   If it prints `png` null, call mcp__harness__install_packages with apt
   ["chromium", "fonts-noto-color-emoji"], say the VM restarts, then run it again.
   Never pip or npm. Send the png with send_file, as drawn.
-- Full mode (hours, words, streaks; it reads every message, so it takes hours):
+- Full mode reads eligible chats for activity by hour, words and streaks. It can take hours.
   `tg-wrapped start --year Y --lang LANG` goes on in the background: say so, don't wait. Once
   `tg-wrapped status` shows it `finished`, `tg-wrapped ~/tg-wrapped/messages-Y.jsonl --year Y
   --lang LANG --png --out ~/tg-wrapped/wrapped-Y.html`, and send every png in `cards`.
