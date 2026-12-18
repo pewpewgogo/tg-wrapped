@@ -1,6 +1,11 @@
 # tg-wrapped
 
-Your Telegram year in cards, drawn the way Telegram talks: the message count is a message,
+Your Telegram year, counted on your own machine. In [Dictator](https://github.com/TelegramMessenger/Dictator)'s
+AI Assistant chat it is a live recap you flip like Telegram's own slideshows.
+
+![The recap in the AI Assistant chat, with made-up data](docs/recap.png)
+
+It also draws your year in cards, the way Telegram talks: the message count is a message,
 the year is a voice note, your top sticker is a sticker, your top chats are a poll.
 
 ![Day and Night themes](docs/preview.png)
@@ -17,7 +22,7 @@ plane. `--style chat|stickers|wire|plane` fixes one; in Dictator, say `/wrapped 
 ![The four looks](docs/looks.png)
 
 It runs on your own machine and writes 1080x1920 PNGs you can post as Stories or drop in a chat.
-Nothing is uploaded. The cards above are made-up data.
+Nothing is uploaded. The pictures above are made-up data.
 
 ## Get yours
 
@@ -33,8 +38,6 @@ recap into the chat: your year as a slideshow you flip like Telegram's own, with
 your top people, groups and channels, stickers, bots, gifts, Stars, calls and stories. Telegram
 counts every chat on its side. The last page makes a poster for your Stories or for a chat,
 drawn by Dictator itself. `/wrapped`, `/wrapped all time`, `/wrapped 2025`
-
-![The recap in the AI Assistant chat, with made-up data](docs/recap.png)
 
 - **Cards**: the PNG cards above, in one of the four looks. `/wrapped card`, `/wrapped night wire`
 - **Full**: every card, with hours, words, streaks, calls and gifts. It reads your messages, so
