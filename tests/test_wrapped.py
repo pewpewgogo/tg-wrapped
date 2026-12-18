@@ -1447,7 +1447,8 @@ class Recap(Base):
         with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(wrapped.widget(["--year", "2026", "--poster", "story"]), 0)
-        asked.assert_not_called()                                        # a poster is drawn for its png, not sent
+        # A poster is drawn for its png, not sent; it asks only for the user's own photo.
+        self.assertEqual([c.args for c in asked.call_args_list if c.args], [("profile_photo", {})])
         self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["next"], 'preview_widget {"name": "tg-recap-story"}')
 
     def test_start_shows_a_done_count_s_recap_once(self):
@@ -1598,14 +1599,15 @@ class Recap(Base):
                     self.assertEqual(data[key], summary[key])
                 got = wrapped._widget(["--poster", poster, "--year", "2026", "--lang", "ru"])
                 source = Path(got["file"]).read_text(encoding="utf-8")
-                no_faces = dict(data, faces={"me": 0, "p0": 0, "p1": 0, "p2": 0})   # shared: no one's photo
+                no_faces = dict(data, faces={"me": 0, "p0": 0, "p1": 0, "p2": 0})   # the mock gave no photo
                 self.assertIn("state data = " + wrapped._loom(no_faces), source)
                 self.assertIn(f'state poster = "{poster}"', source)
                 self.assertIn("state russian = true", source)
                 for private in ("Mira", "Ship It Crew", "Weather Bot", "Alex Ships", "Doe", "phone.fill"):
                     self.assertNotIn(private, source)
             extras.assert_called_once()              # the live recap only, even without the cache
-            asked.assert_not_called()
+            # The posters ask for the user's own photo, and for nothing of anyone else's.
+            self.assertEqual([c.args for c in asked.call_args_list if c.args], [("profile_photo", {})] * 2)
 
     def test_a_share_button_runs_its_handler(self):
         """A share button's tap runs the recap's own handler (emit "request", 1 to 64 bytes) with what to make, of
@@ -1638,7 +1640,8 @@ class Recap(Base):
             with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), \
                     mock.patch.object(wrapped, "harness") as asked, contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(wrapped.share([kind, "2026", "ru"]), 0)
-            asked.assert_not_called()                                    # a poster is drawn, not sent
+            # A poster is drawn, not sent; it asks only for the user's own photo.
+            self.assertEqual([c.args for c in asked.call_args_list if c.args], [("profile_photo", {})])
             got = json.loads(out.getvalue())
             poster = "tg-recap-" + ("story" if kind == "story" else "card")
             self.assertEqual((got["widget"], got["next"]), (poster, f'preview_widget {{"name": "{poster}"}}'))
@@ -1745,7 +1748,9 @@ class Recap(Base):
         """In a chat bubble Telegram swaps a container's content at once, and a page's own exit left its photos
         behind (sprites vanished at once; faded out first, they blinked away before the page moved: both filmed).
         So the page on screen drifts off by its own offset, blur and opacity, which its photos follow, and then
-        the new page, a keyed child, comes in part by part. Nothing a turn changes restarts a part on screen."""
+        the new page, a keyed child, comes in part by part. The swap is no animated update: with withAnimation in
+        its action Telegram animated the drift's return too, and the page that had drifted off came back over the
+        new one without its photos (filmed). Nothing a turn changes restarts a part on screen."""
         template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
         recap = template[template.index("component Recap("):template.index("component Story(")]
         self.assertNotIn("contentTransition", recap)
@@ -1760,9 +1765,13 @@ class Recap(Base):
         drift = "withAnimation(0.16) { leaving = dir }"
         self.assertLess(show.index("dir = to > page ? 1 : -1"), show.index(drift))
         self.assertLess(show.index(drift), show.index("after(0.16) {"))
-        # The new page takes its place at once, standing; only its parts and the header animate.
-        self.assertIn("                leaving = 0\n                withAnimation(0.42) { came = dir; page = to }", show)
-        self.assertIn("withAnimation(0.2) { came = dir; page = to; leaving = 0 }", show)   # Reduce motion: fade in
+        # The new page takes its place at once, standing, and the drift is undone with it; only its parts and the
+        # header animate. Under Reduce motion the page comes in by fading, in an action of its own.
+        swap = show[show.index("after(0.16) {"):]
+        self.assertIn("after(0.16) {\n            came = dir\n            page = to\n            if reduce {", swap)
+        self.assertEqual(swap.count("withAnimation"), 1)
+        self.assertIn("if reduce {\n                after(0.01) { withAnimation(0.2) { leaving = 0 } }\n"
+                      "            } else {\n                leaving = 0\n            }", swap)
         self.assertIn("state came = 0", template)                  # the first page drawn stands still
         enter = template[template.index("component Enter("):template.index("component Messages(")]
         self.assertIn("let still = came == 0 || reduce", enter)
@@ -1779,6 +1788,54 @@ class Recap(Base):
             if re.match(r"^ {8}(Line|Headline|Avatar|Plane|Trail|Loop|Sticker|Gift|Image|Rect)\(", line):
                 self.fail("not in Enter: " + line.strip())
         self.assertGreaterEqual(pages.count("Enter(n: "), 30)
+
+    def test_a_line_fits_at_the_size_it_is_drawn(self):
+        """Under 20 pt the system font draws wider: measured on a Mac with AppKit, "сообщений отправлено" is
+        11.07 em at 29 pt, 11.78 at 13 and 12.01 at 11, and "Топ-3 по сообщениям · Всего 49 человек" 19.23 em at
+        29 and 20.37 at 14. The chat's card is drawn at half its design size, and with the estimate taken at any
+        size, its "сообщений отправлено" was cut short (seen in Telegram). Shrunk as Line shrinks it, each line
+        fits at the size it ends up drawn at, on the card, the Story and the live recap."""
+        template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+        self.assertIn("func wider(pt) = 1 + max(0, 20 - pt) * 0.014", template)
+        self.assertIn("let f = max(min(14, size) * s, size * s * min(1, w / max(1, ems(value, 0.58) * size * "
+                      "wider(size * s))))", template)
+        self.assertIn("ems(value, 0.62) * size * wider(size * s)", template)
+
+        def measured(table, pt):                       # em at pt, straight between the sizes measured
+            sizes = sorted(table)
+            if pt <= sizes[0]:
+                return table[sizes[0]]
+            for a, b in zip(sizes, sizes[1:]):
+                if pt <= b:
+                    return table[a] + (table[b] - table[a]) * (pt - a) / (b - a)
+            return table[sizes[-1]]
+
+        # The template's ems(), in Python: its own character classes, its own weights.
+        sums = re.search(r"^func ems\(v, base\) = (.*)$", template, re.M).group(1)
+        space, lower, narrow, digit, capital = re.findall(r'hits\(v, "(\[[^"]+\])"\)', sums)
+        self.assertEqual(sums, f'base * count(v) + (0.25 - base) * hits(v, "{space}") + (0.52 - base) * '
+                               f'hits(v, "{lower}") - 0.2 * hits(v, "{narrow}") + (0.64 - base) * hits(v, "{digit}") '
+                               f'+ (0.68 - base) * hits(v, "{capital}") + 0.6 * (utf16(v) - count(v))')
+
+        def ems(v, base):
+            hits = lambda c: len(re.findall(c, v))
+            return (base * len(v) + (0.25 - base) * hits(space) + (0.52 - base) * hits(lower) - 0.2 * hits(narrow)
+                    + (0.64 - base) * hits(digit) + (0.68 - base) * hits(capital)
+                    + 0.6 * (len(v.encode("utf-16-le")) // 2 - len(v)))
+
+        sent = {11: 12.01, 13: 11.78, 14: 11.63, 17: 11.39, 20: 11.19, 21: 11.14, 26: 11.07, 29: 11.07}
+        top = {11: 21.09, 13: 20.64, 14: 20.37, 17: 19.90, 20: 19.51, 21: 19.40, 26: 19.24, 29: 19.23}
+        lines = [("сообщений отправлено", sent, 29, 294, 0.5),                     # the chat's card
+                 ("сообщений отправлено", sent, 26, 312, 1),                       # the Story
+                 ("сообщений отправлено", sent, 21, 312, 1),                       # the recap's last page
+                 ("Топ-3 по сообщениям · Всего 49 человек", top, 14, 312, 1)]      # a page's caption
+        for value, table, size, w, s in lines:
+            wider = 1 + max(0, 20 - size * s) * 0.014
+            f = max(min(14, size) * s, size * s * min(1, w / max(1, ems(value, 0.58) * size * wider)))
+            self.assertLessEqual(measured(table, f) * f, w * s, (value, size, s, f))
+        # Without wider(), the card's line was cut (as seen): the test can tell.
+        f = 29 * 0.5 * min(1, 294 / (ems("сообщений отправлено", 0.58) * 29))
+        self.assertGreater(measured(sent, f) * f, 294 * 0.5)
 
     def test_group_letters_sit_in_the_middle(self):
         """A group's letter filmed in Telegram sat left of its circle's middle (by the glyph's own width, so the
@@ -1845,8 +1902,8 @@ class Recap(Base):
 
     def test_the_live_recap_draws_profile_photos_as_pixels_art(self):
         """A message widget draws no image files and no vector art, but it draws pixel art from its own source:
-        the user's photo and the top people's go in as that, at two pixels a point, and never into a poster.
-        Refused, the recap goes again as it was before them."""
+        the user's photo and the top people's go in as that, at two pixels a point. A poster has the user's photo
+        alone, cut to its own circle. Refused, the recap goes again as it was before them."""
         import base64
         import io
         import re
@@ -1926,10 +1983,26 @@ class Recap(Base):
         self.assertIn("let trailBars = [[", source)
         self.assertIn('"faces": ["me": 0, "p0": 0, "p1": 0, "p2": 0]', source)
 
-        # Posters and page previews draw the same: shared, they show no one's photo.
+        # A poster is the user's own picture: their photo alone, cut to the circle it has on preview_widget's
+        # canvas, and Telegram's plane, both as the chat draws them. A page preview shows no one's photo.
+        for poster, points in (("story", 60), ("card", 33)):
+            asked = []
+            got, source = recap("--poster", poster)
+            self.assertEqual(asked, [("profile_photo", {})])
+            px = points * 2
+            self.assertIn(f'"faces": ["me": {px}, "p0": 0, "p1": 0, "p2": 0]', source)
+            self.assertIn(f'let faceSizes = ["me": {points}, "p0": 30, "p1": 30, "p2": 30]', source)
+            self.assertRegex(source, rf'(?m)^pixels meArt\(palette: .*, size: \[{px}, {px}\], data: "\w{{{px * px}}}"\)$')
+            self.assertIn('pixels p0Art(palette: ["a": "#00000000"], size: [1, 1], data: "a")', source)
+            self.assertIn("mask(path: planeOutline)", source)
+            self.assertNotIn("trailBars", source)
+            self.assertIn('state poster = "%s"' % poster, source)
+        with mock.patch.object(wrapped, "_photo", return_value=None):     # no photo: the silhouette, the plane
+            source = recap("--poster", "card")[1]
+        self.assertNotIn("Sprite(", source)
+        self.assertIn("mask(path: planeOutline)", source)
         asked = []
-        for argv in (["--poster", "story"], ["--poster", "card"], ["--page", "people"]):
-            self.assertEqual(recap(*argv)[1].count("Sprite("), 0)
+        self.assertEqual(recap("--page", "people")[1].count("Sprite("), 0)
         self.assertEqual(asked, [])
 
         # No photo (an older Dictator, none set, no Pillow): the silhouettes, and no sheets at all.

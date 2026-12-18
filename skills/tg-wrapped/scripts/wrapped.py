@@ -3607,7 +3607,13 @@ FACES = {"me": 46, "p0": 30, "p1": 30, "p2": 30}         # sheet: the points it 
 FACE_KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 FACE_COLOURS = 60          # Dictator refuses a palette of more: "pixels palette: has 1…60 colours"
 FACE_TIME = 10      # seconds the photos may take, all of them: the send that follows needs the rest
-# The flight lines without vector art, for posters and a recap Telegram refused its vector art in: bars with
+# A poster is the user's own picture, so it has their photo (and no one else's) and Telegram's plane, as the chat
+# has: preview_widget draws both as Telegram does (seen in Telegram), and a silhouette in the photo's place read as
+# a stand-in. The photo is cut to the points its circle has on preview_widget's 360 pt canvas: a Story's 60, and
+# a chat card's 66 at half its design size.
+POSTER_FACE = {"story": 60, "card": 33}
+POSTER_FACE_TIME = 5   # seconds the photo may take: drawing the picture and sending it need the rest of the tap's
+# The flight lines without vector art, for page previews and a recap Telegram refused its vector art in: bars with
 # round ends laid along the template's own curves, 4 units apiece and as long again as the line is thick, so
 # they meet, in the colour the see-through line has over the paper (blue at 0.45 on #FCFDFF).
 PLAIN_PLANE = """component Plane(size) {
@@ -3665,7 +3671,7 @@ def _plain_plane(block):
             .replace("LOOP_BARS", _loom(_bars(paths["loop"], 1.9))))
 
 
-# What the script cuts the template's blocks down to: a recap without photos, a poster (shared, so no one's
+# What the script cuts the template's blocks down to: a recap without photos, a page preview (shared, so no one's
 # photo and nothing Telegram might draw only in the chat) and a recap Telegram refused them in.
 CUT = {"faces": "component Face(sheet, size) {\n    Rect().fill(paper).frame(width: size, height: size)\n}",
        "plane": _plain_plane}
@@ -3744,12 +3750,16 @@ def _faces(root, f, year, until):
     return {sheet: picture for sheet, picture in pictures.items() if picture is not None}
 
 
-def _with_faces(source, pictures, data):
-    """The live recap's source with the photos in, as sharp as fits Loom's 64 KiB: two pixels a point, else one
-    and a half, else one. None when even that does not fit. A sprite's scale is a constant, so the sheets'
-    density is written into them: each draws at the points it was cut for, and nothing scales it after."""
+def _with_faces(source, pictures, data, points=None):
+    """The recap's source with the photos in, as sharp as fits Loom's 64 KiB: two pixels a point, else one and
+    a half, else one. None when even that does not fit. A sprite's scale is a constant, so the sheets' density is
+    written into them: each draws at the points it was cut for (points, else FACES; faceSizes says so to Face),
+    and nothing scales it after."""
+    points = {**FACES, **(points or {})}
+    source = re.sub(r"^let faceSizes = .*$", lambda m: f"let faceSizes = {_loom(points)}", source, count=1,
+                    flags=re.M)
     for density in (2, 1.5, 1):
-        sized = {sheet: max(8, round(FACES[sheet] * density)) for sheet in pictures}
+        sized = {sheet: max(8, round(points[sheet] * density)) for sheet in pictures}
         out = re.sub(r'(Sprite\("\w+", clip: "still", scale: )[\d.]+\)', lambda m: f"{m.group(1)}{1 / density:.4g})",
                      source)
         for sheet, px in sized.items():
@@ -3933,8 +3943,8 @@ def _widget(argv, by=None):
     import time
     now = time.time()
     deadline = by or (_BEGUN or now) + SEND
-    # The recap as it was before the photos and Telegram's own plane: what the posters and page previews draw
-    # (preview_widget makes their pictures), and what is sent again if Telegram refuses the photos or the plane.
+    # The recap as it was before the photos and Telegram's own plane: what page previews draw (preview_widget
+    # makes their pictures), and what is sent again if Telegram refuses the photos or the plane.
     plain = _cut(source, "faces", "plane")
     if not (a.poster or a.page):
         # The photos take at most FACE_TIME, and none are asked when the send would be left less than the
@@ -3942,6 +3952,11 @@ def _widget(argv, by=None):
         room = min(FACE_TIME, deadline - now - SEND_LEAST)
         pictures = _faces(root, f, a.year, now + room) if room >= 1 else {}
         source = (pictures and _with_faces(source, pictures, data)) or _cut(source, "faces")
+    elif a.poster:
+        room = min(POSTER_FACE_TIME, deadline - now - SEND_LEAST)
+        me = _photo(timeout=room) if room >= 1 else None
+        source = (me and _with_faces(source, {"me": me}, data, {"me": POSTER_FACE[a.poster]})) or \
+            _cut(source, "faces")
     else:
         source = plain
     if len(source.encode()) > 65536:

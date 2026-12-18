@@ -386,8 +386,11 @@ class PlugAndPlay(unittest.TestCase):
                                               text=True, timeout=60, stdin=subprocess.DEVNULL)
                         self.assertEqual((done.returncode, done.stdout.strip()), (0, answer), done.stderr)
                         tools = [t for t, _ in fake.calls[before:]]
-                        self.assertEqual(tools, ["preview_widget", tool], tools)   # no my_profile: no account check
-                        drawn, sent = (b for _, b in fake.calls[before:])
+                        # The user's own photo for the poster, its picture and the send; no my_profile: no account
+                        # check.
+                        self.assertEqual(tools, ["profile_photo", "preview_widget", tool], tools)
+                        photo, drawn, sent = (b for _, b in fake.calls[before:])
+                        self.assertNotIn("chat", photo or {})                      # the user's own, no one else's
                         self.assertEqual(drawn["name"], "tg-recap-" + ("story" if kind == "story" else "card"))
                         self.assertNotIn("phone.fill", drawn["loom"])              # the public poster, not the recap
                         self.assertTrue(base64.b64decode(sent["data"]).startswith(b"\x89PNG"))

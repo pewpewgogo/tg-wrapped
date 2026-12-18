@@ -38,26 +38,31 @@ func liveScale() = min(1, wide() / 360)
 func across() = poster == "" ? round(360 * liveScale()) : wide()
 func tall() = poster == "story" ? round(wide() * 16 / 9) : (poster == "card" ? round(wide() * 9 / 16) : round(480 * liveScale()))
 func current() = data.pages[min(page, count(data.pages) - 1)]
-// Posters are shared, so they keep the silhouette.
-func facePx(sheet) = poster == "" ? (data.faces[sheet] ?? 0) : 0
+// The photos' sheets in pixels, 0 for a silhouette. A poster has the user's own photo only (the script fills no
+// other sheet for one), a page preview none.
+func facePx(sheet) = data.faces[sheet] ?? 0
 func pageOf(i) = recapText("Page \(i + 1) of \(count(data.pages))", "Страница \(i + 1) из \(count(data.pages))")
 
 // A page turns in two steps. The page on screen drifts off to the side it leaves by, blurring out, and when it
-// is gone the new one takes its place and comes in part by part (Enter). The drift is the page's own offset,
-// blur and opacity, not an exit transition: an exit left the photos behind (sprites: they vanished at once
-// while the rest still faded), and faded out first they blinked away before the page moved (both filmed in
-// Telegram). Its parents' offset, blur and opacity a sprite follows. A tap while a page drifts off is
-// dropped. Under Reduce motion the page fades out and the new one fades in.
+// is gone the new one takes its place at once and comes in part by part (Enter: keyframes, which play as a part
+// appears). The drift is the page's own offset, blur and opacity, not an exit transition: an exit left the
+// photos behind (sprites: they vanished at once while the rest still faded), and faded out first they blinked
+// away before the page moved (both filmed in Telegram). Its parents' offset, blur and opacity a sprite follows.
+// The swap is no animated update: with withAnimation in the same action Telegram animated all of it, the
+// drift's return too, so the page that had drifted off came back over the new one and faded out a second time,
+// without its photos (filmed). A tap while a page drifts off is dropped. Under Reduce motion the page fades out
+// and the new one fades in, in an action of its own.
 func show(to) {
     if to != page && to >= 0 && to < count(data.pages) && leaving == 0 {
         dir = to > page ? 1 : -1
         withAnimation(0.16) { leaving = dir }
         after(0.16) {
+            came = dir
+            page = to
             if reduce {
-                withAnimation(0.2) { came = dir; page = to; leaving = 0 }
+                after(0.01) { withAnimation(0.2) { leaving = 0 } }
             } else {
                 leaving = 0
-                withAnimation(0.42) { came = dir; page = to }
             }
         }
     }
@@ -81,18 +86,22 @@ on key(code) {
 // measured: spaces (the narrow one between a Russian number's thousands too) and marks, Latin letters (i, l,
 // j, f, t narrower), digits, capitals, everything else (Cyrillic, symbols) at base, and emoji by their extra
 // UTF-16 units. A little wide, never short: a big number shrinks a step early rather than lose a digit. Long
-// titles can truncate.
+// titles can truncate. Under 20 pt the system font draws wider (its text cut, and looser): measured on a Mac,
+// "сообщений отправлено" is 11.07 em at 29 pt, 11.78 at 13 and 12.01 at 11. The chat's poster, drawn at half its
+// design size, cut that line short (seen in Telegram); wider() is that growth at the size asked, with room for
+// the size the line shrinks to.
+func wider(pt) = 1 + max(0, 20 - pt) * 0.014
 func hits(v, p) = count(regexFindAll(v, p))
 func ems(v, base) = base * count(v) + (0.25 - base) * hits(v, "[  .,:;'!]") + (0.52 - base) * hits(v, "[a-z]") - 0.2 * hits(v, "[ijlft]") + (0.64 - base) * hits(v, "[0-9]") + (0.68 - base) * hits(v, "[A-Z]") + 0.6 * (utf16(v) - count(v))
 
 component Headline(value, size, w, h, s, color) {
-    let f = max(17 * s, size * s * min(1, w / max(1, ems(value, 0.62) * size)))
+    let f = max(17 * s, size * s * min(1, w / max(1, ems(value, 0.62) * size * wider(size * s))))
     Text(value).font(size: f, weight: .bold).color(color).lineLimit(1)
         .frame(width: w * s, height: h * s, alignment: .leading)
 }
 
 component Line(value, size, w, h, s, color) {
-    let f = max(min(14, size) * s, size * s * min(1, w / max(1, ems(value, 0.58) * size)))
+    let f = max(min(14, size) * s, size * s * min(1, w / max(1, ems(value, 0.58) * size * wider(size * s))))
     Text(value).font(size: f, weight: .medium).color(color).lineLimit(1)
         .frame(width: w * s, height: h * s, alignment: .leading)
 }
@@ -564,6 +573,9 @@ component Footer(s) {
     }.frame(width: 320 * s, height: 44 * s)
 }
 
+// A tap on the page turns it, by the side tapped. A tappable view is one accessibility element, buttons and all:
+// pressed through accessibility, a share button turned no page and shared nothing (seen in Telegram), so the
+// page keeps its children elements of their own, and the recap's actions turn the pages.
 component Recap(s, t) {
     ZStack(alignment: .topLeading) {
         Header(s: s, t: t).offset(x: 18 * s)
@@ -576,6 +588,7 @@ component Recap(s, t) {
         }.frame(width: 360 * s, height: 352 * s).clip()
             .offset(y: 62 * s)
             .onTap { if current() != "final" || y < 300 * s { show(page + (x < 180 * s ? -1 : 1)) } }
+            .accessibilityRole("groupWithChildren")
         Footer(s: s).offset(x: 16 * s, y: 419 * s)
     }.frame(width: 360 * s, height: 480 * s)
     .onSwipe { show(page + direction) }
