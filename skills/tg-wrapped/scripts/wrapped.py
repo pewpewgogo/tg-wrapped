@@ -3871,16 +3871,17 @@ def start(argv):
     return 0
 
 
-# The year card's words: the question, a note under it, the agent's line under the card, the question in words
-# when there is no card, a year's answer and all time's button and answer.
+# The year card's words: the question, the count button (the year goes after it), the agent's line under the
+# card, the question in words when there is no card, a year's answer and all time's button and answer.
 ASK_YEAR = {
-    "en": ("Which year should I count?", "A year counts only the chats active in it, so it is quicker than all time.",
-           "Pick the year on the card.", "Which year should I count: {a}, {b} or all time?",
-           "Recap {year}: tg-wrapped recap {year}", "All time", "All time: tg-wrapped recap all"),
-    "ru": ("За какой год считаем?", "Год считается быстрее: только чаты, где в нём что-то было.",
-           "Выберите год на карточке.", "За какой год считаем: {a}, {b} или за всё время?",
-           "Итоги {year}: tg-wrapped recap {year}", "За всё время", "За всё время: tg-wrapped recap all"),
+    "en": ("Which year should I count?", "Count", "Pick the year on the card.",
+           "Which year should I count: {a}, {b} or all time?", "Recap {year}: tg-wrapped recap {year}", "All time",
+           "All time: tg-wrapped recap all"),
+    "ru": ("За какой год считаем?", "Посчитать", "Выберите год на карточке.",
+           "За какой год считаем: {a}, {b} или за всё время?", "Итоги {year}: tg-wrapped recap {year}",
+           "За всё время", "За всё время: tg-wrapped recap all"),
 }
+FIRST_YEAR = 2013                                        # Telegram's first: no chat holds a message from before
 
 
 # The year card: Dictator's own review card (MIT, Telegram Messenger LLP), drawn as a widget of our own.
@@ -3890,46 +3891,74 @@ ASK_YEAR = {
 # "Recap 2026: tg-wrapped recap 2026". A bare "Recap 2026" reached the agent with no word of the plugin, and
 # Haiku ran a command Dictator's lessons kept from an older tg-wrapped. A message can't be /wrapped itself:
 # emit("ask") takes no text that starts with /, and 60 bytes at most.
+# Every year since Telegram's first, four to a row, like a calendar's months: a tap picks one, the button
+# under the grid counts it. 220 pt wide and the rest of the row left clear: a message widget is as wide as
+# the chat, and the card stretched to it was three times wider than its buttons needed. A drop-down list
+# opened empty inside the message and covered the buttons (Telegram for macOS, 18.12).
 YEAR_CARD = r"""title "Year"
 state head = ""
 state question = ""
-state note = ""
-state choices = []
-state chosen = -1
+state rows = []
+state go = ""
+state every = ""
+state askAll = ""
+state year = 0
+state ask = ""
+state chosen = 0
 
-VStack(spacing: 12, alignment: .leading) {
-    HStack(spacing: 10) {
-        ZStack {
-            Rect().frame(width: 32, height: 32).background(.accent).cornerRadius(10)
-            Image("calendar").frame(width: 16, height: 16).color(.accentText)
-        }
-        Text(head).font(size: 15, weight: .semibold).lineLimit(1)
-    }
-    Text(question).font(size: 14).padding(h: 12, v: 10).fillWidth().background(.card).cornerRadius(14)
-    if note != "" { Text(note).font(size: 12).color(.secondary) }
-    for choice, i in slice(choices, 0, 4) key i {
-        Button(choice.label) {
-            if chosen < 0 {
-                chosen = i
-                emit("ask", choice.ask)
+HStack(spacing: 0) {
+    VStack(spacing: 10, alignment: .leading) {
+        HStack(spacing: 8) {
+            ZStack {
+                Rect().frame(width: 28, height: 28).background(.accent).cornerRadius(8)
+                Image("calendar").frame(width: 14, height: 14).color(.accentText)
             }
-        }.fillWidth().opacity(chosen < 0 || chosen == i ? 1 : 0.45).background(i == 0 ? .accent : .surface).color(i == 0 ? .accentText : .accent).id("year-\(i)")
-    }
-}.padding(14).fillWidth().background(.surface).cornerRadius(20)
+            Text(head).font(size: 14, weight: .semibold).lineLimit(1)
+        }
+        Text(question).font(size: 13).color(.secondary)
+        VStack(spacing: 6, alignment: .leading) {
+            for row, r in slice(rows, 0, 6) key r {
+                HStack(spacing: 6) {
+                    for it, j in slice(row, 0, 4) key j {
+                        Text("\(it.y)").font(size: 13, weight: .medium).color(it.y == year ? .accentText : .text).textAlign(.center).frame(width: 44, height: 30).background(it.y == year ? .accent : .card).cornerRadius(8).onTap {
+                            if chosen == 0 {
+                                year = it.y
+                                ask = it.ask
+                            }
+                        }.id("y-\(it.y)")
+                    }
+                }
+            }
+        }
+        Button("\(go) \(year)") {
+            if chosen == 0 {
+                chosen = year
+                emit("ask", ask)
+            }
+        }.fillWidth().opacity(chosen >= 0 ? 1 : 0.45).id("go")
+        Button(every) {
+            if chosen == 0 {
+                chosen = -1
+                emit("ask", askAll)
+            }
+        }.fillWidth().background(.clear).color(.accent).opacity(chosen <= 0 ? 1 : 0.45).id("all")
+    }.padding(12).frame(width: 220).background(.surface).cornerRadius(16)
+    Spacer()
+}.fillWidth()
 """
 
 
 def _ask_year(lang):
-    """/wrapped with no year: which one, on a card in the chat with three buttons (this year, the last one, all
-    time). A tap comes back as the user's message, "Recap 2025: tg-wrapped recap 2025", and the agent runs
-    it. Asked, not guessed: a year counts its own chats only, so a wrong guess is a second count. With no
-    card (an older Dictator, two chats at work at once) the agent asks in words."""
+    """/wrapped with no year: which one, on a card in the chat, every year since Telegram's first in a grid
+    and all time. A tap comes back as the user's message, "Recap 2025: tg-wrapped recap 2025", and the agent
+    runs it. Asked, not guessed: a year counts its own chats only, so a wrong guess is a second count. With
+    no card (an older Dictator, two chats at work at once) the agent asks in words."""
     year = _recap_year()
-    question, note, pick, plain, said, every, said_all = ASK_YEAR[lang if lang in ASK_YEAR else "en"]
-    choices = [{"label": str(y), "ask": said.format(year=y)} for y in (year, year - 1)]
-    choices.append({"label": every, "ask": said_all})
+    question, go, pick, plain, said, every, said_all = ASK_YEAR[lang if lang in ASK_YEAR else "en"]
+    years = [{"y": y, "ask": said.format(year=y)} for y in range(year, FIRST_YEAR - 1, -1)]
     slots = {"state head": RECAP[lang if lang in RECAP else "en"]["recap"], "state question": question,
-             "state note": note, "state choices": choices}
+             "state rows": [years[i:i + 4] for i in range(0, len(years), 4)], "state go": go,
+             "state every": every, "state askAll": said_all, "state year": year, "state ask": years[0]["ask"]}
     source = YEAR_CARD
     for slot, value in slots.items():
         source = re.sub(rf"^{slot} = .*$", lambda m: f"{slot} = {_loom(value)}", source, count=1, flags=re.M)
