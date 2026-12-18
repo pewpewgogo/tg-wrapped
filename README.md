@@ -41,7 +41,8 @@ drawn by Dictator itself. `/wrapped`, `/wrapped all time`, `/wrapped 2025`
   it takes hours; you can leave it running. `/wrapped full`, `/wrapped 2024 full`
 
 A slow network or a busy Telegram is waited out. If a count stops anyway, ask again: it goes on
-from where it stopped.
+from where it stopped. A count is kept for 12 hours: asked again within them, the recap comes at
+once; after that, it is counted anew.
 
 Everything is counted with Dictator's own Telegram tools, inside its VM, on your Mac. Reading
 messages has to be set to Allow in Dictator, or it will ask for every chat.
@@ -128,8 +129,9 @@ on the Mac, and the plugin adds `/wrapped` to the AI Assistant chat.
 
 - Without an export the agent runs `tg-wrapped start`, which counts this year, the year you name
   or all time in the background by calling Dictator's Telegram tools from code inside the VM, and
-  waits for it in the chat. The recap is in the language you write in, else in Telegram's. For the recap Telegram counts your messages in each
-  chat on its side, and only this year's part of private chats is read. The full set reads every
+  waits for it in the chat. The recap is in the language you write in, else in Telegram's. For
+  the recap Telegram counts your messages in each chat on its side, and only this year's part of
+  private chats is read. The full set reads every
   chat of the year for voice time, stickers, reactions, reply time and the clock, then calls,
   channels, your own posts, stories and gifts. A run that stops continues where it stopped, and
   each Telegram account keeps its own files. Messages go from Telegram to a file in the VM and

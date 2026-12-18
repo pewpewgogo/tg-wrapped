@@ -1974,14 +1974,17 @@ def harness(tool, arguments=None, service="telegram", timeout=180):
     return payload.get("result")
 
 
-def _keep(path, value=None, indent=None, text=None):
+def _keep(path, value=None, indent=None, text=None, at=None):
     """Write a file whole or not at all (JSON of value, or text). A full disk stops the run with a plain
-    message; what was saved stays."""
+    message; what was saved stays. at: the time the file is dated, when its contents are older than the save
+    (_load goes by the date)."""
     path = Path(path)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")   # two runs never write one tmp
     try:
         tmp.write_text(json.dumps(value, ensure_ascii=False, indent=indent) if text is None else text, encoding="utf-8")
         os.replace(tmp, path)
+        if at is not None:
+            os.utime(path, (at, at))
     except OSError as error:
         tmp.unlink(missing_ok=True)
         raise SystemExit(f"tg-wrapped: could not save {path.name} ({error.strerror or error}). If the VM's disk is "
@@ -2896,6 +2899,9 @@ def fast(argv):
     chats = c.chats(me)
     store = root / ".collect" / "fast.json"
     done = _load(store)
+    # Saved with the counts' own date, not the save's: a run that only took them up would make them look
+    # new, and runs less than 12 hours apart would keep a count from days ago.
+    at = store.stat().st_mtime if done else time.time()
     order = sorted(chats, key=lambda ch: ch.get("last") or "", reverse=True)   # recent chats first, channels last
     order.sort(key=lambda ch: ch["kind"] == "channel")
     began, calls0, asked = time.time(), c.calls_made, 0
@@ -2941,16 +2947,16 @@ def fast(argv):
                 done[str(chat["id"])] = got
                 asked += 1
                 if asked % 50 == 0:
-                    _keep(store, done)
+                    _keep(store, done, at=at)
                     _same_account(me_ref)
                     report()
             pending = missed
             if not missed or attempt == 3:
                 break
-            _keep(store, done)
+            _keep(store, done, at=at)
             _pause(30 * (attempt + 1))
     finally:                                             # stopped for any reason: what was counted stays
-        _keep(store, done)
+        _keep(store, done, at=at)
 
     def top(kind, n=10, by="mine"):
         rows = [r for r in done.values() if r["kind"] in kind and (r.get(by) or 0) > 0]
@@ -2979,7 +2985,9 @@ def fast(argv):
         if key == "made" and kept and "owned" not in kept:         # kept before the owned bots were asked
             kept = None
         extra[key[:5]] = kept or get()
-        if key == "made" or extra[key[:5]]["rows"] or not extra[key[:5]]["sets"]:   # unanswered: ask next time
+        # A new answer only: saving a kept one again would date it today and never ask again. Unanswered
+        # sticker stats are not kept: asked next time.
+        if not kept and (key == "made" or extra[key[:5]]["rows"] or not extra[key[:5]]["sets"]):
             _keep(path, extra[key[:5]])
     out.update(extra)
     _keep(root / "summary-fast.json", out, 1)
@@ -2999,6 +3007,7 @@ def fast_year(year, done, me, me_ref, root, extra=None):
     c = Collector(year, root / f"fast-{year}.jsonl", minutes=600, cache=f"fast-{year}")
     store = root / ".collect" / f"fast-{year}.json"
     got = _load(store)
+    at = store.stat().st_mtime if got else time.time()       # the counts' own date, as in fast
     began, calls0 = time.time(), c.calls_made
     todo = [k for k, r in done.items() if r.get("mine")
             and (r.get("last") or "9999") >= c.since and (k not in got or "cursor" in got[k])]
@@ -3032,17 +3041,17 @@ def fast_year(year, done, me, me_ref, root, extra=None):
                 if row is not None:
                     got[key] = dict(row, title=done[key]["title"], kind=done[key]["kind"])
                 if n % 20 == 0:
-                    _keep(store, got)
+                    _keep(store, got, at=at)
                     _same_account(me_ref)
                     print(json.dumps({"done": False, "current": {"run": f"fast-{year}", "left": {"chats": len(todo) - n}},
                                       "calls": c.calls_made - calls0, "seconds": int(time.time() - began)}), flush=True)
             todo = missed
             if not missed or attempt == 3:
                 break
-            _keep(store, got)
+            _keep(store, got, at=at)
             _pause(30 * (attempt + 1))
     finally:
-        _keep(store, got)
+        _keep(store, got, at=at)
 
     # The views of the year's posts in the user's own channels: Telegram's stats keep three months only.
     seen = root / ".collect" / f"views-{year}.json"

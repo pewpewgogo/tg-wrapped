@@ -703,6 +703,26 @@ class Collecting(Base):
         self.assertEqual(s["incomplete"], 0)
         self.assertEqual(s["account"], "42")
 
+    def test_a_kept_count_keeps_its_date(self):
+        """A run that only takes up kept counts saves them with their own date: runs less than 12 hours apart
+        must not keep a count from days ago, nor the bots and sticker stats asked once a day."""
+        import time
+        self.fast("aged", "--year", "2026")
+        kept = self.dir / "aged" / "tg-wrapped" / ".collect"
+        names = ("fast.json", "fast-2026.json", "made.json", "packs-2026.json")
+        old = time.time() - 11 * 3600
+        for name in names:
+            os.utime(kept / name, (old, old))
+        _s, fake = self.fast("aged", "--year", "2026")
+        self.assertFalse([a for tool, a in fake.calls if tool in ("message_counts", "send_message")])  # taken up
+        for name in names:
+            self.assertAlmostEqual((kept / name).stat().st_mtime, old, delta=2, msg=name)
+        stale = time.time() - 13 * 3600
+        os.utime(kept / "fast.json", (stale, stale))
+        _s, fake = self.fast("aged", "--year", "2026")
+        self.assertTrue([a for tool, a in fake.calls if tool == "message_counts"])   # too old: counted again
+        self.assertGreater((kept / "fast.json").stat().st_mtime, time.time() - 60)
+
     def test_a_channel_that_does_not_answer_is_asked_again_not_taken_for_someone_elses(self):
         clean, _fake = self.fast("fastclean")
         left = [9]                                               # one call's whole patience, then once more
