@@ -8,8 +8,9 @@ The day and night themes apply only to these cards, including when you explicitl
 ## Telegram Desktop export
 
 In [Telegram Desktop](https://desktop.telegram.org), open **Settings → Advanced → Export Telegram data**.
-Choose the chats you want to count and select **JSON**. You can skip media files.
-Keep the export outside the repository.
+Choose the chats you want to count, leave out Saved Messages and select **JSON**. You can
+skip media files. The script opens the export and skips entries it can identify as Saved
+Messages. Keep the export outside the repository.
 
 With Python 3.8 or later, run the following in a terminal. Replace the example path with your
 `result.json`, its folder or a ZIP containing it.

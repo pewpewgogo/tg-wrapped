@@ -16,7 +16,7 @@ Connect Dictator to Telegram for macOS and send this message to **AI Assistant**
 Install this plugin: https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md
 ```
 
-Then choose a period. All three commands open **Paper Blue** without a theme selection.
+Then choose a period. All three commands open the same **Paper Blue** recap.
 
 | Send | Period |
 | --- | --- |
@@ -29,8 +29,7 @@ Tap or swipe through up to eight pages. Switch between **EN** and **RU** without
 
 ## What the numbers mean
 
-- **Your message total** includes messages you sent to people, groups, bots and Saved
-  Messages. The breakdown lists Saved Messages under **Other**.
+- **Your message total** includes messages you sent to people, groups and bots.
 - **People, groups and bots** count distinct chats you wrote in. The rankings show up to
   three people and five groups by the number of messages you sent.
 - **Channel posts** are counted separately. The recap ranks up to three channels you
@@ -41,16 +40,20 @@ Tap or swipe through up to eight pages. Switch between **EN** and **RU** without
   from the latest 100 entries each. A `+` marks a lower bound. Profile gifts and your
   Stars balance are snapshots, even when you choose a past year.
 
-**Totals can be partial.** A count can finish even if Telegram didn’t return every chat.
+**Totals can be partial.** If a chat is unavailable, the assistant can flag gaps in its reply.
+The recap covers only the chats Telegram returns.
 The plugin reuses message counts for up to 12 hours and some other statistics for up to 24 hours.
 
 ## Privacy and sharing
 
 The plugin runs in Dictator’s virtual machine on your Mac and saves progress there. It uses
-Telegram’s tools to count messages. For a yearly recap, it reads private chats, bot chats, Saved
-Messages and posts in channels you manage. It also checks your chats with
-`@BotFather` and `@Stickers`. Dictator may ask for permission to read messages, list your
-bots or send commands and pack names to `@Stickers` for usage statistics.
+Telegram’s tools to count messages. For a yearly recap, it reads private chats, bot chats
+and posts in channels you manage. It also checks your chats with `@BotFather` and `@Stickers`.
+Dictator may ask for permission to read messages, list your bots or send commands and pack
+names to `@Stickers` for usage statistics.
+
+**Version 0.4.1 skips Saved Messages** before requesting chat counts or history. If an older
+installation asks to read Saved Messages, choose **Cancel** and update the plugin.
 
 The interactive recap shows chat names and uses illustrated portraits and group initials.
 On the last page, choose **Post to Story** (9:16) or **Send to chat** (16:9) to ask the
