@@ -1100,6 +1100,7 @@ class Recap(Base):
         from unittest import mock
         self.home()
         for effect, shown in (({"return_value": {"shown": True, "message": "Reply with exactly NO_REPLY"}}, True),
+                              ({"return_value": None}, True),                 # an answer that is no error: it is there
                               ({"side_effect": RuntimeError("which chat?")}, False)):
             with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness", **effect) \
                     as asked, contextlib.redirect_stdout(io.StringIO()) as out:
@@ -1107,6 +1108,7 @@ class Recap(Base):
             got = json.loads(out.getvalue().splitlines()[-1])
             (tool, arguments), extra = asked.call_args.args, asked.call_args.kwargs
             self.assertEqual((tool, arguments["name"], extra["service"]), ("send_widget", "tg-recap", "widgets"))
+            self.assertLess(extra["timeout"], 60)                        # inside the agent's own timeout
             self.assertIn("state data = [", arguments["loom"])           # the source itself, as the bridge sends it
             self.assertEqual((got["shown"], got.get("next")), (shown, None if shown else 'send_widget {"name": "tg-recap"}'))
             self.assertNotIn("NO_REPLY", out.getvalue())

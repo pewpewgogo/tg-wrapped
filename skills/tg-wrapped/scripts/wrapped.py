@@ -3578,12 +3578,14 @@ def widget(argv):
     # The recap goes into the chat from here, through the bridge the agent's own send_widget takes. An agent
     # that sent it read send_widget's answer, "Reply with exactly NO_REPLY", and after its own lines in the
     # turn Dictator showed NO_REPLY under the recap as text. When Dictator can't send it (it can't tell which
-    # chat, with two at work at once), the agent is told to: next.
+    # chat, with two at work at once), the agent is told to: next. Any answer but an error means it is there.
+    # Under a minute: the agent runs this command with a 60-second timeout of its own, and Dictator waits up
+    # to 90 seconds for a Telegram that is reconnecting.
     shown = False
     if not (a.poster or a.page):
         try:
-            shown = bool((harness("send_widget", {"name": name, "loom": source}, service="widgets",
-                                  timeout=120) or {}).get("shown"))
+            got = harness("send_widget", {"name": name, "loom": source}, service="widgets", timeout=50)
+            shown = not (isinstance(got, dict) and got.get("shown") is False)
         except Exception:
             shown = False
     after = {} if shown else {"next": f'{"preview_widget" if a.poster else "send_widget"} {{"name": "{name}"}}'}
