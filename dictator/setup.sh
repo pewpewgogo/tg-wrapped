@@ -2,7 +2,7 @@
 # Installs tg-wrapped 0.5.0 into a Dictator VM. The plugin's setup block downloads this file,
 # checks its SHA-256 and runs it. Written by tools/build_dictator_plugin.py; safe to run again.
 set -eo pipefail
-BASE="${TG_WRAPPED_BASE:-https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/cac96a1808f36c5f50c949253b218b29890712fd/skills/tg-wrapped}"
+BASE="${TG_WRAPPED_BASE:-https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/61d2c8f318fe3527777900816c1868153c6ec383/skills/tg-wrapped}"
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D/scripts" "$D/widget" "$D/assets/fonts" "$D/references" "$HOME/.local/bin"
 ok() { case "$(sha256sum "$2" 2>/dev/null)" in "$1"*) ;; *) return 1;; esac; }  # sha256 or its start
@@ -11,9 +11,9 @@ get() {  # path under BASE, sha256
   curl -fsSL --max-time 90 "$BASE/$1" -o "$D/$1.new" && ok "$2" "$D/$1.new" && mv "$D/$1.new" "$D/$1"
 }
 
-get scripts/wrapped.py 011887f647dfe42a1cb9cbaa92f04fe4199a6d373424fa1d47335f1940646ba7 || { echo "tg-wrapped: could not download wrapped.py"; exit 1; }
+get scripts/wrapped.py da954673411e0c17b2c39ac4c32fbe807fdf4003e2ab72fbbc04642d9ea1d11a || { echo "tg-wrapped: could not download wrapped.py"; exit 1; }
 get references/collect.md addbf8f4739c24594bbe7c400c7ae20cb847f78b7a42a2088311fe217e14d366 || { echo "tg-wrapped: could not download collect.md"; exit 1; }
-get widget/recap.loom ed67273ed8d3ed7f1ee6779122a274a186b676a5c6e8c2edb79585801a1ad2a7 || { echo "tg-wrapped: could not download the widget"; exit 1; }
+get widget/recap.loom a8bd574e2b7606ded42ab23ffa1096367ed4286029889bc5be75455e7b7ff52a || { echo "tg-wrapped: could not download the widget"; exit 1; }
 
 # Fonts are optional: without them the card still renders, in a system font.
 if [ -z "${TG_WRAPPED_OFFLINE:-}" ]; then
@@ -30,4 +30,13 @@ cat > "$HOME/.local/bin/tg-wrapped" <<'TG_WRAPPED_HELPER'
 exec python3 "$HOME/.harness/plugins/tg-wrapped/scripts/wrapped.py" "$@"
 TG_WRAPPED_HELPER
 chmod +x "$HOME/.local/bin/tg-wrapped"
+# The recap's share buttons run this, not the agent: Telegram's Loom hands a widget's emit("request") to
+# ~/widgets/<name>/handler. Dictator keeps handlers as startup files and undoes one changed in a turn that read
+# others' text, so it is written here, by the install the user allowed, with this home's path in it.
+mkdir -p "$HOME/widgets/tg-recap"
+cat > "$HOME/widgets/tg-recap/handler" <<TG_WRAPPED_HANDLER
+#!/bin/sh
+exec python3 "$D/scripts/wrapped.py" tap "\$1"
+TG_WRAPPED_HANDLER
+chmod +x "$HOME/widgets/tg-recap/handler"
 echo "tg-wrapped $("$HOME/.local/bin/tg-wrapped" --version) ready"
