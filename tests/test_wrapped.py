@@ -1636,6 +1636,22 @@ class Recap(Base):
         with self.assertRaises(SystemExit):
             wrapped.share(["story"])
 
+    def test_pages_turn_by_their_own_transition(self):
+        """In a chat bubble Telegram plays a page's own enter and exit, but swaps a container's content at once,
+        so each page is a keyed child with its own slide, and its side is set before it turns."""
+        import re
+        template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+        recap = template[template.index("component Recap("):template.index("component Story(")]
+        self.assertNotIn("contentTransition", recap)
+        self.assertIn("for p in [page] key p {", recap)
+        self.assertIn(".transition(turn())", recap)
+        turn = re.search(r"^func turn\(\) = (.+)$", template, re.M).group(1)
+        self.assertIn('"slideRight@360/0.42/spring|slideLeft@360/0.42/spring"', turn)   # on: in from the right
+        self.assertIn('"slideLeft@360/0.42/spring|slideRight@360/0.42/spring"', turn)   # back: in from the left
+        self.assertIn('reduce ? "fade', turn)
+        show = template[template.index("func show(to)"):template.index("func turn()")]
+        self.assertLess(show.index("dir = "), show.index("after(0.02) { withAnimation(0.42) { page = to } }"))
+
     def test_legacy_summary_including_saved_messages_cannot_be_shared(self):
         from unittest import mock
         root = self.home()
@@ -1787,9 +1803,10 @@ class Recap(Base):
             self.assertLessEqual(len(rows), 29)        # Dashes draws slice(list, 0, 29)
             self.assertTrue(all(len(row) == 4 for row in rows))
         # Dictator won't send a widget whose loop has no compile-time bound ("builds every row at once"):
-        # check_widget passes it, send_widget refuses it.
+        # check_widget passes it, send_widget refuses it. A list literal's length is known; send_widget took
+        # the [page] loop in a probe Telegram drew.
         for loop in re.findall(r"^\s*for .+? in (.+?) key ", source, flags=re.M):
-            self.assertTrue(loop.startswith("slice("), loop)
+            self.assertTrue(loop.startswith("slice(") or re.fullmatch(r"\[[^\[\]]*\]", loop), loop)
         # Telegram may lay the card out at width 0 first: everything sized from the width goes through wide().
         self.assertIn("func wide() = box.width > 0 ? box.width : 360", source)
         self.assertEqual(source.count("box.width"), 2)

@@ -8,7 +8,7 @@ state russian = false
 state page = 0
 
 state box = ["width": 360, "height": 480]
-state dir = "pushFromRight"
+state dir = 1
 state reduce = false from motion.reduced()
 let ink = "#101821"
 let muted = "#596675"
@@ -35,12 +35,19 @@ func current() = data.pages[min(page, count(data.pages) - 1)]
 func facePx(sheet) = poster == "" ? (data.faces[sheet] ?? 0) : 0
 func pageOf(i) = recapText("Page \(i + 1) of \(count(data.pages))", "Страница \(i + 1) из \(count(data.pages))")
 
+// A page leaves by the side it was drawn with last, so the side is set first and the page turns a
+// moment later.
 func show(to) {
     if to != page && to >= 0 && to < count(data.pages) {
-        dir = to > page ? "pushFromRight" : "pushFromLeft"
-        page = to
+        dir = to > page ? 1 : -1
+        after(0.02) { withAnimation(0.42) { page = to } }
     }
 }
+
+// In a chat bubble Telegram plays a page's own enter and exit, not a container's content transition
+// (the page swapped at once). So the two pages move a whole width together, as Telegram's slideshow
+// turns them, and cross-fade under Reduce motion.
+func turn() = reduce ? "fade/0.25|fade/0.25" : (dir > 0 ? "slideRight@360/0.42/spring|slideLeft@360/0.42/spring" : "slideLeft@360/0.42/spring|slideRight@360/0.42/spring")
 
 // Telegram's Loom has no text.measure or kerning yet: Dictator refuses to send a widget that calls them, and
 // clients cannot draw it. So a line's width is summed from its characters, in em of the system font as
@@ -431,9 +438,11 @@ component Recap(s, t) {
     ZStack(alignment: .topLeading) {
         Header(s: s, t: t).offset(x: 18 * s)
         ZStack(alignment: .topLeading) {
-            Page(kind: current(), s: s, t: t).offset(x: 24 * s, y: 6 * s).id("page-\(page)")
-        }.frame(width: 360 * s, height: 352 * s)
-            .contentTransition(reduce ? "fade" : dir).animation(duration: 0.3, curve: "easeOut").clip()
+            for p in [page] key p {
+                Page(kind: data.pages[min(p, count(data.pages) - 1)], s: s, t: t).offset(x: 24 * s, y: 6 * s)
+                    .transition(turn())
+            }
+        }.frame(width: 360 * s, height: 352 * s).clip()
             .offset(y: 62 * s)
             .onTap { if current() != "final" || y < 300 * s { show(page + (x < 180 * s ? -1 : 1)) } }
         Footer(s: s).offset(x: 16 * s, y: 419 * s)
