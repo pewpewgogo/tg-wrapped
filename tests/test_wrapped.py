@@ -672,10 +672,13 @@ class Collecting(Base):
             card = next(args for tool, args in fake.calls if tool == "send_widget")["loom"]
             self.assertIn('state head = "Итоги Telegram"', card)
             self.assertIn('state question = "За какой год считаем?"', card)
-            self.assertEqual(re.findall(r'"label": "([^"]+)", "ask": "([^"]+)"', card),
-                             [("2026", "Итоги 2026"), ("2025", "Итоги 2025"), ("За всё время", "Итоги за всё время")])
+            taps = re.findall(r'"label": "([^"]+)", "ask": "([^"]+)"', card)
+            self.assertEqual(taps, [("2026", "Итоги 2026: tg-wrapped recap 2026"),
+                                    ("2025", "Итоги 2025: tg-wrapped recap 2025"),
+                                    ("За всё время", "За всё время: tg-wrapped recap all")])
+            self.assertTrue(all(len(a.encode()) <= 60 and not a.startswith("/") for _, a in taps))   # emit("ask")
             self.assertFalse(list((self.dir / "home-wait" / "tg-wrapped").glob("run-*.pid")))   # nothing counted yet
-            got = said("start", "--fast", "--year", "2026")          # the tap: "Итоги 2026"
+            got = said(*taps[0][1].split(": ", 1)[1].split()[1:])   # the tap: "Итоги 2026: tg-wrapped recap 2026"
             self.assertEqual((got["run"], got["started"], got["running"], got["finished"], got["incomplete"],
                               got["error"]), ("fast-2026", True, False, True, 0, None), got)
             self.assertEqual(got["lang"], "ru")                      # Telegram's language, kept for widget
@@ -1366,7 +1369,8 @@ class Recap(Base):
         # its state beside the source, Telegram for macOS didn't show.
         self.assertEqual((tool, extra["service"], sorted(card)), ("send_widget", "widgets", ["loom", "name"]))
         asks = re.findall(r'"ask": "([^"]+)"', card["loom"])
-        self.assertEqual(asks, ["Recap 2025", "Recap 2024", "Recap for all time"])
+        self.assertEqual(asks, ["Recap 2025: tg-wrapped recap 2025", "Recap 2024: tg-wrapped recap 2024",
+                                "All time: tg-wrapped recap all"])
         self.assertTrue(all(len(a.encode()) <= 60 and not a.startswith("/") for a in asks))   # Dictator's limit
         for loop in re.findall(r"^\s*for .+? in (.+?) key ", card["loom"], flags=re.M):
             self.assertTrue(loop.startswith("slice("), loop)                  # send_widget refuses unbounded loops
@@ -1375,6 +1379,24 @@ class Recap(Base):
                 mock.patch.object(wrapped, "_recap_year", return_value=2026):
             got = wrapped._ask_year("en")                                      # a no is asked in words too
         self.assertEqual((got["reply"], got["card"]), ("Which year should I count: 2026, 2025 or all time?", "no chat"))
+
+    def test_a_tap_runs_the_count_it_names(self):
+        """recap YEAR|all is start's fast count of that year or of all time, in the language start kept."""
+        from unittest import mock
+        root = self.dir / "home-recap" / "tg-wrapped"
+        root.mkdir(parents=True)
+        (root / "lang").write_text("ru")
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir / "home-recap")}), \
+                mock.patch.object(wrapped, "start", return_value=0) as start:
+            wrapped.recap(["2025"])
+            wrapped.recap(["all"])
+            wrapped.recap(["2026", "--lang", "en"])
+        self.assertEqual([c.args[0] for c in start.call_args_list],
+                         [["--fast", "--year", "2025", "--lang", "ru"], ["--fast", "--all", "--lang", "ru"],
+                          ["--fast", "--year", "2026", "--lang", "en"]])
+        for bad in ([], ["last"], ["2026x"], ["--year"]):
+            with self.assertRaises(SystemExit):
+                wrapped.recap(bad)
 
     def test_the_recap_goes_into_the_chat_by_itself(self):
         """The widget command puts the recap in the chat itself: an agent that sent it read send_widget's

@@ -3865,17 +3865,20 @@ def start(argv):
 ASK_YEAR = {
     "en": ("Which year should I count?", "A year counts only the chats active in it, so it is quicker than all time.",
            "Pick the year on the card.", "Which year should I count: {a}, {b} or all time?",
-           "Recap {year}", "All time", "Recap for all time"),
+           "Recap {year}: tg-wrapped recap {year}", "All time", "All time: tg-wrapped recap all"),
     "ru": ("За какой год считаем?", "Год считается быстрее: только чаты, где в нём что-то было.",
            "Выберите год на карточке.", "За какой год считаем: {a}, {b} или за всё время?",
-           "Итоги {year}", "За всё время", "Итоги за всё время"),
+           "Итоги {year}: tg-wrapped recap {year}", "За всё время", "За всё время: tg-wrapped recap all"),
 }
 
 
 # The year card: Dictator's own review card (MIT, Telegram Messenger LLP), drawn as a widget of our own.
 # show_review sends that card's state beside its source, with no name, and Telegram for macOS showed nothing
 # in the chat (18.12). The same card with its state written into the source, sent by name like the recap, it
-# draws. A tap comes back as the user's message, through emit("ask").
+# draws. A tap comes back as the user's message, through emit("ask"), with the command it stands for:
+# "Recap 2026: tg-wrapped recap 2026". A bare "Recap 2026" reached the agent with no word of the plugin, and
+# Haiku ran a command Dictator's lessons kept from an older tg-wrapped. A message can't be /wrapped itself:
+# emit("ask") takes no text that starts with /, and 60 bytes at most.
 YEAR_CARD = r"""title "Year"
 state head = ""
 state question = ""
@@ -3907,9 +3910,9 @@ VStack(spacing: 12, alignment: .leading) {
 
 def _ask_year(lang):
     """/wrapped with no year: which one, on a card in the chat with three buttons (this year, the last one, all
-    time). A tap comes back as the user's message, "Recap 2025", and the agent starts that count. Asked, not
-    guessed: a year counts its own chats only, so a wrong guess is a second count. With no card (an older
-    Dictator, two chats at work at once) the agent asks in words."""
+    time). A tap comes back as the user's message, "Recap 2025: tg-wrapped recap 2025", and the agent runs
+    it. Asked, not guessed: a year counts its own chats only, so a wrong guess is a second count. With no
+    card (an older Dictator, two chats at work at once) the agent asks in words."""
     year = _recap_year()
     question, note, pick, plain, said, every, said_all = ASK_YEAR[lang if lang in ASK_YEAR else "en"]
     choices = [{"label": str(y), "ask": said.format(year=y)} for y in (year, year - 1)]
@@ -3926,6 +3929,18 @@ def _ask_year(lang):
         return {"asked": "year", "reply": pick}
     except Exception as error:
         return {"asked": "year", "reply": plain.format(a=year, b=year - 1), "card": str(error)[:200] or "no card"}
+
+
+def recap(argv):
+    """tg-wrapped recap YEAR|all [--lang ru|en]: what a tap on the year card asks for. The fast count of that
+    year, or of all time, in the language the card was asked in (start keeps it), as start would."""
+    pick = argv[0] if argv else ""
+    if pick != "all" and not re.fullmatch(r"(19|20)[0-9]{2}", pick):
+        raise SystemExit("usage: tg-wrapped recap YEAR|all [--lang ru|en]")
+    rest = list(argv[1:])
+    if "--lang" not in rest[:-1]:
+        rest += ["--lang", _lang(Path("~/tg-wrapped").expanduser())]
+    return start(["--fast", *(["--all"] if pick == "all" else ["--year", pick]), *rest])
 
 
 def _fast_run(argv):
@@ -4061,7 +4076,7 @@ def main(argv=None):
     import time
     _BEGUN = time.time()
     names = {"collect": "collect", "summary": "summary", "start": "start", "card": "fast_card", "widget": "widget",
-             "_fast": "_fast_run", "_loop": "_loop", "status": "status"}
+             "_fast": "_fast_run", "_loop": "_loop", "status": "status", "recap": "recap"}
     commands = {k: globals()[f] for k, f in names.items() if f in globals()}   # the plugin's copy has fewer
     if argv[:1] and argv[0] in commands:
         if argv[0] != "_loop":                           # the run's own steps: start already did this
