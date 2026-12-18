@@ -2,7 +2,7 @@
 # Installs tg-wrapped 0.5.0 into a Dictator VM. The plugin's setup block downloads this file,
 # checks its SHA-256 and runs it. Written by tools/build_dictator_plugin.py; safe to run again.
 set -eo pipefail
-BASE="${TG_WRAPPED_BASE:-https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/b3489cb2/skills/tg-wrapped}"
+BASE="${TG_WRAPPED_BASE:-https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/b3489cb4bf4d343fb7fd3b8638e01b43bca1161d/skills/tg-wrapped}"
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D/scripts" "$D/widget" "$D/assets/fonts" "$D/references" "$HOME/.local/bin"
 ok() { case "$(sha256sum "$2" 2>/dev/null)" in "$1"*) ;; *) return 1;; esac; }  # sha256 or its start
