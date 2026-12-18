@@ -3029,10 +3029,10 @@ def fast(argv):
         _keep(store, {**others, **done}, at=at)
 
     def top(kind, n=10, by="mine"):
-        rows = [r for r in done.values() if r["kind"] in kind and (r.get(by) or 0) > 0]
-        rows.sort(key=lambda r: -(r.get(by) or 0))
-        return [{"title": r["title"], "mine": r.get("mine"), "posts": r.get("posts"),
-                 "last": r.get("last")} for r in rows[:n]]
+        rows = [(key, r) for key, r in done.items() if r["kind"] in kind and (r.get(by) or 0) > 0]
+        rows.sort(key=lambda kr: -(kr[1].get(by) or 0))
+        return [{"id": key, "title": r["title"], "mine": r.get("mine"), "posts": r.get("posts"),
+                 "last": r.get("last")} for key, r in rows[:n]]
 
     by_kind = {}
     for r in done.values():
@@ -3157,8 +3157,9 @@ def fast_year(year, done, me, me_ref, root, extra=None, pending=(), refused=()):
         _keep(seen, views)
 
     def top(kinds, n=10):
-        rows = sorted((r for r in got.values() if r["kind"] in kinds and r.get("mine")), key=lambda r: -r["mine"])
-        return [{k: r.get(k) for k in ("title", "mine", "theirs")} for r in rows[:n]]
+        rows = sorted(((key, r) for key, r in got.items() if r["kind"] in kinds and r.get("mine")),
+                      key=lambda kr: -kr[1]["mine"])
+        return [{"id": key, **{k: r.get(k) for k in ("title", "mine", "theirs")}} for key, r in rows[:n]]
     by_kind = {}
     for r in got.values():
         if r.get("mine") and r["kind"] != "channel":
@@ -3597,6 +3598,109 @@ def _paper_data(root, me, f, year, poster):
     return data
 
 
+# Profile photos in the live recap. A message widget draws no image files and no vector art, but it draws pixel
+# art declared in its own source (Loom's game art), so the photos go in as that: cut square, shrunk to twice the
+# points they are drawn at (sharp on a Retina screen), in at most 62 colours, one character a pixel. recap.loom
+# keeps a one-pixel sheet for each and draws a silhouette where data.faces has 0.
+FACES = {"me": 46, "p0": 30, "p1": 30, "p2": 30}         # sheet: the points it is drawn at, at most
+FACE_KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+FACE_TIME = 10      # seconds the photos may take, all of them: the send that follows needs the rest
+# What the script cuts the template's blocks down to: a recap without photos, a poster (shared, so no one's
+# photo and nothing Telegram might draw only in the chat) and a recap Telegram refused them in.
+CUT = {"faces": "component Face(sheet, size) {\n    Rect().fill(paper).frame(width: size, height: size)\n}",
+       "plane": "component Plane(size) {\n    Image(\"paperplane.fill\").color(\"#2FA6F7\").frame(width: size, "
+                "height: size * 166 / 200)\n}"}
+
+
+def _cut(source, *blocks):
+    """The source with each block, from its // <block> line to its // </block> line, cut to the plain part."""
+    for block in blocks:
+        source, hits = re.subn(rf"^// <{block}>.*?^// </{block}>$", lambda m: CUT[block], source, count=1,
+                               flags=re.M | re.S)
+        if hits != 1:
+            raise SystemExit("tg-wrapped: the widget template is damaged; install the plugin again.")
+    return source
+
+
+def _photo(ref=None, timeout=10):
+    """A profile photo as an RGB picture: the user's own without ref, else that chat's. None without one,
+    without Pillow, or when Telegram says no: the recap keeps its silhouette."""
+    import base64
+    import io
+    try:
+        from PIL import Image
+        got = harness("profile_photo", {"chat": ref} if ref else {}, timeout=timeout)
+        return Image.open(io.BytesIO(base64.b64decode(got["data"]))).convert("RGB")
+    except Exception:
+        return None
+
+
+def _pixels(sheet, picture, px):
+    """A photo as Loom pixel art px × px and the sheet that shows it, each on one line (pixel data ignores
+    whitespace, so the rows need no breaks)."""
+    from PIL import Image
+    w, h = picture.size
+    side = min(w, h)
+    square = picture.crop(((w - side) // 2, (h - side) // 2, (w - side) // 2 + side, (h - side) // 2 + side))
+    small = square.resize((px, px), getattr(Image, "Resampling", Image).LANCZOS)
+    indexed = small.quantize(colors=len(FACE_KEYS), method=0)       # median cut, Floyd–Steinberg dithering
+    pixels, rgb = indexed.tobytes(), indexed.getpalette()
+    keys = {i: FACE_KEYS[n] for n, i in enumerate(sorted(set(pixels)))}
+    palette = ", ".join(f'"{keys[i]}": "#{rgb[3 * i]:02X}{rgb[3 * i + 1]:02X}{rgb[3 * i + 2]:02X}"' for i in keys)
+    data = "".join(keys[i] for i in pixels)
+    return (f'pixels {sheet}Art(palette: [{palette}], size: [{px}, {px}], data: "{data}")',
+            f'spritesheet {sheet}(image: "{sheet}Art", frame: {px}, clips: ["still": ["frames": [0]]])')
+
+
+def _people_ids(root, f, year):
+    """The chat ids of the recap's people, in its order. A summary from before ids were kept finds them by name
+    in the count's chat lists, and only where one chat has that name: a photo of someone else is worse than none."""
+    rows = [r for r in f.get("top_people") or [] if r.get("mine")][:3]
+    named = {}
+    if not all(r.get("id") for r in rows):
+        for store in {f"fast-{year}.json" if year else "fast.json", "fast.json"}:
+            for key, r in _load(root / ".collect" / store, hours=24 * 366).items():
+                if r.get("kind") == "person":
+                    named.setdefault(r.get("title"), set()).add(key)
+    ids = []
+    for r in rows:
+        same = named.get(r.get("title")) or set()
+        ids.append(r.get("id") or (next(iter(same)) if len(same) == 1 else None))
+    return ids
+
+
+def _faces(root, f, year, until):
+    """{sheet: picture}: the user's own photo and the top people's, asked until the time.time() given; a sheet
+    without a photo is left out."""
+    import time
+    pictures = {}
+    for sheet, ref in [("me", None), *((f"p{i}", ref) for i, ref in enumerate(_people_ids(root, f, year)))]:
+        left = until - time.time()
+        if left < 1:
+            break
+        if sheet == "me" or ref:
+            pictures[sheet] = _photo(ref, timeout=left)
+    return {sheet: picture for sheet, picture in pictures.items() if picture is not None}
+
+
+def _with_faces(source, pictures, data):
+    """The live recap's source with the photos in, as sharp as fits Loom's 64 KiB: two pixels a point, else one
+    and a half, else one. None when even that does not fit."""
+    for density in (2, 1.5, 1):
+        sized = {sheet: max(8, round(FACES[sheet] * density)) for sheet in pictures}
+        out = source
+        for sheet, px in sized.items():
+            art, sheetline = _pixels(sheet, pictures[sheet], px)
+            out = re.sub(rf"^pixels {sheet}Art\(.*$", lambda m: art, out, count=1, flags=re.M)
+            out = re.sub(rf"^spritesheet {sheet}\(.*$", lambda m: sheetline, out, count=1, flags=re.M)
+        faces = {sheet: sized.get(sheet, 0) for sheet in FACES}
+        out = re.sub(r"^state data = .*$", lambda m: f"state data = {_loom({**data, 'faces': faces})}", out,
+                     count=1, flags=re.M)
+        if len(out.encode()) <= 65536 - 256:
+            return out
+    return None
+
+
 def widget(argv):
     """tg-wrapped widget [--year Y] [--lang ru] [--poster story|card]: the recap as a live widget in the
     assistant chat, ~/widgets/tg-recap/widget.loom, from the fast run; send_widget shows it. --poster writes the
@@ -3632,6 +3736,7 @@ def _widget(argv, by=None):
     a.lang = a.lang or _lang(root)
     f, me = _fast_summary(root, a.year)
     data = _paper_data(root, me, f, a.year, a.poster)
+    data["faces"] = {sheet: 0 for sheet in FACES}          # the silhouettes, until the photos are in
     name = "tg-recap" + (f"-{a.poster}" if a.poster else "") + (f"-{a.page}" if a.page else "")
     lines = {"state data": data, "state poster": a.poster or "", "state russian": a.lang == "ru"}
     if a.page:
@@ -3647,6 +3752,20 @@ def _widget(argv, by=None):
         source, hits = re.subn(rf"^{slot} = .*$", lambda m: f"{slot} = {_loom(value)}", source, flags=re.M)
         if hits != 1:
             raise SystemExit("tg-wrapped: the widget template is damaged; install the plugin again.")
+    import time
+    now = time.time()
+    deadline = by or (_BEGUN or now) + SEND
+    # The recap as it was before the photos and Telegram's own plane: what the posters and page previews draw
+    # (preview_widget makes their pictures), and what is sent again if Telegram refuses the photos or the plane.
+    plain = _cut(source, "faces", "plane")
+    if not (a.poster or a.page):
+        # The photos take at most FACE_TIME, and none are asked when the send would be left less than the
+        # least time start gives a send of its own.
+        room = min(FACE_TIME, deadline - now - SEND_LEAST)
+        pictures = _faces(root, f, a.year, now + room) if room >= 1 else {}
+        source = (pictures and _with_faces(source, pictures, data)) or _cut(source, "faces")
+    else:
+        source = plain
     if len(source.encode()) > 65536:
         raise SystemExit("tg-wrapped: the widget exceeds Loom's 64 KiB limit.")
     out = Path(f"~/widgets/{name}/widget.loom").expanduser()
@@ -3680,20 +3799,31 @@ def _widget(argv, by=None):
     # Dictator's own words come with a no (unsent): a widget it refused to compile says which line, so the agent
     # and whoever reads the log see why, not only that it is missing (0.4.1's recap: "unknown function").
     import socket
-    import time
-    now = time.time()
-    unsent = None
-    try:
-        got = harness("send_widget", {"name": name, "loom": source}, service="widgets",
-                      timeout=max(10.0, (by or (_BEGUN or now) + SEND) - now))
-        shown = not (isinstance(got, dict) and got.get("shown") is False)
-        unsent = None if shown else str(got.get("error") or got.get("message") or "")[:400] or None
-    except Exception as error:
-        shown = None if isinstance(getattr(error, "reason", error), (TimeoutError, socket.timeout)) else False
-        unsent = (str(error) or type(error).__name__)[:400] if shown is False else None
+
+    def send(loom):
+        try:
+            # width: the message as wide as the card. Without it (0, "fits the bubble") it is ~600 pt on a Mac,
+            # and the ring Telegram draws around a focused widget went round that, not the 360 pt card.
+            got = harness("send_widget", {"name": name, "loom": loom, "width": 360}, service="widgets",
+                          timeout=max(10.0, deadline - time.time()))
+            shown = not (isinstance(got, dict) and got.get("shown") is False)
+            return shown, None if shown else str(got.get("error") or got.get("message") or "")[:400] or None
+        except Exception as error:
+            shown = None if isinstance(getattr(error, "reason", error), (TimeoutError, socket.timeout)) else False
+            return shown, (str(error) or type(error).__name__)[:400] if shown is False else None
+
+    shown, unsent = send(source)
+    plainly = {}
+    if shown is False and source != plain and deadline - time.time() >= 15:
+        # Refused with the photos or Telegram's plane (a Dictator or Telegram that won't draw them): the recap
+        # goes as it did before them, and stays so on disk for a send by name. Dictator's words are kept.
+        _keep(out, text=plain)
+        plainly = {"plain": unsent or "refused"}
+        shown, unsent = send(plain)
     after = {"next": f'send_widget {{"name": "{name}"}}'} if shown is False else {}
     why = {"unsent": unsent} if unsent else {}
-    return {"widget": name, "file": str(out), "shown": shown, **why, **after, "say": " ".join(say), "run": run}
+    return {"widget": name, "file": str(out), "shown": shown, **why, **after, **plainly, "say": " ".join(say),
+            "run": run}
 
 
 def fast_card(argv):
@@ -3871,8 +4001,8 @@ def start(argv):
     return 0
 
 
-# The year card's words: the question, the count button (the year goes after it), the agent's line under the
-# card, the question in words when there is no card, a year's answer and all time's button and answer.
+# The year card's words: the question, the count button, the agent's line under the card, the question in
+# words when there is no card, a year's answer and all time's button and answer.
 ASK_YEAR = {
     "en": ("Which year should I count?", "Count", "Pick the year on the card.",
            "Which year should I count: {a}, {b} or all time?", "Recap {year}: tg-wrapped recap {year}", "All time",
@@ -3891,20 +4021,24 @@ FIRST_YEAR = 2013                                        # Telegram's first: no 
 # "Recap 2026: tg-wrapped recap 2026". A bare "Recap 2026" reached the agent with no word of the plugin, and
 # Haiku ran a command Dictator's lessons kept from an older tg-wrapped. A message can't be /wrapped itself:
 # emit("ask") takes no text that starts with /, and 60 bytes at most.
-# Every year since Telegram's first, four to a row, like a calendar's months: a tap picks one, the button
-# under the grid counts it. 220 pt wide and the rest of the row left clear: a message widget is as wide as
-# the chat, and the card stretched to it was three times wider than its buttons needed. A drop-down list
-# opened empty inside the message and covered the buttons (Telegram for macOS, 18.12).
+# One year at a time between two arrows, newest first: ‹ goes back a year, down to Telegram's first, › comes
+# forward again, and the button under them counts the year shown. 220 pt wide and the rest of the row left
+# clear: a message widget is as wide as the chat, and the card stretched to it was three times wider than
+# its buttons needed. Of the arrows, a grid of every year and a drop-down list, the owner chose the arrows
+# (18.12); the drop-down opened empty inside the message and covered the buttons.
 YEAR_CARD = r"""title "Year"
 state head = ""
 state question = ""
-state rows = []
+state years = []
+state asks = []
 state go = ""
 state every = ""
 state askAll = ""
-state year = 0
-state ask = ""
+state at = 0
 state chosen = 0
+
+func shown() = years[at]
+func oldest() = count(years) - 1
 
 HStack(spacing: 0) {
     VStack(spacing: 10, alignment: .leading) {
@@ -3916,24 +4050,19 @@ HStack(spacing: 0) {
             Text(head).font(size: 14, weight: .semibold).lineLimit(1)
         }
         Text(question).font(size: 13).color(.secondary)
-        VStack(spacing: 6, alignment: .leading) {
-            for row, r in slice(rows, 0, 6) key r {
-                HStack(spacing: 6) {
-                    for it, j in slice(row, 0, 4) key j {
-                        Text("\(it.y)").font(size: 13, weight: .medium).color(it.y == year ? .accentText : .text).textAlign(.center).frame(width: 44, height: 30).background(it.y == year ? .accent : .card).cornerRadius(8).onTap {
-                            if chosen == 0 {
-                                year = it.y
-                                ask = it.ask
-                            }
-                        }.id("y-\(it.y)")
-                    }
-                }
-            }
-        }
-        Button("\(go) \(year)") {
+        HStack(spacing: 0) {
+            ZStack {
+                Image("chevron.left").frame(width: 14, height: 14).color(at < oldest() ? .accent : .secondary)
+            }.frame(width: 40, height: 40).onTap { if chosen == 0 && at < oldest() { at = at + 1 } }.id("older")
+            Text("\(shown())").font(size: 22, weight: .semibold).textAlign(.center).fillWidth()
+            ZStack {
+                Image("chevron.right").frame(width: 14, height: 14).color(at > 0 ? .accent : .secondary)
+            }.frame(width: 40, height: 40).onTap { if chosen == 0 && at > 0 { at = at - 1 } }.id("newer")
+        }.fillWidth().background(.card).cornerRadius(10)
+        Button(go) {
             if chosen == 0 {
-                chosen = year
-                emit("ask", ask)
+                chosen = 1
+                emit("ask", asks[at])
             }
         }.fillWidth().opacity(chosen >= 0 ? 1 : 0.45).id("go")
         Button(every) {
@@ -3949,21 +4078,22 @@ HStack(spacing: 0) {
 
 
 def _ask_year(lang):
-    """/wrapped with no year: which one, on a card in the chat, every year since Telegram's first in a grid
-    and all time. A tap comes back as the user's message, "Recap 2025: tg-wrapped recap 2025", and the agent
-    runs it. Asked, not guessed: a year counts its own chats only, so a wrong guess is a second count. With
-    no card (an older Dictator, two chats at work at once) the agent asks in words."""
+    """/wrapped with no year: which one, on a card in the chat, a year between two arrows (newest first, back
+    to Telegram's first) and all time. A tap comes back as the user's message, "Recap 2025: tg-wrapped recap
+    2025", and the agent runs it. Asked, not guessed: a year counts its own chats only, so a wrong guess is a
+    second count. With no card (an older Dictator, two chats at work at once) the agent asks in words."""
     year = _recap_year()
     question, go, pick, plain, said, every, said_all = ASK_YEAR[lang if lang in ASK_YEAR else "en"]
-    years = [{"y": y, "ask": said.format(year=y)} for y in range(year, FIRST_YEAR - 1, -1)]
+    years = list(range(year, FIRST_YEAR - 1, -1))
     slots = {"state head": RECAP[lang if lang in RECAP else "en"]["recap"], "state question": question,
-             "state rows": [years[i:i + 4] for i in range(0, len(years), 4)], "state go": go,
-             "state every": every, "state askAll": said_all, "state year": year, "state ask": years[0]["ask"]}
+             "state years": years, "state asks": [said.format(year=y) for y in years], "state go": go,
+             "state every": every, "state askAll": said_all}
     source = YEAR_CARD
     for slot, value in slots.items():
         source = re.sub(rf"^{slot} = .*$", lambda m: f"{slot} = {_loom(value)}", source, count=1, flags=re.M)
     try:
-        got = harness("send_widget", {"name": "tg-recap-year", "loom": source}, service="widgets", timeout=60)
+        got = harness("send_widget", {"name": "tg-recap-year", "loom": source, "width": 220},   # the card's own,
+                      service="widgets", timeout=60)                                         # as the recap's
         if isinstance(got, dict) and got.get("shown") is False:
             raise RuntimeError(str(got.get("error") or got.get("message") or "not shown"))
         return {"asked": "year", "reply": pick}

@@ -2,7 +2,7 @@ title "Telegram Recap"
 import motion
 
 // Paper Blue. The script replaces these four slots. The example uses fictional data.
-state data = ["head": "Alex", "year": "2026", "messages": "24,813", "stats": [["en": "People", "ru": "Собеседники", "v": "156"], ["en": "Groups", "ru": "Группы", "v": "62"], ["en": "Bots", "ru": "Боты", "v": "43"], ["en": "Channel posts", "ru": "Посты в каналах", "v": "684"]], "en": ["recap": "Telegram Recap", "sent": "messages sent", "message": "messages", "group": "groups", "person": "people", "post": "posts", "times": "times", "more": [["v": "32", "l": "gifts received", "s": "", "i": "gift.fill"]]], "ru": ["recap": "Итоги Telegram", "sent": "сообщений отправлено", "message": "сообщений", "group": "группах", "person": "человек", "post": "поста", "times": "раза", "more": [["v": "32", "l": "подарка в профиле", "s": "", "i": "gift.fill"]]], "thisYear": true, "pages": ["sent", "split", "people", "groups", "channels", "stickers", "more", "final"], "split": [["kind": "person", "en": "Private chats", "ru": "Личные чаты", "n": 17132, "v": "17,132", "color": "#077BD7"], ["kind": "group", "en": "Groups", "ru": "Группы", "n": 5892, "v": "5,892", "color": "#70C1FA"], ["kind": "bot", "en": "Bots", "ru": "Боты", "n": 1789, "v": "1,789", "color": "#B5DEFC"]], "largest": "person", "percent": 69, "people": [["name": "Mira", "v": "3,806"], ["name": "Alexis", "v": "2,849"], ["name": "Илья", "v": "1,648"]], "groups": [["name": "Design Club", "v": "2,145"], ["name": "Weekend plans", "v": "1,578"], ["name": "Kitchen Radio", "v": "682"], ["name": "Run Club", "v": "358"], ["name": "Book Swap", "v": "175"]], "channels": [["name": "Alex Ships", "v": "524"], ["name": "Soft Launch", "v": "112"], ["name": "Sketchbook", "v": "48"]], "uses": "1,305,792", "pack": "Little planets", "share": 75]
+state data = ["head": "Alex", "year": "2026", "messages": "24,813", "stats": [["en": "People", "ru": "Собеседники", "v": "156"], ["en": "Groups", "ru": "Группы", "v": "62"], ["en": "Bots", "ru": "Боты", "v": "43"], ["en": "Channel posts", "ru": "Посты в каналах", "v": "684"]], "en": ["recap": "Telegram Recap", "sent": "messages sent", "message": "messages", "group": "groups", "person": "people", "post": "posts", "times": "times", "more": [["v": "32", "l": "gifts received", "s": "", "i": "gift.fill"]]], "ru": ["recap": "Итоги Telegram", "sent": "сообщений отправлено", "message": "сообщений", "group": "группах", "person": "человек", "post": "поста", "times": "раза", "more": [["v": "32", "l": "подарка в профиле", "s": "", "i": "gift.fill"]]], "thisYear": true, "pages": ["sent", "split", "people", "groups", "channels", "stickers", "more", "final"], "split": [["kind": "person", "en": "Private chats", "ru": "Личные чаты", "n": 17132, "v": "17,132", "color": "#077BD7"], ["kind": "group", "en": "Groups", "ru": "Группы", "n": 5892, "v": "5,892", "color": "#70C1FA"], ["kind": "bot", "en": "Bots", "ru": "Боты", "n": 1789, "v": "1,789", "color": "#B5DEFC"]], "largest": "person", "percent": 69, "people": [["name": "Mira", "v": "3,806"], ["name": "Alexis", "v": "2,849"], ["name": "Илья", "v": "1,648"]], "groups": [["name": "Design Club", "v": "2,145"], ["name": "Weekend plans", "v": "1,578"], ["name": "Kitchen Radio", "v": "682"], ["name": "Run Club", "v": "358"], ["name": "Book Swap", "v": "175"]], "channels": [["name": "Alex Ships", "v": "524"], ["name": "Soft Launch", "v": "112"], ["name": "Sketchbook", "v": "48"]], "uses": "1,305,792", "pack": "Little planets", "share": 75, "faces": ["me": 0, "p0": 0, "p1": 0, "p2": 0]]
 state poster = ""
 state russian = false
 state page = 0
@@ -31,6 +31,8 @@ func liveScale() = min(1, wide() / 360)
 func across() = poster == "" ? round(360 * liveScale()) : wide()
 func tall() = poster == "story" ? round(wide() * 16 / 9) : (poster == "card" ? round(wide() * 9 / 16) : round(480 * liveScale()))
 func current() = data.pages[min(page, count(data.pages) - 1)]
+// Posters are shared, so they keep the silhouette.
+func facePx(sheet) = poster == "" ? (data.faces[sheet] ?? 0) : 0
 func pageOf(i) = recapText("Page \(i + 1) of \(count(data.pages))", "Страница \(i + 1) из \(count(data.pages))")
 
 func show(to) {
@@ -61,8 +63,8 @@ component Line(value, size, w, h, s, color) {
 }
 
 // Telegram refuses a message widget that draws vector art (Svg or Path): Dictator won't send it. So the art is
-// SF Symbols and circles in the same blues, and the dashed flight lines are rounded bars laid along the old
-// curves: [left, top, length, degrees] in the line's own units.
+// SF Symbols, circles and path masks in the same blues, and the dashed flight lines are rounded bars laid along
+// the old curves: [left, top, length, degrees] in the line's own units.
 let trailDashes = [[-1.2, 68.6, 6.8, -85.6], [1.1, 57.9, 6.8, -70.7], [5.7, 47.9, 6.8, -60.5], [11.8, 38.8, 6.8, -52.4], [19, 30.5, 6.8, -45], [27.3, 23.3, 6.8, -37.6], [36.4, 17.2, 6.8, -29.4], [46.4, 12.7, 6.8, -19.3], [57.1, 10.2, 6.8, -6.5], [68, 10.5, 6.8, 10.7], [78, 14.8, 6.8, 37.3], [84.6, 23.3, 6.8, 66.8], [86.4, 34, 6.8, 93.2], [83.5, 44.4, 6.8, 118.7], [76.2, 52.5, 6.8, 145.6], [66.1, 56.5, 6.8, 170.1], [55.3, 56.4, 6.8, -166.8], [46.2, 50.7, 6.8, -127], [43.1, 40.5, 6.8, -89.3], [45.9, 30.1, 6.8, -60.3], [53.5, 22.4, 6.8, -30.5], [63.9, 19.5, 6.8, -1], [74.8, 21, 6.8, 11.8], [85.6, 22.9, 6.8, 7.6], [96.5, 23.8, 6.8, 2.2], [107.5, 23.6, 6.8, -4.5], [118.4, 22, 6.8, -12], [129, 19, 6.8, -19.4], [139.2, 15, 5.9, -25.5]]
 let loopDashes = [[1.1, 31, 6.5, 18.4], [10.8, 33.4, 6.5, 8.1], [20.8, 33.7, 6.5, -4.4], [30.5, 31.7, 6.5, -18.9], [39.4, 27.2, 6.5, -34.7], [46.6, 20.4, 6.5, -52.6], [50.8, 11.5, 6.5, -79.7], [47.8, 3, 6.4, -146.5], [38.4, 1.9, 6.5, 163.8], [33.3, 9, 6.4, 86.1], [37.2, 17.9, 6.5, 51.4], [44.5, 24.6, 6.5, 34.2], [53.4, 29.2, 6.5, 20.7], [63, 31.7, 6.5, 8.8], [73, 32.3, 6.5, -1.9], [82.9, 31.2, 6.5, -11.2], [92.5, 28.5, 6.5, -19.1], [101.8, 24.7, 6.5, -25.8], [110.5, 19.9, 6.5, -31.4]]
 
@@ -75,9 +77,18 @@ component Dashes(list, unit, thick, w, h) {
     }.frame(width: w * unit, height: h * unit)
 }
 
+// <plane> The plane of Telegram's app icon, from the icon's own vector layer, in a 200 × 166 box: a gradient cut
+// to its outline by a path mask, sharp at any size. Posters, and a recap Telegram refuses it in, get the
+// paperplane.fill symbol instead: the script cuts this block, from <plane> to </plane>.
+let planeOutline = "M13.7 71.4C67.4 48 103.2 32.5 121.1 25.1C172.3 3.8 182.9 0.1 189.8 0C191.4 0 194.8 0.4 197 2.1C198.8 3.7 199.4 5.7 199.6 7.1C199.8 8.6 200.2 11.8 199.9 14.4C197.1 43.5 185.1 114.2 179 146.8C176.5 160.6 171.4 165.2 166.5 165.7C155.8 166.7 147.6 158.6 137.3 151.8C121.1 141.2 111.9 134.6 96.2 124.2C78 112.2 89.8 105.6 100.2 94.9C102.9 92.1 150 49.2 150.9 45.3C151 44.8 151.1 43 150 42C149 41.1 147.4 41.4 146.2 41.7C144.6 42 118.7 59.2 68.5 93C61.2 98.1 54.5 100.5 48.6 100.4C42 100.3 29.4 96.7 19.9 93.6C8.4 89.9 -0.8 87.9 0 81.5C0.5 78.2 5 74.8 13.7 71.4Z"
+
 component Plane(size) {
-    Image("paperplane.fill").color("#2FA6F7").frame(width: size, height: size * 166 / 200)
+    ZStack(alignment: .topLeading) {
+        Rect().gradient(colors: ["#2AABEE", "#229ED9"], angle: 90).frame(width: 200, height: 166)
+            .mask(path: planeOutline).scale(size / 200).anchor(.topLeading)
+    }.frame(width: size, height: size * 166 / 200, alignment: .topLeading)
 }
+// </plane>
 
 component Person(back, front, size) {
     ZStack {
@@ -86,8 +97,42 @@ component Person(back, front, size) {
     }.frame(width: size, height: size)
 }
 
+// <faces> Profile photos. A message widget draws no image files, but it draws pixel art declared in its own
+// source: the script fills these sheets with the photos (one clear pixel until then) and data.faces with
+// their sizes in pixels, 0 for a silhouette. Without photos, and if Telegram refuses them, it cuts this
+// block, from <faces> to </faces>, down to a Face that draws nothing.
+pixels meArt(palette: ["a": "#00000000"], size: [1, 1], data: "a")
+spritesheet me(image: "meArt", frame: 1, clips: ["still": ["frames": [0]]])
+pixels p0Art(palette: ["a": "#00000000"], size: [1, 1], data: "a")
+spritesheet p0(image: "p0Art", frame: 1, clips: ["still": ["frames": [0]]])
+pixels p1Art(palette: ["a": "#00000000"], size: [1, 1], data: "a")
+spritesheet p1(image: "p1Art", frame: 1, clips: ["still": ["frames": [0]]])
+pixels p2Art(palette: ["a": "#00000000"], size: [1, 1], data: "a")
+spritesheet p2(image: "p2Art", frame: 1, clips: ["still": ["frames": [0]]])
+
+// A photo in a circle: its sheet scaled to the circle (a sheet's pixel is a point at scale 1).
+component Face(sheet, size) {
+    let k = size / max(1, facePx(sheet))
+    ZStack {
+        if sheet == "me" {
+            Sprite("me", clip: "still", scale: k)
+        } else if sheet == "p0" {
+            Sprite("p0", clip: "still", scale: k)
+        } else if sheet == "p1" {
+            Sprite("p1", clip: "still", scale: k)
+        } else {
+            Sprite("p2", clip: "still", scale: k)
+        }
+    }.frame(width: size, height: size).cornerRadius(size / 2).clip()
+}
+// </faces>
+
 component Avatar(size) {
-    Person(back: "#C5E7FF", front: "#187BE1", size: size)
+    if facePx("me") > 0 {
+        Face(sheet: "me", size: size)
+    } else {
+        Person(back: "#C5E7FF", front: "#187BE1", size: size)
+    }
 }
 
 component Sticker(size) {
@@ -103,7 +148,11 @@ component Gift(size) {
 component Portrait(i, size) {
     let backs = ["#CDEAFF", "#FFE8B4", "#E3DAFF"]
     let fronts = ["#1275CF", "#183448", "#6552B4"]
-    Person(back: backs[min(i, 2)], front: fronts[min(i, 2)], size: size)
+    if facePx("p\(min(i, 2))") > 0 {
+        Face(sheet: "p\(min(i, 2))", size: size)
+    } else {
+        Person(back: backs[min(i, 2)], front: fronts[min(i, 2)], size: size)
+    }
 }
 
 component Trail(size) {
@@ -118,7 +167,7 @@ component GroupAvatar(i, name, size) {
     let palette = ["#077BD7", "#193957", "#795BD6", "#1C2A3B", "#008E83"]
     ZStack {
         Circle().fill(palette[i]).frame(width: size, height: size)
-        Text(upper(substring(name, 0, 1))).font(size: size * 0.52, weight: .bold).color("#FFFFFF").lineLimit(1)
+        Text(upper(substring(name, 0, 1))).font(size: size * 0.52, weight: .bold).color("#FFFFFF").lineLimit(1).lineHeight(1)
     }.frame(width: size, height: size)
 }
 
@@ -155,8 +204,8 @@ component Breakdown(s) {
                 Rect().fill(rule).frame(width: 312 * s, height: s)
                 HStack(spacing: 10 * s) {
                     Circle().fill(part.color).frame(width: 11 * s, height: 11 * s)
-                    Text(recapText(part.en, part.ru)).font(size: 16 * s).color(ink).lineLimit(1).grow(1)
-                    Text(number(part.v)).font(size: 16 * s, weight: .semibold).color(ink)
+                    Text(recapText(part.en, part.ru)).font(size: 16 * s).color(ink).lineLimit(1).lineHeight(1).grow(1)
+                    Text(number(part.v)).font(size: 16 * s, weight: .semibold).color(ink).lineHeight(1)
                 }.frame(width: 312 * s, height: (rh - 1) * s)
             }
         }.offset(y: 211 * s)
@@ -169,14 +218,14 @@ component Ranking(rows, kind, s) {
         for row, i in slice(rows, 0, 5) key i {
             Rect().fill(rule).frame(width: 312 * s, height: s)
             HStack(spacing: 8 * s) {
-                Text("\(i + 1)").font(size: 14 * s).color(muted).frame(width: 11 * s, alignment: .leading)
+                Text("\(i + 1)").font(size: 14 * s).color(muted).lineHeight(1).frame(width: 11 * s, alignment: .leading)
                 if kind == "people" {
                     Portrait(i: i, size: 30 * s)
                 } else if kind == "groups" {
                     GroupAvatar(i: i, name: row.name, size: 24 * s)
                 }
-                Text(row.name).font(size: (kind == "groups" ? 15 : 16) * s).lineLimit(1).color(ink).grow(1)
-                Text(number(row.v)).font(size: (kind == "groups" ? 15 : 16) * s, weight: .semibold).color(ink)
+                Text(row.name).font(size: (kind == "groups" ? 15 : 16) * s).lineLimit(1).lineHeight(1).color(ink).grow(1)
+                Text(number(row.v)).font(size: (kind == "groups" ? 15 : 16) * s, weight: .semibold).color(ink).lineHeight(1)
             }.frame(width: 312 * s, height: (rh - 1) * s)
         }
     }
@@ -264,8 +313,8 @@ component Summary(w, rh, size, s) {
         for row, i in slice(data.stats, 0, 4) key i {
             Rect().fill(i == 0 && poster == "card" ? paper : rule).frame(width: w * s, height: s)
             HStack(spacing: 6 * s) {
-                Text(recapText(row.en, row.ru)).font(size: size * s).color(ink).lineLimit(1).grow(1)
-                Text(number(row.v)).font(size: size * s, weight: .semibold).color(ink).lineLimit(1)
+                Text(recapText(row.en, row.ru)).font(size: size * s).color(ink).lineLimit(1).lineHeight(1).grow(1)
+                Text(number(row.v)).font(size: size * s, weight: .semibold).color(ink).lineLimit(1).lineHeight(1)
             }.frame(width: w * s, height: (rh - 1) * s)
         }
     }
@@ -281,7 +330,7 @@ component ShareButton(story, s) {
             Rect().fill(story ? actionBlue : "#E1F0FF").frame(width: 151 * s, height: 41 * s).cornerRadius(21 * s)
             HStack(spacing: 6 * s) {
                 Image(story ? "plus.circle" : "paperplane.fill").color(color).frame(width: 18 * s, height: 18 * s)
-                Text(label).font(size: 14 * s, weight: .semibold).color(color).lineLimit(1)
+                Text(label).font(size: 14 * s, weight: .semibold).color(color).lineLimit(1).lineHeight(1)
             }
         }.frame(width: 151 * s, height: 41 * s)
     }.onTap { emit("ask", request) }.accessibilityLabel(label)
@@ -334,8 +383,8 @@ component Header(s, t) {
             }
         }
         HStack(spacing: 0) {
-            Text(t.recap).font(size: 16 * s, weight: .bold).color(ink).grow(1)
-            Text(period()).font(size: 15 * s, weight: .medium).color(muted)
+            Text(t.recap).font(size: 16 * s, weight: .bold).color(ink).lineHeight(1).grow(1)
+            Text(period()).font(size: 15 * s, weight: .medium).color(muted).lineHeight(1)
         }.frame(width: 312 * s, height: 22 * s)
     }.frame(width: 324 * s, height: 54 * s)
 }
@@ -343,31 +392,31 @@ component Header(s, t) {
 component Footer(s) {
     HStack(spacing: 0) {
         Button {
-            Text("EN").font(size: 14 * s, weight: .semibold).color(russian ? muted : ink)
+            Text("EN").font(size: 14 * s, weight: .semibold).color(russian ? muted : ink).lineHeight(1)
         }.frame(width: 35 * s, height: 44 * s).onTap { russian = false }.accessibilityLabel("English")
         Rect().fill(rule).frame(width: s, height: 14 * s)
         Button {
-            Text("RU").font(size: 14 * s, weight: .semibold).color(russian ? ink : muted)
+            Text("RU").font(size: 14 * s, weight: .semibold).color(russian ? ink : muted).lineHeight(1)
         }.frame(width: 39 * s, height: 44 * s).onTap { russian = true }.accessibilityLabel("Русский")
         Spacer()
         if current() == "final" {
             Button {
                 HStack(spacing: 6 * s) {
                     Image("arrow.counterclockwise").color(muted).frame(width: 16 * s, height: 16 * s)
-                    Text(recapText("Replay", "Ещё раз")).font(size: 15 * s, weight: .medium).color(muted)
+                    Text(recapText("Replay", "Ещё раз")).font(size: 15 * s, weight: .medium).color(muted).lineHeight(1)
                 }.frame(height: 44 * s)
             }.onTap { show(0) }
         } else {
             if page > 0 {
                 Button {
-                    Text(recapText("Back", "Назад")).font(size: 15 * s).color(muted).frame(width: 73 * s, height: 44 * s)
+                    Text(recapText("Back", "Назад")).font(size: 15 * s).color(muted).lineHeight(1).frame(width: 73 * s, height: 44 * s)
                 }.onTap { show(page - 1) }
             }
             Button {
                 ZStack {
                     Rect().fill(actionBlue).frame(width: 100 * s, height: 40 * s).cornerRadius(20 * s)
                     HStack(spacing: 10 * s) {
-                        Text(recapText("Next", "Далее")).font(size: 15 * s, weight: .semibold).color("#FFFFFF")
+                        Text(recapText("Next", "Далее")).font(size: 15 * s, weight: .semibold).color("#FFFFFF").lineHeight(1)
                         Image("arrow.right").color("#FFFFFF").frame(width: 17 * s, height: 17 * s)
                     }
                 }.frame(width: 100 * s, height: 44 * s)

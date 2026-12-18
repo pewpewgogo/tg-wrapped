@@ -672,16 +672,17 @@ class Collecting(Base):
             card = next(args for tool, args in fake.calls if tool == "send_widget")["loom"]
             self.assertIn('state head = "Итоги Telegram"', card)
             self.assertIn('state question = "За какой год считаем?"', card)
-            taps = re.findall(r'"y": ([0-9]+), "ask": "([^"]+)"', card)
-            self.assertEqual([y for y, _ in taps], [str(y) for y in range(2026, 2012, -1)])   # every year since 2013
-            self.assertEqual(taps[1], ("2025", "Итоги 2025: tg-wrapped recap 2025"))
-            self.assertIn('state ask = "Итоги 2026: tg-wrapped recap 2026"', card)             # picked until a tap
+            years = re.search(r"^state years = \[(.*)\]$", card, flags=re.M).group(1).split(", ")
+            asks = re.findall(r'"([^"]+)"', re.search(r"^state asks = \[(.*)\]$", card, flags=re.M).group(1))
+            self.assertEqual(years, [str(y) for y in range(2026, 2012, -1)])   # newest first, back to 2013
+            self.assertEqual(asks, [f"Итоги {y}: tg-wrapped recap {y}" for y in years])   # the year shown, asked
+            self.assertIn("state at = 0", card)                                # the arrows start at this year
             self.assertIn('state go = "Посчитать"', card)
             self.assertIn('state askAll = "За всё время: tg-wrapped recap all"', card)
-            asks = [a for _, a in taps] + ["За всё время: tg-wrapped recap all"]
-            self.assertTrue(all(len(a.encode()) <= 60 and not a.startswith("/") for a in asks))   # emit("ask")
+            self.assertTrue(all(len(a.encode()) <= 60 and not a.startswith("/")
+                                for a in asks + ["За всё время: tg-wrapped recap all"]))   # emit("ask")
             self.assertFalse(list((self.dir / "home-wait" / "tg-wrapped").glob("run-*.pid")))   # nothing counted yet
-            got = said(*taps[0][1].split(": ", 1)[1].split()[1:])   # the tap: "Итоги 2026: tg-wrapped recap 2026"
+            got = said(*asks[0].split(": ", 1)[1].split()[1:])      # the tap: "Итоги 2026: tg-wrapped recap 2026"
             self.assertEqual((got["run"], got["started"], got["running"], got["finished"], got["incomplete"],
                               got["error"]), ("fast-2026", True, False, True, 0, None), got)
             self.assertEqual(got["lang"], "ru")                      # Telegram's language, kept for widget
@@ -1335,7 +1336,8 @@ class Recap(Base):
             with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked, \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(wrapped.widget(argv), 0)
-            self.assertEqual([c.args[0] for c in asked.call_args_list], ["send_widget"])   # the language: start's file
+            calls = [c.args[0] for c in asked.call_args_list if c.args[0] != "profile_photo"]   # the photos: below
+            self.assertEqual(calls, ["send_widget"])                     # the language: start's file
             said[argv[-1]] = json.loads(out.getvalue().splitlines()[-1])["say"]
         self.assertEqual(said["2026"], "Вы отправили 900 сообщений за 2026 год. Вы написали 12 людям. "
                                        "Вы опубликовали 40 постов в своих каналах.")
@@ -1370,20 +1372,23 @@ class Recap(Base):
         (tool, card), extra = asked.call_args.args, asked.call_args.kwargs
         # Sent like the recap, by name with the state written into the source. show_review's card, which sends
         # its state beside the source, Telegram for macOS didn't show.
-        self.assertEqual((tool, extra["service"], sorted(card)), ("send_widget", "widgets", ["loom", "name"]))
-        asks = re.findall(r'"ask": "([^"]+)"', card["loom"])
-        self.assertEqual(asks[:2], ["Recap 2025: tg-wrapped recap 2025", "Recap 2024: tg-wrapped recap 2024"])
-        self.assertEqual((len(asks), asks[-1]), (13, "Recap 2013: tg-wrapped recap 2013"))   # to Telegram's first
-        self.assertIn('state askAll = "All time: tg-wrapped recap all"', card["loom"])
-        self.assertIn("state year = 2025", card["loom"])
+        self.assertEqual((tool, extra["service"], sorted(card)), ("send_widget", "widgets", ["loom", "name", "width"]))
+        self.assertEqual(card["width"], 220)     # the card's own width: Telegram's focus ring goes round the message
+        loom = card["loom"]
+        asks = re.findall(r'"([^"]+)"', re.search(r"^state asks = \[(.*)\]$", loom, flags=re.M).group(1))
+        self.assertIn("state years = [2025, 2024, ", loom)                     # January: the year that just ended
+        self.assertEqual((len(asks), asks[0], asks[-1]),
+                         (13, "Recap 2025: tg-wrapped recap 2025", "Recap 2013: tg-wrapped recap 2013"))
+        self.assertIn('state askAll = "All time: tg-wrapped recap all"', loom)
         asks.append("All time: tg-wrapped recap all")
         self.assertTrue(all(len(a.encode()) <= 60 and not a.startswith("/") for a in asks))   # Dictator's limit
-        loops = re.findall(r"^\s*for .+? in (.+?) key ", card["loom"], flags=re.M)
-        self.assertEqual(loops, ["slice(rows, 0, 6)", "slice(row, 0, 4)"])   # send_widget refuses unbounded loops
-        self.assertLessEqual(-(-(2026 - 2013 + 1) // 4), 6)                   # and the grid still holds every year
-        self.assertIn('emit("ask", ask)', card["loom"])
-        self.assertIn('emit("ask", askAll)', card["loom"])
-        self.assertIn(".frame(width: 220)", card["loom"])                     # as wide as its grid, not the chat
+        for loop in re.findall(r"^\s*for .+? in (.+?) key ", loom, flags=re.M):
+            self.assertTrue(loop.startswith("slice("), loop)                  # send_widget refuses unbounded loops
+        self.assertIn("if chosen == 0 && at < oldest() { at = at + 1 }", loom)   # ‹ stops at Telegram's first year
+        self.assertIn("if chosen == 0 && at > 0 { at = at - 1 }", loom)          # › at the newest
+        self.assertIn('emit("ask", asks[at])', loom)
+        self.assertIn('emit("ask", askAll)', loom)
+        self.assertIn(".frame(width: 220)", loom)                              # as wide as its buttons, not the chat
         with mock.patch.object(wrapped, "harness", return_value={"shown": False, "error": "no chat"}), \
                 mock.patch.object(wrapped, "_recap_year", return_value=2026):
             got = wrapped._ask_year("en")                                      # a no is asked in words too
@@ -1432,6 +1437,7 @@ class Recap(Base):
             got = json.loads(out.getvalue().splitlines()[-1])
             (tool, arguments), extra = asked.call_args.args, asked.call_args.kwargs
             self.assertEqual((tool, arguments["name"], extra["service"]), ("send_widget", "tg-recap", "widgets"))
+            self.assertEqual(arguments["width"], 360)     # as wide as the card, not the ~600 pt bubble
             # Dictator waits up to 90 s for a reconnecting Telegram; the guide gives the command 2 minutes
             self.assertTrue(90 < extra["timeout"] <= wrapped.SEND < 120, extra)
             self.assertIn("state data = [", arguments["loom"])           # the source itself, as the bridge sends it
@@ -1585,7 +1591,8 @@ class Recap(Base):
                     self.assertEqual(data[key], summary[key])
                 got = wrapped._widget(["--poster", poster, "--year", "2026", "--lang", "ru"])
                 source = Path(got["file"]).read_text(encoding="utf-8")
-                self.assertIn("state data = " + wrapped._loom(data), source)
+                no_faces = dict(data, faces={"me": 0, "p0": 0, "p1": 0, "p2": 0})   # shared: no one's photo
+                self.assertIn("state data = " + wrapped._loom(no_faces), source)
                 self.assertIn(f'state poster = "{poster}"', source)
                 self.assertIn("state russian = true", source)
                 for private in ("Mira", "Ship It Crew", "Weather Bot", "Alex Ships", "Doe", "phone.fill"):
@@ -1618,6 +1625,105 @@ class Recap(Base):
                      packs={"rows": [{"name": "Orbits", "uses": 10, "ever": 120}]})
             data = wrapped._paper_data(root, {}, f, None, None)
             self.assertEqual((data["largest"], data["percent"], data["uses"]), ("bot", 80, "120"))
+
+    def test_the_live_recap_draws_profile_photos_as_pixels_art(self):
+        """A message widget draws no image files and no vector art, but it draws pixel art from its own source:
+        the user's photo and the top people's go in as that, at two pixels a point, and never into a poster.
+        Refused, the recap goes again as it was before them."""
+        import base64
+        import io
+        import re
+        from unittest import mock
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("needs Pillow")
+        root = self.home()
+        colours = {None: "#336699", "11": "#FF8800", "12": "#00AA55", "13": "#AA00AA"}
+        refuse = []
+
+        def harness(tool, arguments=None, service="telegram", timeout=0):
+            asked.append((tool, arguments))
+            if tool == "send_widget":
+                if refuse:
+                    raise RuntimeError(refuse.pop())
+                return {"shown": True}
+            out = io.BytesIO()
+            Image.new("RGB", (120, 90), colours[(arguments or {}).get("chat")]).save(out, "PNG")   # cut square
+            return {"data": base64.b64encode(out.getvalue()).decode(), "mime_type": "image/png", "kind": "photo"}
+
+        def recap(*argv):
+            with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness", harness):
+                got = wrapped._widget(["--year", "2026", *argv])
+            return got, Path(got["file"]).read_text(encoding="utf-8")
+        f = json.loads((root / "summary-fast-2026.json").read_text())
+        f["top_people"] = [{"id": "11", "title": "Mira", "mine": 300}, {"id": "12", "title": "Tom H.", "mine": 200},
+                           {"title": "Sam", "mine": 100}]             # a summary from before ids: found by name
+        (root / "summary-fast-2026.json").write_text(json.dumps(f))
+        (root / ".collect" / "fast-2026.json").write_text(json.dumps({"13": {"title": "Sam", "kind": "person"}}))
+        asked = []
+        got, source = recap()
+        self.assertEqual([a for t, a in asked if t == "profile_photo"], [{}, {"chat": "11"}, {"chat": "12"},
+                                                                         {"chat": "13"}])
+        self.assertEqual([a["loom"] for t, a in asked if t == "send_widget"], [source])
+        self.assertLessEqual(len(source.encode()), 65536)
+        for sheet, px, colour in (("me", 92, "#336699"), ("p0", 60, "#FF8800"), ("p1", 60, "#00AA55"),
+                                  ("p2", 60, "#AA00AA")):
+            art = re.search(rf'^pixels {sheet}Art\(palette: \[(.*)\], size: \[{px}, {px}\], data: "(\w+)"\)$',
+                            source, flags=re.M)
+            self.assertIsNotNone(art, sheet)
+            self.assertEqual(len(art.group(2)), px * px)                 # one character a pixel, on one line
+            self.assertIn(f'": "{colour}"', art.group(1))
+            self.assertIn(f'spritesheet {sheet}(image: "{sheet}Art", frame: {px}, ', source)
+        self.assertIn('"faces": ["me": 92, "p0": 60, "p1": 60, "p2": 60]', source)
+        self.assertIn("mask(path: planeOutline)", source)                 # Telegram's own plane
+
+        # Two chats called Sam: the photo could be either's, so neither is shown.
+        (root / ".collect" / "fast.json").write_text(json.dumps({"14": {"title": "Sam", "kind": "person"}}))
+        asked = []
+        got, source = recap()
+        self.assertIn('"faces": ["me": 92, "p0": 60, "p1": 60, "p2": 0]', source)
+        self.assertEqual([a for t, a in asked if t == "profile_photo"], [{}, {"chat": "11"}, {"chat": "12"}])
+
+        # Refused: sent again as before the photos and the plane, and kept so for a send by name.
+        refused = 'Widget uses an unsupported view, effect or asset. Use procedural game art and SF Symbols.'
+        asked, refuse = [], [refused]
+        got, source = recap()
+        sent = [a["loom"] for t, a in asked if t == "send_widget"]
+        self.assertEqual((len(sent), got["shown"], got["plain"], got.get("next")), (2, True, refused, None))
+        self.assertIn("Sprite(", sent[0])
+        self.assertEqual(sent[1], source)
+        for art in ("Sprite(", "pixels ", "spritesheet ", "mask(path:", "planeOutline"):
+            self.assertNotIn(art, source)
+        self.assertIn('Image("paperplane.fill")', source)
+        self.assertIn('"faces": ["me": 0, "p0": 0, "p1": 0, "p2": 0]', source)
+
+        # Posters and page previews draw the same: shared, they show no one's photo.
+        asked = []
+        for argv in (["--poster", "story"], ["--poster", "card"], ["--page", "people"]):
+            self.assertEqual(recap(*argv)[1].count("Sprite("), 0)
+        self.assertEqual(asked, [])
+
+        # No photo (an older Dictator, none set, no Pillow): the silhouettes, and no sheets at all.
+        with mock.patch.object(wrapped, "_photo", return_value=None):
+            got, source = recap()
+        self.assertNotIn("Sprite(", source)
+        self.assertIn("mask(path: planeOutline)", source)
+
+        # A long recap leaves less room: the photos go in less sharp, then not at all.
+        template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+        me = {"me": Image.new("RGB", (50, 50), "#123456")}
+        art = {px: sum(len(x.encode()) for x in wrapped._pixels("me", me["me"], px)) - 140 for px in (92, 69, 46)}
+        base = wrapped._with_faces(template, {}, {"head": "Alex"})       # every sheet one pixel, the data in
+        for room, px in ((art[92] + 50, 92), ((art[92] + art[69]) // 2, 69), ((art[69] + art[46]) // 2, 46),
+                         (art[46] // 2, None)):
+            padded = base + "// " + "x" * (65536 - 256 - len(base.encode()) - room - 4) + "\n"
+            out = wrapped._with_faces(padded, me, {"head": "Alex"})
+            if px:
+                self.assertLessEqual(len(out.encode()), 65536)
+                self.assertIn(f'"faces": ["me": {px}, "p0": 0, "p1": 0, "p2": 0]', out)
+            else:
+                self.assertIsNone(out)
 
     def test_loom_source_bounds_and_drawable_art(self):
         import re
