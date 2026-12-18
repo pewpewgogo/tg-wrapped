@@ -78,20 +78,21 @@ know they prefer; pick it without a word. Talk to the user in it only where this
 1. Count: `tg-wrapped start --lang LANG` counts this year; add `--year Y` for a year Y they name,
    or `--all` for all time ("за всё время"). If you can't tell LANG, leave `--lang` out: Telegram's
    own is used. Run it as a plain command, not in the background: it waits up to 2.5 minutes (a
-   background job wakes nobody when it ends). Then run the `next` it prints, as written, and the
-   `next` that one prints, until one prints none, in this same turn; nothing else. Each also takes
-   up to 2.5 minutes. While it counts (`running`, next `tg-wrapped status --wait`), say one short
-   line: the first count takes 2 to 15 minutes, several of them in a row. If Dictator asks to keep
-   the program running or to read messages, ask the user to press Allow. Near the end it asks for the user's bots (one card) and asks @Stickers for their
+   background job wakes nobody when it ends). Then run the `next` it prints, as written (a command,
+   or a tool and its arguments), and the `next` that one prints, until one prints none, in this
+   same turn; nothing else. Each also takes up to 2.5 minutes. While it counts (`running`, next
+   `tg-wrapped status --wait`), say one short line: the first count takes 2 to 15 minutes, several
+   of them in a row. If Dictator asks to keep the program running or to read messages, ask the user
+   to press Allow. On the way it asks for the user's bots (one card) and asks @Stickers for their
    sticker sets' numbers by message: Dictator shows a card for each, the user allows them or not.
    On an `error`, or `incomplete` above 0, say so and run the same start again: it goes on from
    where it stopped.
-2. The last one prints `say`: the recap is in this chat, sent once (send_widget only as a `next`).
-   Reply with the `say`, as is, and nothing after it: not NO_REPLY. Don't edit its widget.loom.
+2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
+   widget.loom. Reply with the `say`, as is, and nothing after it: not NO_REPLY.
 3. Its last page asks to share it. Stories: `tg-wrapped widget --poster story --lang LANG`, with
-   `--year Y` for a year's count (its `run` is fast-Y), then preview_widget {"name": "tg-recap-story"}
-   and post_story its png. A chat: ask which, then the same with `--poster card`, preview_widget
-   {"name": "tg-recap-card"} and send_file it there.
+   `--year Y` for a year's count (its `run` is fast-Y), then preview_widget
+   {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then the same with
+   `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.
 """
 
 RULES = """

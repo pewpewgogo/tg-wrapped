@@ -2986,8 +2986,10 @@ def fast(argv):
             kept = None
         extra[key[:5]] = kept or get()
         # A new answer only: saving a kept one again would date it today and never ask again. Unanswered
-        # sticker stats are not kept: asked next time.
-        if not kept and (key == "made" or extra[key[:5]]["rows"] or not extra[key[:5]]["sets"]):
+        # sticker stats are not kept: asked next time. A message the user refused is, for the day: Dictator
+        # asks for each one every time, and a user who said no got the same two cards on every recap.
+        if not kept and (key == "made" or extra[key[:5]]["rows"] or not extra[key[:5]]["sets"]
+                         or extra[key[:5]].get("refused")):
             _keep(path, extra[key[:5]])
     out.update(extra)
     _keep(root / "summary-fast.json", out, 1)
@@ -3304,6 +3306,7 @@ def _ask_stickers(c, texts, wanted):
         top = newer(0)[1]
         if c.call("send_message", chat="@Stickers", text=text) is None:    # not allowed: no more asking
             print(json.dumps({"stickers": "not sent", "why": c.shapes.get("send_message error")}), flush=True)
+            c.stickers_refused = True
             return None
         reply = None
         for _ in range(20):
@@ -3322,7 +3325,8 @@ def _ask_stickers(c, texts, wanted):
 
 def _packs(c, year):
     """The user's own sticker and emoji sets: how many, and for @Stickers' top five (/packtop) the uses and
-    installs in the year and ever. @Stickers answers messages only: 1 + 3 per set, each allowed by the user."""
+    installs in the year and ever. @Stickers answers messages only: 1 + 3 per set, each allowed by the user;
+    refused says the user did not allow one."""
     sets = _records(c.call("my_sticker_sets", action="list"), "sets", "items")
     out = {"sets": len(sets), "rows": []}
     by = {str(_get(x, "title") or "").strip(): x for x in sets}
@@ -3340,6 +3344,8 @@ def _packs(c, year):
             out["rows"].append({"name": title.strip(), "kind": _get(x, "kind") or "stickers",
                                 "uses": num(part, "Usage"), "installs": num(part, "Installed"),
                                 "ever": num(total, "Total usage"), "ever_installs": num(total, "Total installed")})
+    if getattr(c, "stickers_refused", False):
+        out["refused"] = True
     return out
 
 
@@ -3658,13 +3664,14 @@ def fast_card(argv):
     return 0
 
 
-# The agent gives a command the time the guide names, and stops it then with nothing said: start and status
-# --wait "up to 2.5 minutes", widget "up to 2 minutes" (it gave widget 30 seconds when the guide named none).
-# Each ends well before, counted from when the command began (main sets _BEGUN): its own calls to Telegram
-# come out of the same time.
-WAIT = 120   # how long start and status --wait wait for a count
+# The agent gives a command the time the guide names, and stops it then with nothing said: "up to 2.5 minutes"
+# (it gave widget 30 seconds when the guide named none; with only "2 to 15 minutes" in view, start 900, past
+# Hermes's 600-second cap, and Hermes ran it in the background). Each ends well before, counted from when
+# the command began (main sets _BEGUN): its own calls to Telegram come out of the same time.
+WAIT = 100   # how long start and status --wait wait for a count: one done by then is sent by them, in time
 SEND = 100   # by when widget has sent the recap: Dictator waits up to 90 seconds for a reconnecting Telegram
 SHOWN = 140  # by when start or status --wait has, when they send it themselves (the guide gives them 2.5 minutes)
+SEND_LEAST = 30   # the least time they give a send of their own; with less left, the agent runs widget
 TOLD = ("shown", "say")   # what a recap's send printed, kept in its count's log for status to say again
 _BEGUN = None
 
@@ -3743,7 +3750,7 @@ def _recap_now(root, row):
         return {k: row[k] for k in TOLD if k in row}
     begun = _BEGUN or time.time()
     if not (row["run"].startswith("fast") and row.get("finished") and not row.get("incomplete")
-            and not row.get("error") and time.time() - begun <= SHOWN - SEND):
+            and not row.get("error") and begun + SHOWN - time.time() >= SEND_LEAST):
         return {}
     year = row["run"][5:]
     try:
@@ -3878,6 +3885,7 @@ def status(argv):
 
 def _runs(root):
     """Every background run: whether it is still going, how it ended, and its latest progress."""
+    import time
     runs = []
     for pid_file in sorted(root.glob("run-*.pid")):
         name, alive = pid_file.stem[4:], _alive(pid_file)
@@ -3907,8 +3915,11 @@ def _runs(root):
         # How far it got, until it is done: then the last progress line is stale (posts in, chats it had left),
         # and an agent quoted it next to the recap's own count.
         # A year's count first counts all time: until its own pass, the messages so far are all time's.
+        # And how long it has run: through a long flood wait two answers a wait apart were the same, and Hermes
+        # showed the second as a note that nothing had changed.
         progress = {} if finished else {"messages": cur.get("messages") if cur.get("run") in (None, name) else None,
-                                         "left": cur.get("left")}
+                                         "left": cur.get("left"),
+                                         **({"seconds": round(time.time() - pid_file.stat().st_mtime)} if alive else {})}
         runs.append({"run": name, "running": alive, "finished": finished,
                      "summary": str(root / f"summary-{name}.json") if finished else None,
                      **progress, "incomplete": incomplete, "error": None if alive or finished else error or tail,

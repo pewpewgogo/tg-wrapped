@@ -627,7 +627,7 @@ class Collecting(Base):
         server, fake = fake_dictator.serve("a")
         old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME", "TG_WRAPPED_WAIT")}
         os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/",
-                          HOME=str(self.dir / "home-wait"), TG_WRAPPED_WAIT="0.2")   # up to 24 s here
+                          HOME=str(self.dir / "home-wait"), TG_WRAPPED_WAIT="0.2")   # up to 20 s here
         try:
             import contextlib, io
             from unittest import mock
@@ -713,13 +713,17 @@ class Collecting(Base):
     def test_a_year_s_count_shows_no_all_time_messages(self):
         """A year's count first counts all time: those messages so far are not the year's, and the agent quoted
         the number next to the recap's own."""
+        import time
         root = self.dir / "progress"
         root.mkdir()
         (root / "run-fast-2026.pid").write_text(str(os.getpid()))        # going on
         lines = [{"started": True}, {"done": False, "current": {"run": "fast", "messages": 48760, "left": {"chats": 12}}}]
         (root / "run-fast-2026.log").write_text("".join(json.dumps(x) + "\n" for x in lines))
+        began = time.time() - 75
+        os.utime(root / "run-fast-2026.pid", (began, began))
         row = wrapped._runs(root)[0]
         self.assertEqual((row["run"], row["running"], row["messages"], row["left"]), ("fast-2026", True, None, {"chats": 12}))
+        self.assertIn(row["seconds"], (75, 76))     # how long it has run: no two answers a wait apart are the same
         lines.append({"done": False, "current": {"run": "fast", "messages": 48760, "left": {"chats": 0}}})
         (root / "run-fast.pid").write_text(str(os.getpid()))
         (root / "run-fast.log").write_text("".join(json.dumps(x) + "\n" for x in lines))
@@ -845,6 +849,8 @@ class Collecting(Base):
         self.assertEqual(said, ["/packtop 5", "/packstats", "alexcats", "2026", "/packstats", "tinyships", "2026"])
 
     def test_no_numbers_when_stickers_may_not_be_asked(self):
+        """A refused message ends the asking, and the no is kept for the day: Dictator asks the user for each
+        message every time, and one who said no got the same two cards on every recap."""
         real = fake_dictator.Fake.__init__
         def init(self, *a, **k):
             real(self, *a, **k)
@@ -852,10 +858,13 @@ class Collecting(Base):
         fake_dictator.Fake.__init__ = init
         try:
             s, fake = self.fast("nosend")
+            self.assertEqual(s["packs"], {"sets": 3, "rows": [], "refused": True})
+            self.assertEqual(sum(t == "send_message" for t, _ in fake.calls), 1)       # one refusal: no more asking
+            s, fake = self.fast("nosend")                                   # the same day: not asked again
+            self.assertEqual(s["packs"], {"sets": 3, "rows": [], "refused": True})
+            self.assertFalse([t for t, _ in fake.calls if t in ("send_message", "my_sticker_sets")])
         finally:
             fake_dictator.Fake.__init__ = real
-        self.assertEqual(s["packs"], {"sets": 3, "rows": []})
-        self.assertEqual(sum(t == "send_message" for t, _ in fake.calls), 1)       # one refusal: no more asking
 
     def test_one_fast_count_at_a_time(self):
         import contextlib, io
@@ -1211,14 +1220,15 @@ class Recap(Base):
                 mock.patch.object(wrapped, "harness", return_value={"shown": True}) as asked:
             sends = lambda: [c.args[0] for c in asked.call_args_list].count("send_widget")
             ran(done)
-            with mock.patch.object(wrapped, "_BEGUN", time.time() - 45):  # too far in: the send might not end in time
+            with mock.patch.object(wrapped, "_BEGUN", time.time() - wrapped.SHOWN + wrapped.SEND_LEAST - 5):  # too late:
                 self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())), ({}, widget))
             ran(dict(done, incomplete=3))                                 # incomplete: the agent says so first
             self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())), ({}, widget))
             ran(done)
             with mock.patch.object(wrapped, "_widget", side_effect=SystemExit("tg-wrapped: damaged")):
                 self.assertEqual(wrapped._recap_now(root, row()), {})     # widget, run by the agent, says what
-            with mock.patch.object(wrapped, "_BEGUN", time.time()):
+            self.assertLessEqual(wrapped.WAIT + 5, wrapped.SHOWN - wrapped.SEND_LEAST)   # a count done in the wait,
+            with mock.patch.object(wrapped, "_BEGUN", time.time() - wrapped.WAIT - 1):    # even at its end, is sent
                 got = wrapped._recap_now(root, row())
             self.assertEqual((got["shown"], got.get("next"), sends()), (True, None, 1))
             self.assertTrue(got["say"].startswith("You sent"), got)

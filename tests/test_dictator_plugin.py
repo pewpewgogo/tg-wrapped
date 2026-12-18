@@ -219,7 +219,7 @@ class Release(unittest.TestCase):
         self.assertTrue(guide.startswith(module.RECAP.replace("start --lang LANG", "start --fast --lang LANG")))
         self.assertEqual(module.GUIDE_FAST, module.RECAP + module.RULES)
         # Dictator draws the widget and its posters; Chromium is only for a PNG card someone asks for
-        self.assertLess(guide.index("send_widget"), guide.index("install_packages"))
+        self.assertLess(guide.index("preview_widget"), guide.index("install_packages"))
         self.assertLessEqual(len(module.release("v9.9.9")[0]), 4096)   # the next release still fits one message
 
     def test_guide_defaults_to_collecting_without_an_export(self):
