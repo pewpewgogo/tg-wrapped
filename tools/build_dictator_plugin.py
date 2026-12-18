@@ -283,9 +283,14 @@ def slim(text):
 
 def slim_loom(text):
     """The widget template without // comments and without its sample data (`tg-wrapped widget` writes
-    that line anyway): bytes the 64 KB plugin file needs. Comments only stand alone or after code."""
+    that line anyway): bytes the 64 KB plugin file needs. Comments only stand alone or after code. The
+    markers of the blocks `tg-wrapped widget` cuts (// <faces> … // </faces>) stay, without their words."""
     out = []
     for line in text.splitlines():
+        marker = re.match(r"^// </?\w+>", line)
+        if marker:
+            out.append(marker[0])
+            continue
         if line.lstrip().startswith("//"):
             continue
         code = re.match(r'^((?:[^"/]|"[^"]*"|/(?!/))*?)\s+//.*$', line)
