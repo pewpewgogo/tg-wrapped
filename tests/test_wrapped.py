@@ -641,16 +641,19 @@ class Collecting(Base):
             self.assertEqual((got["run"], got["started"], got["running"], got["finished"], got["incomplete"],
                               got["error"]), ("fast-2026", True, False, True, 0, None), got)
             self.assertEqual(got["lang"], "ru")                      # Telegram's language, kept for widget
-            self.assertEqual(got["next"], "tg-wrapped widget --year 2026 --lang ru")   # nothing to wait for
+            self.assertEqual((got["shown"], got.get("next")), (True, None))   # done in time: the recap is in the chat
+            self.assertTrue(got["say"].startswith("Вы отправили"), got)
             self.assertNotIn("messages", got)                        # no stale progress next to the recap's count
             self.assertEqual((self.dir / "home-wait" / "tg-wrapped" / "lang").read_text(), "ru")
             self.assertEqual(json.loads(Path(got["summary"]).read_text())["year"], 2026)
             got = said("start", "--all", "--lang", "en")             # all time, in the user's language
-            self.assertEqual((got["run"], got["finished"], got["lang"], got["next"]),
-                             ("fast", True, "en", "tg-wrapped widget --lang en"), got)
+            self.assertEqual((got["run"], got["finished"], got["lang"], got["shown"], got.get("next")),
+                             ("fast", True, "en", True, None), got)
+            self.assertTrue(got["say"].startswith("You sent"), got)
             got = said("status", "--wait")                           # nothing runs: it answers at once
-            self.assertEqual(([r["run"] for r in got["runs"]], got["run"], got["finished"], got["next"]),
-                             (["fast-2026", "fast"], "fast", True, "tg-wrapped widget --lang en"))   # the latest on top
+            self.assertEqual(([r["run"] for r in got["runs"]], got["run"], got["finished"], got["shown"], got.get("next")),
+                             (["fast-2026", "fast"], "fast", True, True, None))   # the latest on top, its say again,
+            self.assertEqual([c[0] for c in fake.calls].count("send_widget"), 2)    # and no second recap
         finally:
             server.shutdown()
             for k, v in old.items():
@@ -699,8 +702,9 @@ class Collecting(Base):
                     if not got["running"]:
                         break
                     time.sleep(0.25)
-                self.assertEqual((got["run"], got["finished"], got["error"], got["next"]),
-                                 ("fast", True, None, "tg-wrapped widget --lang en"), got)
+                self.assertEqual((got["run"], got["finished"], got["error"], got["shown"], got.get("next")),
+                                 ("fast", True, None, True, None), got)
+                self.assertTrue(got["say"].startswith("You sent"), got)          # all time's recap, in the chat
         finally:
             other.kill()
             turn.close()
@@ -1187,6 +1191,44 @@ class Recap(Base):
             self.assertEqual(wrapped.widget(["--year", "2026", "--poster", "story"]), 0)
         asked.assert_not_called()                                        # a poster is drawn for its png, not sent
         self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["next"], 'preview_widget {"name": "tg-recap-story"}')
+
+    def test_start_shows_a_done_count_s_recap_once(self):
+        """start and status --wait send a finished count's recap themselves (one command and one line less for
+        the agent), once, and only when the send can end before the agent stops them; else the agent runs
+        widget, as before."""
+        import contextlib
+        import io
+        import time
+        from unittest import mock
+        root = self.home()
+
+        def ran(*lines):
+            (root / "run-fast-2026.pid").write_text("999999")             # over
+            (root / "run-fast-2026.log").write_text("".join(json.dumps(x) + "\n" for x in ({"started": True}, *lines)))
+        done, widget = {"finished": True, "run": "fast-2026", "incomplete": 0}, "tg-wrapped widget --year 2026 --lang en"
+        row = lambda: wrapped._runs(root)[0]
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), \
+                mock.patch.object(wrapped, "harness", return_value={"shown": True}) as asked:
+            sends = lambda: [c.args[0] for c in asked.call_args_list].count("send_widget")
+            ran(done)
+            with mock.patch.object(wrapped, "_BEGUN", time.time() - 45):  # too far in: the send might not end in time
+                self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())), ({}, widget))
+            ran(dict(done, incomplete=3))                                 # incomplete: the agent says so first
+            self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())), ({}, widget))
+            ran(done)
+            with mock.patch.object(wrapped, "_widget", side_effect=SystemExit("tg-wrapped: damaged")):
+                self.assertEqual(wrapped._recap_now(root, row()), {})     # widget, run by the agent, says what
+            with mock.patch.object(wrapped, "_BEGUN", time.time()):
+                got = wrapped._recap_now(root, row())
+            self.assertEqual((got["shown"], got.get("next"), sends()), (True, None, 1))
+            self.assertTrue(got["say"].startswith("You sent"), got)
+            self.assertNotIn("story", json.dumps(got))                      # no poster command: the agent made one
+            self.assertEqual(wrapped._recap_now(root, row()), {"shown": True, "say": got["say"]})   # said again,
+            self.assertEqual((sends(), wrapped._next(root, row())), (1, None))                     # not sent again
+            ran(done)                                                     # widget, run by the agent, notes it too
+            with contextlib.redirect_stdout(io.StringIO()):
+                wrapped.widget(["--year", "2026"])
+            self.assertEqual((sends(), row()["shown"], wrapped._recap_now(root, row())["say"]), (2, True, got["say"]))
 
     def test_telegram_s_language_is_the_recap_s(self):
         from unittest import mock

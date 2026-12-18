@@ -3493,6 +3493,25 @@ def widget(argv):
     assistant chat, ~/widgets/tg-recap/widget.loom, from the fast run; send_widget shows it. --poster writes the
     last page standing still (tg-recap-story 9:16, tg-recap-card 16:9) for preview_widget to draw as a picture.
     The live one prints `say`: the recap's first facts in its own words, for the agent's message under it."""
+    got = _widget(argv)
+    run = got.pop("run")
+    if "say" in got:                                     # shown: status says it again, and sends no second one
+        _note(Path("~/tg-wrapped").expanduser(), run, got)
+    print(json.dumps(got, ensure_ascii=False))
+    return 0
+
+
+def _note(root, run, got):
+    """What the recap's send said, kept in its count's log (status reads it from there)."""
+    log = root / f"run-{run}.log"
+    if log.exists():
+        with open(log, "a", encoding="utf-8") as out:
+            out.write(json.dumps({k: got.get(k) for k in TOLD}, ensure_ascii=False) + "\n")
+
+
+def _widget(argv, by=None):
+    """widget's work: what it says, and the count it is of (run). by: when the send must be over, in time.time();
+    by default SEND seconds after the command began."""
     ap = argparse.ArgumentParser(prog="tg-wrapped widget")
     ap.add_argument("--year", type=int)
     ap.add_argument("--lang", choices=sorted(RECAP))      # without it: Telegram's own, as start saw it
@@ -3596,14 +3615,17 @@ def widget(argv):
         now = time.time()
         try:
             got = harness("send_widget", {"name": name, "loom": source}, service="widgets",
-                          timeout=max(10.0, SEND - (now - (_BEGUN or now))))
+                          timeout=max(10.0, (by or (_BEGUN or now) + SEND) - now))
             shown = not (isinstance(got, dict) and got.get("shown") is False)
         except Exception as error:
             shown = None if isinstance(getattr(error, "reason", error), (TimeoutError, socket.timeout)) else False
     after = {"next": f'{"preview_widget" if a.poster else "send_widget"} {{"name": "{name}"}}'} if shown is False else {}
-    print(json.dumps({"widget": name, "file": str(out), **({} if a.poster or a.page else {"shown": shown}), **after,
-                      **({} if a.poster or a.page else {"say": " ".join(say)})}, ensure_ascii=False))
-    return 0
+    year = f" --year {a.year}" if a.year else ""
+    # No command for the posters here: an agent runs any command it is shown, and made a Stories poster
+    # nobody asked for. The guide says how, for when the user asks.
+    live = {} if a.poster or a.page else {"say": " ".join(say)}
+    return {"widget": name, "file": str(out), **({} if a.poster or a.page else {"shown": shown}), **after, **live,
+            "run": f"fast{year.replace(' --year ', '-')}"}
 
 
 def fast_card(argv):
@@ -3642,6 +3664,8 @@ def fast_card(argv):
 # come out of the same time.
 WAIT = 120   # how long start and status --wait wait for a count
 SEND = 100   # by when widget has sent the recap: Dictator waits up to 90 seconds for a reconnecting Telegram
+SHOWN = 140  # by when start or status --wait has, when they send it themselves (the guide gives them 2.5 minutes)
+TOLD = ("shown", "say")   # what a recap's send printed, kept in its count's log for status to say again
 _BEGUN = None
 
 
@@ -3691,7 +3715,7 @@ def _recap_year():
 def _next(root, row):
     """The agent's next command for a fast count: wait while it counts; once it is done, its widget. None for
     a full run: it reads for hours, far longer than a turn."""
-    if not row["run"].startswith("fast"):
+    if not row["run"].startswith("fast") or "say" in row:  # a full run, or a recap in the chat already
         return None
     if row.get("running"):
         return "tg-wrapped status --wait"
@@ -3702,17 +3726,40 @@ def _next(root, row):
 
 
 def _told(root, name, **head):
-    """What start says: the run as status shows it, and the next command while it still counts."""
+    """What start says: the run as status shows it, the recap once it is done, and the next command."""
     row = next((r for r in _runs(root) if r["run"] == name), {"run": name})
-    after = _next(root, row)
-    return json.dumps({**head, **row, **({"next": after} if after else {})}, ensure_ascii=False)
+    now = _recap_now(root, row)
+    after = now.get("next") if now else _next(root, row)
+    return json.dumps({**head, **row, **now, **({"next": after} if after else {})}, ensure_ascii=False)
+
+
+def _recap_now(root, row):
+    """A finished fast count's recap, sent by start or status --wait themselves: one command less for the
+    agent, and one line less it writes before a command. Only for a complete count, and soon enough after
+    the command began for the send to end before the agent stops it; else, and when it fails, the next is
+    widget, as before. Its log keeps what it said: asked again, it says it again, with no second recap."""
+    import time
+    if "say" in row:
+        return {k: row[k] for k in TOLD if k in row}
+    begun = _BEGUN or time.time()
+    if not (row["run"].startswith("fast") and row.get("finished") and not row.get("incomplete")
+            and not row.get("error") and time.time() - begun <= SHOWN - SEND):
+        return {}
+    year = row["run"][5:]
+    try:
+        got = _widget([*(["--year", year] if year else []), "--lang", _lang(root)], by=begun + SHOWN)
+    except (Exception, SystemExit):
+        return {}                                        # the agent runs widget, and it says what is wrong
+    _note(root, got.pop("run"), got)
+    return {k: got[k] for k in (*TOLD, "next") if k in got}
 
 
 def start(argv):
     """tg-wrapped start [--year Y | --all] [--lang ru] [collect options]: collect in the background until
     done, then write the summary. Without a year it counts this one (in January the one just over);
     --all counts all time, which only the fast count can. It waits for the count up to WAIT seconds and
-    says how it went and the next command; the count goes on by itself after. The language is the one
+    says how it went; a fast count done by then has its recap sent to the chat (shown, say), else it
+    says the next command. The count goes on by itself after. The language is the one
     asked for, else Telegram's."""
     import subprocess
     if "_loop" not in globals() and "--fast" not in argv:     # the plugin's copy has the fast count only
@@ -3812,18 +3859,20 @@ def status(argv):
     """tg-wrapped status [--wait]: the latest run (the one started last) on top: whether it is still going,
     its progress, how it ended, and `next`, the command for it; every run under runs. --wait first waits for
     the latest one, up to WAIT seconds: not for an older one (a full run reads for hours), and an older
-    one's error is not on top."""
+    one's error is not on top. With --wait, a fast count done by then has its recap sent, as start does."""
     ap = argparse.ArgumentParser(prog="tg-wrapped status")
     ap.add_argument("--wait", action="store_true")
     root = Path("~/tg-wrapped").expanduser()
     started = sorted(root.glob("run-*.pid"), key=lambda p: p.stat().st_mtime)
     latest = started[-1].stem[4:] if started else None
-    if ap.parse_args(argv).wait and latest:
+    wait = ap.parse_args(argv).wait
+    if wait and latest:
         _wait_for(root, latest)
     runs = _runs(root)
     last = next((r for r in runs if r["run"] == latest), None)
-    after = last and _next(root, last)                         # what to run for the latest count
-    print(json.dumps({**(last or {}), "runs": runs, **({"next": after} if after else {})}, ensure_ascii=False))
+    now = _recap_now(root, last) if wait and last else {}     # the agent's status: the recap, once it is done
+    after = now.get("next") if now else last and _next(root, last)
+    print(json.dumps({**(last or {}), **now, "runs": runs, **({"next": after} if after else {})}, ensure_ascii=False))
     return 0
 
 
@@ -3834,7 +3883,7 @@ def _runs(root):
         name, alive = pid_file.stem[4:], _alive(pid_file)
         log = root / f"run-{name}.log"
         last, incomplete, error, tail = None, None, None, None
-        finished = False
+        finished, told = False, {}
         if log.exists():
             for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-400:]:
                 if line.startswith("tg-wrapped:"):              # what a run stopped with, in its own words
@@ -3847,7 +3896,9 @@ def _runs(root):
                     except ValueError:
                         continue
                     if row.get("started"):
-                        finished, last, incomplete, error, tail = False, None, None, None, None
+                        finished, last, incomplete, error, tail, told = False, None, None, None, None, {}
+                    if "say" in row:                     # its recap, sent: what the send said
+                        told = {k: row[k] for k in TOLD if k in row}
                     finished = finished or bool(row.get("finished"))
                     incomplete = row.get("incomplete", incomplete) if row.get("finished") else incomplete
                     if "done" in row:
@@ -3860,7 +3911,8 @@ def _runs(root):
                                          "left": cur.get("left")}
         runs.append({"run": name, "running": alive, "finished": finished,
                      "summary": str(root / f"summary-{name}.json") if finished else None,
-                     **progress, "incomplete": incomplete, "error": None if alive or finished else error or tail})
+                     **progress, "incomplete": incomplete, "error": None if alive or finished else error or tail,
+                     **told})
     return runs
 
 

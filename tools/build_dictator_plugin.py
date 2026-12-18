@@ -73,26 +73,25 @@ RECAP = """\
 
 `tg-wrapped` counts the user's Telegram messages in the VM and shows them as a live recap widget.
 LANG is ru or en: the language of the words the user adds to /wrapped or writes, or the one you
-know they prefer. Talk to the user in it, only where this guide says to: don't narrate your steps.
+know they prefer; pick it without a word. Talk to the user in it only where this guide says to.
 
 1. Count: `tg-wrapped start --lang LANG` counts this year; add `--year Y` for a year Y they name,
    or `--all` for all time ("за всё время"). If you can't tell LANG, leave `--lang` out: Telegram's
-   own is used. Run it as a plain command, not in the background: it waits up to 2.5 minutes and
-   says `finished`, or `running` and how far it got. While it is running, say one short line and
-   run the `next` it prints, `tg-wrapped status --wait`, until `finished`, in this same turn: a
-   background job wakes nobody when it ends. The first count takes 2 to 15 minutes. If Dictator
-   asks to keep the program running or to read messages, ask the user to press Allow. Near the end
-   it asks for the user's bots (one card) and asks @Stickers for their sticker sets' numbers by
-   message: Dictator shows a card for each, the user allows them or not. On an `error`, or
-   `incomplete` above 0, say so and run the same start again: it goes on from where it stopped.
-2. Once `finished`, run the `next` it prints: `tg-wrapped widget` for that count (it takes up to
-   2 minutes). It puts the recap in this chat itself; if it can't, it prints a `next`, send_widget
-   {"name": "tg-recap"}: run that. Don't edit its widget.loom. Then reply with the `say` it
-   printed, as is, and nothing after it: not NO_REPLY. After your lines in this turn, Dictator
-   shows NO_REPLY as text.
-3. Its last page asks to share it. Stories: the same widget command with `--poster story`, then
-   preview_widget {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then
-   `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.
+   own is used. Run it as a plain command, not in the background: it waits up to 2.5 minutes (a
+   background job wakes nobody when it ends). Then run the `next` it prints, as written, and the
+   `next` that one prints, until one prints none, in this same turn; nothing else. Each also takes
+   up to 2.5 minutes. While it counts (`running`, next `tg-wrapped status --wait`), say one short
+   line: the first count takes 2 to 15 minutes, several of them in a row. If Dictator asks to keep
+   the program running or to read messages, ask the user to press Allow. Near the end it asks for the user's bots (one card) and asks @Stickers for their
+   sticker sets' numbers by message: Dictator shows a card for each, the user allows them or not.
+   On an `error`, or `incomplete` above 0, say so and run the same start again: it goes on from
+   where it stopped.
+2. The last one prints `say`: the recap is in this chat, sent once (send_widget only as a `next`).
+   Reply with the `say`, as is, and nothing after it: not NO_REPLY. Don't edit its widget.loom.
+3. Its last page asks to share it. Stories: `tg-wrapped widget --poster story --lang LANG`, with
+   `--year Y` for a year's count (its `run` is fast-Y), then preview_widget {"name": "tg-recap-story"}
+   and post_story its png. A chat: ask which, then the same with `--poster card`, preview_widget
+   {"name": "tg-recap-card"} and send_file it there.
 """
 
 RULES = """
@@ -109,7 +108,7 @@ GUIDE = RECAP.replace("`tg-wrapped start --lang LANG`", "`tg-wrapped start --fas
 
 - The PNG card, when they ask for a card or name day, night or a look (chat, stickers, wire,
   plane): after step 1, `tg-wrapped card --year Y --lang LANG --theme night --png` (Y and LANG
-  as in step 2's `next`; all time: no `--year`; ask day or night unless named; `--style NAME` for
+  as counted; all time: no `--year`; ask day or night unless named; `--style NAME` for
   a look; `--private` hides names, only when asked). If it prints `png` null, call
   mcp__harness__install_packages with apt ["chromium", "fonts-noto-color-emoji"], say the VM
   restarts, then run it again. Never pip or npm. Send the png with send_file, as drawn.

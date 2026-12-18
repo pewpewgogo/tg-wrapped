@@ -302,8 +302,9 @@ class PlugAndPlay(unittest.TestCase):
             flags = {"fast-2026": re.search(r"`( --year Y)`", guide.replace("`--year Y`", "` --year Y`")).group(1),
                      "fast": re.search(r"`( --all)`", guide.replace("`--all`", "` --all`")).group(1)}
             wait = re.search(r"`(tg-wrapped status --wait)`", guide).group(1)    # the agent waits in its turn
+            self.assertIn("plain command, not in the background: it waits up to 2.5 minutes", guide)   # its timeout
             card = re.search(r"`(tg-wrapped card --year Y [^`]*)`", guide)      # the embedded file has the widget only
-            self.assertIn("run the `next` it prints: `tg-wrapped widget`", guide)   # step 2 runs what start says
+            self.assertIn("Then run the `next` it prints, as written", guide)   # the agent runs what it is told
             server, fake = fake_dictator.serve("a")
             fake.app_lang = "en"                                          # Telegram's: the recap is in the one asked for
             env = dict(vm.env, HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", TZ="UTC",
@@ -324,25 +325,33 @@ class PlugAndPlay(unittest.TestCase):
                     year = " --year Y" if name != "fast" else ""
                     got = run(start + flags[name])
                     self.assertEqual((got["started"], got["run"]), (True, name), got)
-                    for _ in range(600):                              # the agent runs the next it is told
-                        if got.get("next") != wait:
+                    for _ in range(600):                              # the agent runs each next it is told, until none
+                        if not got.get("next"):
                             break
-                        time.sleep(0.2)
-                        got = run(wait)
-                    got = dict(next(r for r in got.get("runs", [got]) if r["run"] == name), next=got.get("next"))
-                    self.assertEqual((got["finished"], got["incomplete"], got["error"]), (True, 0, None), got)
+                        self.assertTrue(got["next"].startswith("tg-wrapped "), got)   # Dictator sent it: no send_widget
+                        if got["next"] == wait:
+                            time.sleep(0.2)
+                        got = run(got["next"])
+                    shown = got                                       # step 2: the recap is in the chat, and its say
+                    row = next(r for r in run("tg-wrapped status")["runs"] if r["run"] == name)
+                    self.assertEqual((row["finished"], row["incomplete"], row["error"]), (True, 0, None), row)
                     facts = json.loads((root / f"summary-{name}.json").read_text(encoding="utf-8"))   # step 4
                     self.assertEqual(facts["messages"], truth[name])
                     self.assertEqual(facts["account"], "42")
-                    shown = run(got["next"])                          # step 2: the widget, for that count
-                    page = Path(shown["file"]).read_text(encoding="utf-8")
+                    page = (vm.home / "widgets" / "tg-recap" / "widget.loom").read_text(encoding="utf-8")
                     self.assertIn('"head": "Alex', page)
                     self.assertRegex(page, '"recap": "Итоги Telegram')             # LANG=ru
                     self.assertIn("phone.fill", page)                    # the calls, as Dictator's recent_calls says them
                     self.assertTrue(shown["say"].startswith("Вы отправили"), shown)  # the reply under the bubble
                     sent = [b for t, b in fake.calls if t == "send_widget"]           # in the chat, sent by the command
-                    self.assertEqual((shown["shown"], shown.get("next"), sent[-1]["name"]), (True, None, "tg-recap"))
+                    self.assertEqual((shown["shown"], shown.get("next"), sent[-1]["name"], len(sent)),
+                                     (True, None, "tg-recap", 1 + (name == "fast")))   # one recap a count
                     self.assertIn('"head": "Alex', sent[-1]["loom"])
+                    story = re.search(r"`(tg-wrapped widget --poster story --lang LANG)`, with", guide)[1]
+                    still = run(story + year)                         # step 3: Stories, of that count
+                    self.assertEqual(still["widget"], "tg-recap-story")
+                    data = lambda text: re.search(r"^state data = .*$", text, re.M)[0]
+                    self.assertEqual(data(Path(still["file"]).read_text(encoding="utf-8")), data(page))
                     if not card:
                         continue
                     drawn = run(card.group(1).replace(" --year Y", year))
