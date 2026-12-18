@@ -666,7 +666,14 @@ class Collecting(Base):
                 with contextlib.redirect_stdout(buf), mock.patch.object(wrapped, "_recap_year", return_value=2026):
                     wrapped.main(list(argv))
                 return json.loads(buf.getvalue())
-            got = said("start", "--fast")                            # no year named: this one
+            got = said("start", "--fast")                            # no year named: the user picks it on a card
+            self.assertEqual((got["asked"], got["reply"]), ("year", "Выберите год на карточке."), got)
+            card = next(args for tool, args in fake.calls if tool == "show_review")
+            self.assertEqual((card["title"], card["text"]), ("Итоги Telegram", "За какой год считаем?"))
+            self.assertEqual([(a["label"], a["message"]) for a in card["actions"]],
+                             [("2026", "Итоги 2026"), ("2025", "Итоги 2025"), ("За всё время", "Итоги за всё время")])
+            self.assertFalse(list((self.dir / "home-wait" / "tg-wrapped").glob("run-*.pid")))   # nothing counted yet
+            got = said("start", "--fast", "--year", "2026")          # the tap: "Итоги 2026"
             self.assertEqual((got["run"], got["started"], got["running"], got["finished"], got["incomplete"],
                               got["error"]), ("fast-2026", True, False, True, 0, None), got)
             self.assertEqual(got["lang"], "ru")                      # Telegram's language, kept for widget
@@ -869,9 +876,12 @@ class Collecting(Base):
         self.assertEqual(s["account"], "42")
 
     def test_fast_missing_chats_cover_both_passes_and_recover(self):
+        asked = []
+
         def denied(real):
             def harness(tool, args=None, **kw):
                 chat = (args or {}).get("chat")
+                asked.append(chat)
                 if tool == "message_counts" and (chat in (202, 203) or (chat == -302 and "since" in args)):
                     raise RuntimeError("permission denied")
                 if tool == "read_messages" and chat == 201 and args.get("before"):
@@ -881,9 +891,8 @@ class Collecting(Base):
 
         partial, _ = self.fast("denied", "--year", "2026", harness=denied)
         root = self.dir / "denied" / "tg-wrapped"
-        first = json.loads((root / "summary-fast.json").read_text())
-        self.assertEqual((first["no_answer"], first["incomplete"]), (2, 0))       # 202 and 203
-        self.assertEqual((partial["no_answer"], partial["incomplete"]), (3, 0))  # 203 quiet since 2024
+        self.assertNotIn(203, asked)                             # quiet since 2024: a 2026 count never asks it
+        self.assertEqual((partial["no_answer"], partial["incomplete"]), (3, 0))  # 202, -302's year, 201's history
         restored, _ = self.fast("denied", "--year", "2026")
         clean, _ = self.fast("clean", "--year", "2026")
         self.assertLess(partial["messages"], clean["messages"])
@@ -892,6 +901,27 @@ class Collecting(Base):
         (root / ".collect" / "fast.json").unlink()
         kept, _ = self.fast("denied", "--year", "2026", harness=denied)
         self.assertEqual((kept["messages"], kept["no_answer"]), (clean["messages"], 0))  # year already counted
+
+    def test_a_year_asks_its_own_chats_and_leaves_all_time_as_it_was(self):
+        """A year's count asks only the chats that can hold a message from it (and the undated ones): 0.4.1
+        asked every chat of the account first, half an hour on a big account. What it did not ask, all time's
+        counts and summary, stays for the next count of all time."""
+        whole, _ = self.fast("years")                                      # all time: every chat
+        root = self.dir / "years" / "tg-wrapped"
+        store = root / ".collect" / "fast.json"
+        self.assertIn("203", json.loads(store.read_text()))                # quiet since 2024, counted for all time
+        before = (root / "summary-fast.json").read_text()
+        year, fake = self.fast("years", "--year", "2026")
+        self.assertIn("203", json.loads(store.read_text()))                # kept, though the year did not ask it
+        self.assertEqual((root / "summary-fast.json").read_text(), before)
+        self.assertFalse(any(args.get("chat") == 203 for _, args in fake.calls))
+        self.assertLess(year["messages"], whole["messages"])
+        cold, fake = self.fast("years-cold", "--year", "2026")             # no all-time counts to go on from
+        firsts = {args.get("chat") for t, args in fake.calls if t == "message_counts" and "since" not in args}
+        self.assertNotIn(203, firsts)
+        self.assertIn(201, firsts)
+        self.assertEqual((cold["messages"], cold["incomplete"]), (year["messages"], 0))
+        self.assertFalse((self.dir / "years-cold" / "tg-wrapped" / "summary-fast.json").exists())
 
     def test_fast_year_keeps_retryable_gaps_from_the_first_pass(self):
         from unittest import mock
@@ -1012,7 +1042,7 @@ class Collecting(Base):
         try:
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                wrapped.start(["--fast"])
+                wrapped.start(["--fast", "--year", "2026"])
         finally:
             os.environ["HOME"] = old
         got = json.loads(buf.getvalue())
@@ -1317,6 +1347,22 @@ class Recap(Base):
                     self.assertNotIn("Mira", say)
                     self.assertNotIn("Ship It Crew", say)
 
+    def test_the_year_is_asked_in_words_without_a_card(self):
+        """No card (an older Dictator, two chats at work at once): the agent asks in words, with the same years."""
+        from unittest import mock
+        with mock.patch.object(wrapped, "harness", side_effect=RuntimeError("Several chats are answering at once")), \
+                mock.patch.object(wrapped, "_recap_year", return_value=2026):
+            got = wrapped._ask_year("en")
+        self.assertEqual((got["asked"], got["reply"]), ("year", "Which year should I count: 2026, 2025 or all time?"))
+        self.assertIn("Several chats", got["card"])
+        with mock.patch.object(wrapped, "harness", return_value={"shown": True}) as asked, \
+                mock.patch.object(wrapped, "_recap_year", return_value=2025):          # January 2026: last year first
+            self.assertEqual(wrapped._ask_year("en"), {"asked": "year", "reply": "Pick the year on the card."})
+        (tool, card), extra = asked.call_args.args, asked.call_args.kwargs
+        self.assertEqual((tool, extra["service"], [a["message"] for a in card["actions"]]),
+                         ("show_review", "widgets", ["Recap 2025", "Recap 2024", "Recap for all time"]))
+        self.assertTrue(all(len(a["message"].encode()) <= 60 for a in card["actions"]))   # Dictator's limit
+
     def test_the_recap_goes_into_the_chat_by_itself(self):
         """The widget command puts the recap in the chat itself: an agent that sent it read send_widget's
         "Reply with exactly NO_REPLY", and after its own lines Dictator showed NO_REPLY under the recap. When
@@ -1327,13 +1373,15 @@ class Recap(Base):
         import urllib.error
         self.home()
         again = 'send_widget {"name": "tg-recap"}'
-        for effect, shown, after in (
-                ({"return_value": {"shown": True, "message": "Reply with exactly NO_REPLY"}}, True, None),
-                ({"return_value": None}, True, None),                     # an answer that is no error: it is there
-                ({"return_value": {"shown": False}}, False, again),
-                ({"side_effect": RuntimeError("which chat?")}, False, again),
-                ({"side_effect": TimeoutError("timed out")}, None, None),  # no answer in time: it may still come,
-                ({"side_effect": urllib.error.URLError(TimeoutError())}, None, None)):   # and two would show
+        refused = "line 40, column 20: unknown function text.measure. Edit widget.loom and retry."
+        for effect, shown, after, unsent in (
+                ({"return_value": {"shown": True, "message": "Reply with exactly NO_REPLY"}}, True, None, None),
+                ({"return_value": None}, True, None, None),               # an answer that is no error: it is there
+                ({"return_value": {"shown": False}}, False, again, None),
+                ({"side_effect": RuntimeError("which chat?")}, False, again, "which chat?"),
+                ({"side_effect": RuntimeError(refused)}, False, again, refused),   # Dictator's own words, kept
+                ({"side_effect": TimeoutError("timed out")}, None, None, None),  # no answer in time: it may still come,
+                ({"side_effect": urllib.error.URLError(TimeoutError())}, None, None, None)):   # and two would show
             with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness", **effect) \
                     as asked, mock.patch.object(wrapped, "_BEGUN", None), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(wrapped.widget(["--year", "2026"]), 0)
@@ -1343,7 +1391,7 @@ class Recap(Base):
             # Dictator waits up to 90 s for a reconnecting Telegram; the guide gives the command 2 minutes
             self.assertTrue(90 < extra["timeout"] <= wrapped.SEND < 120, extra)
             self.assertIn("state data = [", arguments["loom"])           # the source itself, as the bridge sends it
-            self.assertEqual((got["shown"], got.get("next")), (shown, after))
+            self.assertEqual((got["shown"], got.get("next"), got.get("unsent")), (shown, after, unsent))
             self.assertNotIn("NO_REPLY", out.getvalue())
         with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked, \
                 contextlib.redirect_stdout(io.StringIO()) as out:

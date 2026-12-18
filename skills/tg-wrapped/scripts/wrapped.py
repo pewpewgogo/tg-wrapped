@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -2927,7 +2927,8 @@ def _run_name(args):
 
 
 def fast(argv):
-    """tg-wrapped _fast: the whole history in one pass, counts only, one call per chat.
+    """tg-wrapped _fast [--year Y]: the whole history in one pass, counts only, one call per chat. With --year,
+    the pass asks only the chats that can hold a message from Y, and fast_year then counts Y in them.
 
     Telegram's search counts the user's messages in a chat on the server without sending them, and in private
     chats it ignores dates anyway, so one count per chat is the all-time total. No reading, so no hours, words
@@ -2946,11 +2947,20 @@ def fast(argv):
     _same_account(me_ref)                              # the profile is kept from the last run
     _keep(root / "profile.json", me_info)              # the card's header
     chats = c.chats(me)
+    year = int(argv[argv.index("--year") + 1]) if "--year" in argv else None
+    if year is not None:
+        # A year's count asks only the chats that can hold a message from it: one whose last message is older
+        # than the year's January 1 has none of it. Undated ones (contacts, most of them) are asked. The whole
+        # account is all time's (--all): a year's count used to ask every chat first, half an hour on a big account.
+        chats = [ch for ch in chats if not ch.get("last") or ch["last"] >= f"{year}-01-01"]
     store = root / ".collect" / "fast.json"
     done = _eligible_counts(store, {str(ch["id"]) for ch in chats})
+    # The all-time counts a year's count did not ask stay for the next count of all time.
+    others = {k: r for k, r in _load(store).items()
+              if k not in done and _chat_kind(dict(r, id=k), me) != "saved"} if year else {}
     # Saved with the counts' own date, not the save's: a run that only took them up would make them look
     # new, and runs less than 12 hours apart would keep a count from days ago.
-    at = store.stat().st_mtime if done else time.time()
+    at = store.stat().st_mtime if done or others else time.time()
     order = sorted(chats, key=lambda ch: ch.get("last") or "", reverse=True)   # recent chats first, channels last
     order.sort(key=lambda ch: ch["kind"] == "channel")
     began, calls0, asked = time.time(), c.calls_made, 0
@@ -2996,16 +3006,16 @@ def fast(argv):
                 done[str(chat["id"])] = got
                 asked += 1
                 if asked % 50 == 0:
-                    _keep(store, done, at=at)
+                    _keep(store, {**others, **done}, at=at)
                     _same_account(me_ref)
                     report()
             pending = missed
             if not missed or attempt == 3:
                 break
-            _keep(store, done, at=at)
+            _keep(store, {**others, **done}, at=at)
             _pause(30 * (attempt + 1))
     finally:                                             # stopped for any reason: what was counted stays
-        _keep(store, done, at=at)
+        _keep(store, {**others, **done}, at=at)
 
     def top(kind, n=10, by="mine"):
         rows = [r for r in done.values() if r["kind"] in kind and (r.get(by) or 0) > 0]
@@ -3027,9 +3037,9 @@ def fast(argv):
            "own_channels": top(("channel",), 10),
            "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
     out["posts"] = sum(r.get("mine") or 0 for r in done.values() if r["kind"] == "channel")
-    year = int(argv[argv.index("--year") + 1]) if "--year" in argv else dt.date.today().year
+    packs = year or dt.date.today().year
     extra = {}
-    for key, get in (("made", lambda: _made(c, me)), (f"packs-{year}", lambda: _packs(c, year))):
+    for key, get in (("made", lambda: _made(c, me)), (f"packs-{packs}", lambda: _packs(c, packs))):
         path = root / ".collect" / f"{key}.json"         # once a day: @Stickers is asked by message
         kept = _load(path, hours=24)
         if key == "made" and kept and "owned" not in kept:         # kept before the owned bots were asked
@@ -3042,9 +3052,11 @@ def fast(argv):
                          or extra[key[:5]].get("refused")):
             _keep(path, extra[key[:5]])
     out.update(extra)
-    _keep(root / "summary-fast.json", out, 1)
-    if "--year" in argv:                                 # "finished" only once the year is done too
+    # A year's count is "finished" only once the year is done too. It asked the year's chats only, so it
+    # leaves the all-time summary as it was.
+    if year is not None:
         return fast_year(year, done, me, me_ref, root, extra, pending, refused)
+    _keep(root / "summary-fast.json", out, 1)
     report(final=True)
     print(json.dumps({"finished": True, "run": "fast", "summary": str(root / "summary-fast.json"),
                       "incomplete": len(pending)}), flush=True)
@@ -3052,7 +3064,7 @@ def fast(argv):
 
 
 def fast_year(year, done, me, me_ref, root, extra=None, pending=(), refused=()):
-    """One year on top of the all-time pass. A chat with none of the user's messages ever, or quiet since
+    """One year on top of fast's pass over the year's chats. A chat with none of the user's messages ever, or quiet since
     before the year, has none in it either. Groups and channels count by date on Telegram's side; private
     chats ignore dates in search, so the year's part of them is read, newest first, down to January 1."""
     import time
@@ -3654,17 +3666,23 @@ def _widget(argv, by=None):
     # chat, with two at work at once), the agent is told to: next. Any answer but an error means it is there.
     # No answer in time (a Telegram reconnecting) is not a no: the recap may still come, and a second send
     # would put two in the chat. shown is null then, with no next.
+    # Dictator's own words come with a no (unsent): a widget it refused to compile says which line, so the agent
+    # and whoever reads the log see why, not only that it is missing (0.4.1's recap: "unknown function").
     import socket
     import time
     now = time.time()
+    unsent = None
     try:
         got = harness("send_widget", {"name": name, "loom": source}, service="widgets",
                       timeout=max(10.0, (by or (_BEGUN or now) + SEND) - now))
         shown = not (isinstance(got, dict) and got.get("shown") is False)
+        unsent = None if shown else str(got.get("error") or got.get("message") or "")[:400] or None
     except Exception as error:
         shown = None if isinstance(getattr(error, "reason", error), (TimeoutError, socket.timeout)) else False
+        unsent = (str(error) or type(error).__name__)[:400] if shown is False else None
     after = {"next": f'send_widget {{"name": "{name}"}}'} if shown is False else {}
-    return {"widget": name, "file": str(out), "shown": shown, **after, "say": " ".join(say), "run": run}
+    why = {"unsent": unsent} if unsent else {}
+    return {"widget": name, "file": str(out), "shown": shown, **why, **after, "say": " ".join(say), "run": run}
 
 
 def fast_card(argv):
@@ -3791,13 +3809,13 @@ def _recap_now(root, row):
     except (Exception, SystemExit):
         return {}                                        # the agent runs widget, and it says what is wrong
     _note(root, got.pop("run"), got)
-    return {k: got[k] for k in (*TOLD, "next") if k in got}
+    return {k: got[k] for k in (*TOLD, "unsent", "next") if k in got}
 
 
 def start(argv):
     """tg-wrapped start [--year Y | --all] [--lang ru] [collect options]: collect in the background until
-    done, then write the summary. Without a year it counts this one (in January the one just over);
-    --all counts all time, which only the fast count can. It waits for the count up to WAIT seconds and
+    done, then write the summary. Without a year or --all it counts nothing yet: the user picks the year on a
+    card (_ask_year). --all counts all time, which only the fast count can. It waits for the count up to WAIT seconds and
     says how it went; a fast count done by then has its recap sent to the chat (shown, say), else it
     says the next command. The count goes on by itself after. The language is the one
     asked for, else Telegram's."""
@@ -3816,8 +3834,9 @@ def start(argv):
             argv = argv[:i] + argv[i + 2:]
         argv = [x for x in argv if x != "--all"]
         argv = argv if "--fast" in argv else ["--fast", *argv]
-    elif "--year" not in argv:                                 # the agent need not work the year out
-        argv = [*argv, "--year", str(_recap_year())]
+    elif "--year" not in argv:                                 # no year named: the user picks one
+        print(json.dumps(_ask_year(_app_lang(root, asked)), ensure_ascii=False))
+        return 0
     name, lang = _run_name(argv), _app_lang(root, asked)
     if "--fast" not in argv:                                   # the full mode words its summary in it
         argv = [*argv, "--lang", lang]
@@ -3839,6 +3858,35 @@ def start(argv):
     _wait_for(root, name, proc)
     print(_told(root, name, started=True, pid=proc.pid, log=str(log), lang=lang))
     return 0
+
+
+# The year card's words: the question, a note under it, the agent's line under the card, the question in words
+# when there is no card, a year's answer and all time's button and answer.
+ASK_YEAR = {
+    "en": ("Which year should I count?", "A year counts only the chats active in it, so it is quicker than all time.",
+           "Pick the year on the card.", "Which year should I count: {a}, {b} or all time?",
+           "Recap {year}", "All time", "Recap for all time"),
+    "ru": ("За какой год считаем?", "Год считается быстрее: только чаты, где в нём что-то было.",
+           "Выберите год на карточке.", "За какой год считаем: {a}, {b} или за всё время?",
+           "Итоги {year}", "За всё время", "Итоги за всё время"),
+}
+
+
+def _ask_year(lang):
+    """/wrapped with no year: which one, on a card in the chat (Dictator's show_review with buttons of its own:
+    this year, the last one, all time). A tap comes back as the user's message, "Recap 2025", and the agent
+    starts that count. Asked, not guessed: a year counts its own chats only, so a wrong guess is a second
+    count. With no card (an older Dictator, two chats at work at once) the agent asks in words."""
+    year = _recap_year()
+    question, note, pick, plain, said, every, said_all = ASK_YEAR[lang if lang in ASK_YEAR else "en"]
+    actions = [{"label": str(y), "message": said.format(year=y)} for y in (year, year - 1)]
+    actions.append({"label": every, "message": said_all})
+    try:
+        harness("show_review", {"title": RECAP[lang if lang in RECAP else "en"]["recap"], "text": question,
+                                "note": note, "actions": actions}, service="widgets", timeout=60)
+        return {"asked": "year", "reply": pick}
+    except Exception as error:
+        return {"asked": "year", "reply": plain.format(a=year, b=year - 1), "card": str(error)[:200] or "no card"}
 
 
 def _fast_run(argv):

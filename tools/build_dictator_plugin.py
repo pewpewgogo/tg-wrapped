@@ -79,6 +79,8 @@ know they prefer. Reply only where this guide says to.
 
 1. Run `tg-wrapped start --lang LANG`. Add `--year Y` for a specific year
    or `--all` for all time ("за всё время"). Omit `--lang` to use Telegram’s language.
+   With neither, it prints `asked`: a card asks the user which year. Reply with its `reply`
+   and stop; the tap comes back as their message ("Recap 2025").
    Run it as a plain command, not in the background: it waits up to 2.5 minutes.
    Then run the `next` it prints, as written (a command or a tool with arguments).
    Follow each `next` in the same turn until the result has none.

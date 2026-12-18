@@ -20,11 +20,12 @@ Then choose a period. All three commands open the same **Paper Blue** recap.
 
 | Send | Period |
 | --- | --- |
-| `/wrapped` | This year, or the year that just ended if it’s January |
+| `/wrapped` | A card asks which year: this one, the last one or all time |
 | `/wrapped 2025` | Calendar year 2025, or any year you specify |
 | `/wrapped all time` | All available history |
 
-The first count can take several minutes. If it stops, send the same command to resume.
+A year counts only the chats with messages in it, so it takes a few minutes. All time asks
+every chat and takes longer on a big account. If a count stops, send the same command to resume.
 Tap or swipe through up to eight pages. Switch between **EN** and **RU** without recounting.
 
 ## What the numbers mean

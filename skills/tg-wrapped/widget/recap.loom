@@ -1,6 +1,5 @@
 title "Telegram Recap"
 import motion
-import text
 
 // Paper Blue. The script replaces these four slots. The example uses fictional data.
 state data = ["head": "Alex", "year": "2026", "messages": "24,813", "stats": [["en": "People", "ru": "Собеседники", "v": "156"], ["en": "Groups", "ru": "Группы", "v": "62"], ["en": "Bots", "ru": "Боты", "v": "43"], ["en": "Channel posts", "ru": "Посты в каналах", "v": "684"]], "en": ["recap": "Telegram Recap", "sent": "messages sent", "message": "messages", "group": "groups", "person": "people", "post": "posts", "times": "times", "more": [["v": "32", "l": "gifts received", "s": "", "i": "gift.fill"]]], "ru": ["recap": "Итоги Telegram", "sent": "сообщений отправлено", "message": "сообщений", "group": "группах", "person": "человек", "post": "поста", "times": "раза", "more": [["v": "32", "l": "подарка в профиле", "s": "", "i": "gift.fill"]]], "thisYear": true, "pages": ["sent", "split", "people", "groups", "channels", "stickers", "more", "final"], "split": [["kind": "person", "en": "Private chats", "ru": "Личные чаты", "n": 17132, "v": "17,132", "color": "#077BD7"], ["kind": "group", "en": "Groups", "ru": "Группы", "n": 5892, "v": "5,892", "color": "#70C1FA"], ["kind": "bot", "en": "Bots", "ru": "Боты", "n": 1789, "v": "1,789", "color": "#B5DEFC"]], "largest": "person", "percent": 69, "people": [["name": "Mira", "v": "3,806"], ["name": "Alexis", "v": "2,849"], ["name": "Илья", "v": "1,648"]], "groups": [["name": "Design Club", "v": "2,145"], ["name": "Weekend plans", "v": "1,578"], ["name": "Kitchen Radio", "v": "682"], ["name": "Run Club", "v": "358"], ["name": "Book Swap", "v": "175"]], "channels": [["name": "Alex Ships", "v": "524"], ["name": "Soft Launch", "v": "112"], ["name": "Sketchbook", "v": "48"]], "uses": "1,305,792", "pack": "Little planets", "share": 75]
@@ -35,18 +34,23 @@ func show(to) {
     }
 }
 
-// Measure the actual glyphs. Long titles can truncate, while big numbers shrink to fit.
+// Telegram's Loom has no text.measure or kerning yet: Dictator refuses to send a widget that calls them, and
+// clients cannot draw it. So a line's width is summed from its characters, in em of the system font as
+// measured: spaces and marks, Latin letters (i, l, j, f, t narrower), digits, capitals, everything else
+// (Cyrillic, symbols) at base, and emoji by their extra UTF-16 units. A little wide, never short: a big
+// number shrinks a step early rather than lose a digit. Long titles can truncate.
+func hits(v, p) = count(regexFindAll(v, p))
+func ems(v, base) = base * count(v) + (0.25 - base) * hits(v, "[ .,:;'!]") + (0.52 - base) * hits(v, "[a-z]") - 0.2 * hits(v, "[ijlft]") + (0.64 - base) * hits(v, "[0-9]") + (0.68 - base) * hits(v, "[A-Z]") + 0.6 * (utf16(v) - count(v))
+
 component Headline(value, size, w, h, s, color) {
-    let measured = text.measure(value, ["size": size * s, "weight": "bold", "kern": -0.045 * size * s], 10000)[0]
-    let f = max(17 * s, size * s * min(1, w * s / max(1, measured)))
-    Text(value).font(size: f, weight: .bold).kerning(-0.045 * f).color(color).lineLimit(1)
+    let f = max(17 * s, size * s * min(1, w / max(1, ems(value, 0.62) * size)))
+    Text(value).font(size: f, weight: .bold).color(color).lineLimit(1)
         .frame(width: w * s, height: h * s, alignment: .leading)
 }
 
 component Line(value, size, w, h, s, color) {
-    let measured = text.measure(value, ["size": size * s, "weight": "medium", "kern": -0.025 * size * s], 10000)[0]
-    let f = max(min(14, size) * s, size * s * min(1, w * s / max(1, measured)))
-    Text(value).font(size: f, weight: .medium).kerning(-0.025 * f).color(color).lineLimit(1)
+    let f = max(min(14, size) * s, size * s * min(1, w / max(1, ems(value, 0.58) * size)))
+    Text(value).font(size: f, weight: .medium).color(color).lineLimit(1)
         .frame(width: w * s, height: h * s, alignment: .leading)
 }
 
@@ -241,7 +245,7 @@ component Summary(w, rh, size, s) {
         for row, i in slice(data.stats, 0, 4) key i {
             Rect().fill(i == 0 && poster == "card" ? paper : rule).frame(width: w * s, height: s)
             HStack(spacing: 6 * s) {
-                Text(recapText(row.en, row.ru)).font(size: size * s).kerning(-0.02 * size * s).color(ink).lineLimit(1).grow(1)
+                Text(recapText(row.en, row.ru)).font(size: size * s).color(ink).lineLimit(1).grow(1)
                 Text(number(row.v)).font(size: size * s, weight: .semibold).color(ink).lineLimit(1)
             }.frame(width: w * s, height: (rh - 1) * s)
         }
@@ -311,7 +315,7 @@ component Header(s, t) {
             }
         }
         HStack(spacing: 0) {
-            Text(t.recap).font(size: 16 * s, weight: .bold).kerning(-0.55 * s).color(ink).grow(1)
+            Text(t.recap).font(size: 16 * s, weight: .bold).color(ink).grow(1)
             Text(period()).font(size: 15 * s, weight: .medium).color(muted)
         }.frame(width: 312 * s, height: 22 * s)
     }.frame(width: 324 * s, height: 54 * s)
