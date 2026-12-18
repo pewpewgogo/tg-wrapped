@@ -774,6 +774,48 @@ class Collecting(Base):
         self.assertEqual(s["incomplete"], 0)
         self.assertEqual(s["account"], "42")
 
+    def test_fast_missing_chats_cover_both_passes_and_recover(self):
+        def denied(real):
+            def harness(tool, args=None, **kw):
+                chat = (args or {}).get("chat")
+                if tool == "message_counts" and (chat in (202, 203) or (chat == -302 and "since" in args)):
+                    raise RuntimeError("permission denied")
+                if tool == "read_messages" and chat == 201 and args.get("before"):
+                    raise RuntimeError("permission denied")
+                return real(tool, args, **kw)
+            return harness
+
+        partial, _ = self.fast("denied", "--year", "2026", harness=denied)
+        root = self.dir / "denied" / "tg-wrapped"
+        first = json.loads((root / "summary-fast.json").read_text())
+        self.assertEqual((first["no_answer"], first["incomplete"]), (2, 0))       # 202 and 203
+        self.assertEqual((partial["no_answer"], partial["incomplete"]), (3, 0))  # 203 quiet since 2024
+        restored, _ = self.fast("denied", "--year", "2026")
+        clean, _ = self.fast("clean", "--year", "2026")
+        self.assertLess(partial["messages"], clean["messages"])
+        self.assertEqual((restored["messages"], restored["no_answer"], restored["incomplete"]),
+                         (clean["messages"], 0, 0))            # no duplicate messages from the partial read
+        (root / ".collect" / "fast.json").unlink()
+        kept, _ = self.fast("denied", "--year", "2026", harness=denied)
+        self.assertEqual((kept["messages"], kept["no_answer"]), (clean["messages"], 0))  # year already counted
+
+    def test_fast_year_keeps_retryable_gaps_from_the_first_pass(self):
+        from unittest import mock
+        real = wrapped.Collector.total
+
+        def timeout(c, **args):
+            if args["chat"] == 201:
+                c.failure = "later"
+                return None
+            return real(c, **args)
+
+        with mock.patch.object(wrapped.Collector, "total", timeout):
+            partial, _ = self.fast("retry", "--year", "2026")
+        self.assertEqual((partial["incomplete"], partial["no_answer"]), (1, 0))
+        restored, _ = self.fast("retry", "--year", "2026")
+        self.assertEqual((restored["incomplete"], restored["no_answer"]), (0, 0))
+        self.assertGreater(restored["messages"], partial["messages"])
+
     def test_a_kept_count_keeps_its_date(self):
         """A run that only takes up kept counts saves them with their own date: runs less than 12 hours apart
         must not keep a count from days ago, nor the bots and sticker stats asked once a day."""
@@ -1166,6 +1208,20 @@ class Recap(Base):
                                        "Вы опубликовали 40 постов в своих каналах.")
         self.assertEqual(said["en"], "You sent 900 messages in 2026. You wrote to 12 people. "
                                      "You posted 40 posts in your channels.")
+
+    def test_partial_recap_warns_in_both_languages_without_naming_chats(self):
+        from unittest import mock
+        root = self.home()
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness"), \
+                mock.patch.object(wrapped, "_extra_data", return_value={}):
+            for key, period in (("no_answer", []), ("incomplete", ["--year", "2026"])):
+                path = root / ("summary-fast-2026.json" if period else "summary-fast.json")
+                path.write_text(json.dumps({**self.SUMMARY, key: 1}))
+                for lang, warning in (("en", "Totals are partial"), ("ru", "Итоги неполные")):
+                    say = wrapped._widget([*period, "--lang", lang])["say"]
+                    self.assertTrue(say.startswith(warning), say)
+                    self.assertNotIn("Mira", say)
+                    self.assertNotIn("Ship It Crew", say)
 
     def test_the_recap_goes_into_the_chat_by_itself(self):
         """The widget command puts the recap in the chat itself: an agent that sent it read send_widget's

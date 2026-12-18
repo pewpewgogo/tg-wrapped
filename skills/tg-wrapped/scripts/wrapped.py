@@ -2573,6 +2573,8 @@ class Collector:
             result, tries = None, 0
             while tries < 7:                             # Telegram loads older history from its servers: ~2 min
                 result = self.call("read_messages", **arguments)
+                if not give_up and result is None and self.failure == "never":
+                    break                               # a denied read cannot load on a retry
                 if isinstance(result, (dict, list)) and (_records(result, "messages", "items") or
                                                          not _get(result if isinstance(result, dict) else {}, "older_not_loaded")):
                     break
@@ -2972,7 +2974,8 @@ def fast(argv):
             k["messages"] += r["mine"]
     out = {"mode": "fast", "messages": sum(v["messages"] for v in by_kind.values()), "by_kind": by_kind,
            "chats_listed": len(chats), "chats_with_mine": sum(v["chats"] for v in by_kind.values()),
-           "incomplete": len(pending), "no_answer": len(refused), "account": str(me_ref),
+           "incomplete": len(pending), "no_answer": sum(ch["kind"] != "channel" for ch in refused),
+           "account": str(me_ref),
            "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
            "own_channels": top(("channel",), 10),
            "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
@@ -2994,14 +2997,14 @@ def fast(argv):
     out.update(extra)
     _keep(root / "summary-fast.json", out, 1)
     if "--year" in argv:                                 # "finished" only once the year is done too
-        return fast_year(year, done, me, me_ref, root, extra)
+        return fast_year(year, done, me, me_ref, root, extra, pending, refused)
     report(final=True)
     print(json.dumps({"finished": True, "run": "fast", "summary": str(root / "summary-fast.json"),
                       "incomplete": len(pending)}), flush=True)
     return 0
 
 
-def fast_year(year, done, me, me_ref, root, extra=None):
+def fast_year(year, done, me, me_ref, root, extra=None, pending=(), refused=()):
     """One year on top of the all-time pass. A chat with none of the user's messages ever, or quiet since
     before the year, has none in it either. Groups and channels count by date on Telegram's side; private
     chats ignore dates in search, so the year's part of them is read, newest first, down to January 1."""
@@ -3013,6 +3016,14 @@ def fast_year(year, done, me, me_ref, root, extra=None):
     began, calls0 = time.time(), c.calls_made
     todo = [k for k, r in done.items() if r.get("mine")
             and (r.get("last") or "9999") >= c.since and (k not in got or "cursor" in got[k])]
+
+    # A chat missed on the first pass never reaches todo. An existing complete count for this year
+    # still covers it. Keep denied chats separate from retryable ones so the agent won't loop.
+    def missing(chats):
+        return sum(1 for ch in chats if ch["kind"] != "channel" and (ch.get("last") or "9999") >= c.since
+                   and (str(ch["id"]) not in got or "cursor" in got[str(ch["id"])]))
+
+    incomplete, no_answer = missing(pending), missing(refused)
 
     def one(key):
         """The year in one chat. A private chat read part way keeps its counts and its place (cursor): the next
@@ -3038,8 +3049,11 @@ def fast_year(year, done, me, me_ref, root, extra=None):
             for n, key in enumerate(todo):
                 c.failure = None
                 row = one(key)
-                if row is None and c.failure == "later" or row is not None and "cursor" in row:
-                    missed.append(key)
+                if row is None or "cursor" in row:
+                    if c.failure == "later" or (row is not None and c.failure != "never"):
+                        missed.append(key)
+                    elif done[key]["kind"] != "channel":
+                        no_answer += 1
                 if row is not None:
                     got[key] = dict(row, title=done[key]["title"], kind=done[key]["kind"])
                 if n % 20 == 0:
@@ -3083,10 +3097,11 @@ def fast_year(year, done, me, me_ref, root, extra=None):
            "posts": sum(r["mine"] or 0 for r in got.values() if r["kind"] == "channel"),
            "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
            "own_channels": top(("channel",)), "seconds": int(time.time() - began), "calls": c.calls_made - calls0,
-           "incomplete": len(todo), "account": str(me_ref), "views": sum(views.values()), **(extra or {})}
+           "incomplete": incomplete + len(todo), "no_answer": no_answer,
+           "account": str(me_ref), "views": sum(views.values()), **(extra or {})}
     path = root / f"summary-fast-{year}.json"
     _keep(path, out, 1)
-    print(json.dumps({"finished": True, "run": f"fast-{year}", "summary": str(path), "incomplete": len(todo)}),
+    print(json.dumps({"finished": True, "run": f"fast-{year}", "summary": str(path), "incomplete": out["incomplete"]}),
           flush=True)
     return 0
 
@@ -3111,6 +3126,7 @@ def _fast_summary(root, year, needed=True):
 # The live recap: the user's numbers and words go into one line of widget/recap.loom.
 RECAP = {
     "en": {"recap": "Telegram Recap", "sent": "You sent", "in": "in {year}", "in_ever": "in total",
+           "partial": "Totals are partial because some chats were unavailable.",
            "allTime": "all time", "wrote": "You wrote to", "posted": "You posted",
            "postsIn": "in your channels", "views": "views in your channels",
            "stars": "Stars on balance", "worth": "worth {n} Stars", "since": "since {d}",
@@ -3121,6 +3137,7 @@ RECAP = {
            "h": "h", "min": "min", "s": "s",
            "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]},
     "ru": {"recap": "Итоги Telegram", "sent": "Вы отправили", "in": "за {year} год", "in_ever": "за всё время",
+           "partial": "Итоги неполные. Часть чатов недоступна.",
            "allTime": "за всё время", "wrote": "Вы написали", "posted": "Вы опубликовали",
            "postsIn": "в своих каналах", "views": "просмотры в каналах", "stars": "звёзды на балансе",
            "worth": "на {n} звёзд", "since": "с {d}", "bot": "любимый бот",
@@ -3571,6 +3588,8 @@ def _widget(argv, by=None):
     people = ((f.get("by_kind") or {}).get("person") or {}).get("chats") or 0
     period = t["in"].format(year=a.year) if a.year else t["in_ever"]
     say = [f'{t["sent"]} {w.num(n)} {w.plural("message", n)} {period}.']
+    if f.get("no_answer") or f.get("incomplete"):
+        say.insert(0, t["partial"])
     if people:
         say.append(f'{t["wrote"]} {w.num(people)} {w.plural("person_to", people)}.')
     if posts:
