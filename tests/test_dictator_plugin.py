@@ -305,6 +305,7 @@ class PlugAndPlay(unittest.TestCase):
             card = re.search(r"`(tg-wrapped card --year Y [^`]*)`", guide)      # the embedded file has the widget only
             self.assertIn("run the `next` it prints: `tg-wrapped widget`", guide)   # step 2 runs what start says
             server, fake = fake_dictator.serve("a")
+            fake.app_lang = "en"                                          # Telegram's: the recap is in the one asked for
             env = dict(vm.env, HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/", TZ="UTC",
                        TG_WRAPPED_WAIT="0", PATH=f"{vm.home / '.local' / 'bin'}{os.pathsep}{vm.env['PATH']}")
             root = vm.home / "tg-wrapped"
@@ -337,6 +338,7 @@ class PlugAndPlay(unittest.TestCase):
                     page = Path(shown["file"]).read_text(encoding="utf-8")
                     self.assertIn('"head": "Alex', page)
                     self.assertRegex(page, '"recap": "Итоги Telegram')             # LANG=ru
+                    self.assertIn("phone.fill", page)                    # the calls, as Dictator's recent_calls says them
                     self.assertTrue(shown["say"].startswith("Вы отправили"), shown)  # the reply under the bubble
                     sent = [b for t, b in fake.calls if t == "send_widget"]           # in the chat, sent by the command
                     self.assertEqual((shown["shown"], shown.get("next"), sent[-1]["name"]), (True, None, "tg-recap"))

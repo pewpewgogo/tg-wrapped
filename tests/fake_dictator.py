@@ -61,6 +61,7 @@ STATS = {"alexcats": (1234567, 8900, 98765, 4321), "tinyships": (5000, 70, 900, 
 
 
 class Fake:
+    app_lang = "ru"                                     # Telegram's interface language
     def __init__(self, variant="a", offset=0):
         self.variant, self.offset, (self.chats, self.history) = variant, offset, build()
         self.calls, self.allow_sends, self.picked = [], True, None
@@ -112,7 +113,7 @@ class Fake:
     def tool(self, name, a):
         v = self.variant
         if name == "my_profile": return {"id": 42, "username": "secret_handle", "first_name": "Alex"}
-        if name == "app_language": return {"language": "ru", "title": "Russian", "available": [{"code": "en"}, {"code": "ru"}]}
+        if name == "app_language": return {"language": self.app_lang, "title": "Russian", "available": [{"code": "en"}, {"code": "ru"}]}
         if name == "send_widget":                        # Dictator's widgets service, as its guest bridge calls it
             if not str(a.get("loom") or "").strip(): raise KeyError("pass name for the source, e.g. calculator")
             return {"shown": True, "message": "The widget is in the user's chat now. Reply with exactly NO_REPLY "
@@ -164,8 +165,8 @@ class Fake:
             if a["chat"] != -503: raise KeyError("you are not an admin there")
             return {"events": []}
         if name == "recent_calls":
-            return {"calls": [{"name": "Mira", "date": self.date(dt.datetime(2026, 3, 3, 20, 0, tzinfo=dt.timezone.utc)), "duration": 3047, "direction": "outgoing"},
-                              {"name": "Tom H.", "date": self.date(dt.datetime(2026, 5, 3, 20, 0, tzinfo=dt.timezone.utc)), "duration": 600},
+            return {"calls": [{"name": "Mira", "date": self.date(dt.datetime(2026, 3, 3, 20, 0, tzinfo=dt.timezone.utc)), "duration_seconds": 3047, "outgoing": True, "count": 2},
+                              {"name": "Tom H.", "date": self.date(dt.datetime(2026, 5, 3, 20, 0, tzinfo=dt.timezone.utc)), "duration_seconds": 600},
                               {"name": "Tom H.", "date": self.date(dt.datetime(2026, 6, 3, 20, 0, tzinfo=dt.timezone.utc)), "status": "missed"}]}
         if name == "profile_gifts":
             return {"gifts": [{"title": "Plush", "sender": {"name": "Mira"}, "date": "2026-03-08", "stars": 500},

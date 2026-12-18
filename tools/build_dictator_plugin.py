@@ -85,10 +85,11 @@ know they prefer. Talk to the user in it, only where this guide says to: don't n
    it asks for the user's bots (one card) and asks @Stickers for their sticker sets' numbers by
    message: Dictator shows a card for each, the user allows them or not. On an `error`, or
    `incomplete` above 0, say so and run the same start again: it goes on from where it stopped.
-2. Once `finished`, run the `next` it prints: `tg-wrapped widget` for that count. It puts the
-   recap in this chat itself; if it can't, it prints a `next`, send_widget {"name": "tg-recap"}:
-   run that. Don't edit its widget.loom. Then reply with the `say` it printed, as is, and nothing
-   after it: not NO_REPLY. After your lines in this turn, Dictator shows NO_REPLY as text.
+2. Once `finished`, run the `next` it prints: `tg-wrapped widget` for that count (it takes up to
+   2 minutes). It puts the recap in this chat itself; if it can't, it prints a `next`, send_widget
+   {"name": "tg-recap"}: run that. Don't edit its widget.loom. Then reply with the `say` it
+   printed, as is, and nothing after it: not NO_REPLY. After your lines in this turn, Dictator
+   shows NO_REPLY as text.
 3. Its last page asks to share it. Stories: the same widget command with `--poster story`, then
    preview_widget {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then
    `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.
@@ -113,7 +114,8 @@ GUIDE = RECAP.replace("`tg-wrapped start --lang LANG`", "`tg-wrapped start --fas
   mcp__harness__install_packages with apt ["chromium", "fonts-noto-color-emoji"], say the VM
   restarts, then run it again. Never pip or npm. Send the png with send_file, as drawn.
 - Full mode (hours, words, streaks; it reads every message, so it takes hours):
-  `tg-wrapped start --year Y --lang LANG`, then `tg-wrapped ~/tg-wrapped/messages-Y.jsonl --year Y
+  `tg-wrapped start --year Y --lang LANG` goes on in the background: say so, don't wait. Once
+  `tg-wrapped status` shows it `finished`, `tg-wrapped ~/tg-wrapped/messages-Y.jsonl --year Y
   --lang LANG --png --out ~/tg-wrapped/wrapped-Y.html`, and send every png in `cards`.
 - An attached Telegram Desktop `result.json` or .zip: save it with open_attachment, draw from it.
 

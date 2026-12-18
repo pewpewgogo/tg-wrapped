@@ -627,7 +627,7 @@ class Collecting(Base):
         server, fake = fake_dictator.serve("a")
         old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME", "TG_WRAPPED_WAIT")}
         os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/",
-                          HOME=str(self.dir / "home-wait"), TG_WRAPPED_WAIT="0.2")   # up to 30 s here
+                          HOME=str(self.dir / "home-wait"), TG_WRAPPED_WAIT="0.2")   # up to 24 s here
         try:
             import contextlib, io
             from unittest import mock
@@ -649,8 +649,8 @@ class Collecting(Base):
             self.assertEqual((got["run"], got["finished"], got["lang"], got["next"]),
                              ("fast", True, "en", "tg-wrapped widget --lang en"), got)
             got = said("status", "--wait")                           # nothing runs: it answers at once
-            self.assertEqual(([r["run"] for r in got["runs"]], got["next"]),
-                             (["fast-2026", "fast"], "tg-wrapped widget --lang en"))   # the latest count's
+            self.assertEqual(([r["run"] for r in got["runs"]], got["run"], got["finished"], got["next"]),
+                             (["fast-2026", "fast"], "fast", True, "tg-wrapped widget --lang en"))   # the latest on top
         finally:
             server.shutdown()
             for k, v in old.items():
@@ -658,6 +658,69 @@ class Collecting(Base):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+    def test_a_count_asked_while_another_goes_on_is_that_count(self):
+        """All time asked while the year's count goes on: start and status say all time's and name its widget,
+        not the year's recap, and all time is counted once the year's is over (two would ask Telegram
+        everything twice)."""
+        import contextlib, fcntl, io, subprocess, sys, time
+        from unittest import mock
+        server, fake = fake_dictator.serve("a")
+        home = self.dir / "home-queue"
+        root = home / "tg-wrapped"
+        root.mkdir(parents=True)
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", "wrapped"])   # the year's count
+        (root / "run-fast-2026.pid").write_text(str(other.pid))
+        turn = open(root / ".fast.lock", "w")
+        fcntl.flock(turn, fcntl.LOCK_EX)                                  # it holds the turn
+        env = {"HARNESS_URL": f"http://127.0.0.1:{server.server_address[1]}/harness/", "HOME": str(home)}
+
+        def said(*argv):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wrapped.main(list(argv))
+            return json.loads(buf.getvalue())
+        try:
+            with mock.patch.dict(os.environ, env):
+                got = said("start", "--all", "--lang", "en")
+                self.assertEqual((got["run"], got["started"], got["running"], got["next"]),
+                                 ("fast", True, True, "tg-wrapped status --wait"), got)
+                time.sleep(1.5)                                           # long enough to have asked Telegram
+                self.assertEqual((said("status", "--wait")["run"], fake.calls), ("fast", []))   # it waits its turn
+                other.kill()
+                other.wait()
+                fcntl.flock(turn, fcntl.LOCK_UN)                          # the year's is over
+                for _ in range(240):
+                    try:
+                        os.waitpid(-1, os.WNOHANG)    # start's count is this process's child here: reap it once over
+                    except ChildProcessError:
+                        pass
+                    got = said("status", "--wait")
+                    if not got["running"]:
+                        break
+                    time.sleep(0.25)
+                self.assertEqual((got["run"], got["finished"], got["error"], got["next"]),
+                                 ("fast", True, None, "tg-wrapped widget --lang en"), got)
+        finally:
+            other.kill()
+            turn.close()
+            server.shutdown()
+
+    def test_a_year_s_count_shows_no_all_time_messages(self):
+        """A year's count first counts all time: those messages so far are not the year's, and the agent quoted
+        the number next to the recap's own."""
+        root = self.dir / "progress"
+        root.mkdir()
+        (root / "run-fast-2026.pid").write_text(str(os.getpid()))        # going on
+        lines = [{"started": True}, {"done": False, "current": {"run": "fast", "messages": 48760, "left": {"chats": 12}}}]
+        (root / "run-fast-2026.log").write_text("".join(json.dumps(x) + "\n" for x in lines))
+        row = wrapped._runs(root)[0]
+        self.assertEqual((row["run"], row["running"], row["messages"], row["left"]), ("fast-2026", True, None, {"chats": 12}))
+        lines.append({"done": False, "current": {"run": "fast", "messages": 48760, "left": {"chats": 0}}})
+        (root / "run-fast.pid").write_text(str(os.getpid()))
+        (root / "run-fast.log").write_text("".join(json.dumps(x) + "\n" for x in lines))
+        self.assertEqual(next(r for r in wrapped._runs(root) if r["run"] == "fast")["messages"], 48760)   # all time's own
+        self.assertEqual(wrapped._next(root, {"run": "2026", "running": True}), None)   # a full run: hours, no wait in a turn
 
     def test_stars_count_every_kind_spent(self):
         _r, s, _fake, _out = self.collect("a", tag="stars")
@@ -1098,19 +1161,26 @@ class Recap(Base):
         import contextlib
         import io
         from unittest import mock
+        import urllib.error
         self.home()
-        for effect, shown in (({"return_value": {"shown": True, "message": "Reply with exactly NO_REPLY"}}, True),
-                              ({"return_value": None}, True),                 # an answer that is no error: it is there
-                              ({"side_effect": RuntimeError("which chat?")}, False)):
+        again = 'send_widget {"name": "tg-recap"}'
+        for effect, shown, after in (
+                ({"return_value": {"shown": True, "message": "Reply with exactly NO_REPLY"}}, True, None),
+                ({"return_value": None}, True, None),                     # an answer that is no error: it is there
+                ({"return_value": {"shown": False}}, False, again),
+                ({"side_effect": RuntimeError("which chat?")}, False, again),
+                ({"side_effect": TimeoutError("timed out")}, None, None),  # no answer in time: it may still come,
+                ({"side_effect": urllib.error.URLError(TimeoutError())}, None, None)):   # and two would show
             with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness", **effect) \
-                    as asked, contextlib.redirect_stdout(io.StringIO()) as out:
+                    as asked, mock.patch.object(wrapped, "_BEGUN", None), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(wrapped.widget(["--year", "2026"]), 0)
             got = json.loads(out.getvalue().splitlines()[-1])
             (tool, arguments), extra = asked.call_args.args, asked.call_args.kwargs
             self.assertEqual((tool, arguments["name"], extra["service"]), ("send_widget", "tg-recap", "widgets"))
-            self.assertLess(extra["timeout"], 60)                        # inside the agent's own timeout
+            # Dictator waits up to 90 s for a reconnecting Telegram; the guide gives the command 2 minutes
+            self.assertTrue(90 < extra["timeout"] <= wrapped.SEND < 120, extra)
             self.assertIn("state data = [", arguments["loom"])           # the source itself, as the bridge sends it
-            self.assertEqual((got["shown"], got.get("next")), (shown, None if shown else 'send_widget {"name": "tg-recap"}'))
+            self.assertEqual((got["shown"], got.get("next")), (shown, after))
             self.assertNotIn("NO_REPLY", out.getvalue())
         with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
@@ -1142,6 +1212,27 @@ class Recap(Base):
         made["made"] = {"bots": {"2025": 7, "2026": 2, "?": 1}}         # no mini app: the bots made all time
         more = wrapped._more(root, {"username": "alex"}, made, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
         self.assertEqual(next(m for m in more if m["i"] == "hammer.fill")["s"], "10 all time")
+
+    def test_a_list_cut_inside_the_year_counts_with_a_plus(self):
+        """recent_calls and story_archive give the newest 100, not the year's. In January the newest are partly
+        this year's: the year before has more than its part of the list, and its counts say so."""
+        root = self.home()
+        jan, dec = (int(wrapped.dt.datetime(*d, 12).timestamp()) for d in ((2027, 1, 5), (2026, 12, 20)))
+        calls = [{"date": jan - i * 3600, "duration_seconds": 60} for i in range(20)] + \
+                [{"date": dec - i * 3600, "duration_seconds": 60} for i in range(80)]
+        stories = [{"date": "2027-01-03T10:00:00Z", "views": 10}] * 10 + [{"date": "2026-12-01T10:00:00Z", "views": 10}] * 90
+
+        def tiles():
+            (root / ".collect" / "extras-2026.json").write_text(json.dumps(
+                {"calls": {"calls": calls}, "stories": {"stories": stories, "total": 400}, "spent": {}}))
+            more = wrapped._more(root, {"username": "alex"}, self.SUMMARY, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
+            return {m["i"]: (m["v"], m["s"]) for m in more}
+        got = tiles()
+        self.assertEqual((got["phone.fill"], got["circle.dashed"]), (("80+", "1 h 20 min+"), ("90+", "900+ views")))
+        calls[-1] = dict(calls[-1], date=int(wrapped.dt.datetime(2025, 12, 30, 12).timestamp()))
+        stories[-1] = {"date": "2025-12-30T10:00:00Z", "views": 10}      # the list reaches the year before:
+        got = tiles()                                                     # all of the year's are in it
+        self.assertEqual((got["phone.fill"], got["circle.dashed"]), (("79", "1 h 19 min"), ("89", "890 views")))
 
     def test_a_bot_made_in_the_mini_app_is_dated_by_its_id(self):
         day = wrapped.dt.date
