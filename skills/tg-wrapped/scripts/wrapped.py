@@ -2375,6 +2375,7 @@ class Collector:
         self.clock, self.deadline = time.monotonic, time.monotonic() + minutes * 60
         self.warnings, self.shapes, self.calls_made = [], {}, 0
         self.outage, self.failure = 0, None              # calls in a row Telegram did not answer; why the last failed
+        self.titles = {}                                 # chat id -> title, to read Telegram's answers without them
         self.say = say or (lambda text: print(text, file=sys.stderr, flush=True))
         today = dt.date.today()
         self.last_day = min(today, dt.date(year, 12, 31)).isoformat()
@@ -2398,6 +2399,12 @@ class Collector:
                 break
             except Exception as error:
                 text = str(error)
+                # Telegram's answer can name the chat ("Couldn't load recent actions of “Busy Bees”. Only its
+                # admins see them"), and a word in a name is not Telegram saying it is busy: a "no" about a
+                # channel called "… Network" was waited on for four minutes, three times, and then stopped
+                # the whole count as a network outage. The names come out before the answer is read.
+                name = self.titles.get(str(arguments.get("chat")), "")
+                text = re.sub(r"“[^”]*”|«[^»]*»", "“”", text.replace(name, "“”") if len(name) > 2 else text)
                 flood = re.search(r"FLOOD_WAIT_(\d+)|retry after (\d+)", text, re.I)
                 gone = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
                 passing = flood or (isinstance(error, OSError) and not gone) or re.search(
@@ -2553,7 +2560,7 @@ class Collector:
         # next run asks for it again.
         got = _load(shared, 6 if mark.exists() else 1 / 6)
         if "chats" in got:
-            return _eligible_chats(got["chats"], me)
+            return self.named(_eligible_chats(got["chats"], me))
         main = self.listing()
         shown = sum(len(_records(page, "chats", "items")) for page in main)
         lists = main + self.listing(archived=True)
@@ -2584,7 +2591,11 @@ class Collector:
                         "kind": _chat_kind(chat, me), "unread": _int(_get(chat, "unread", "unread_count")) or 0,
                         "last": _local(last).date().isoformat() if last and _local(last) else None})
         _keep(shared, {"chats": got})
-        return got
+        return self.named(got)
+
+    def named(self, chats):
+        self.titles = {str(ch.get("id")): str(ch.get("title") or "") for ch in chats}
+        return chats
 
     def in_year(self, chats):
         """Chats that can hold a message from this year: a chat whose last message is older cannot."""

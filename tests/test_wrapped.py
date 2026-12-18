@@ -1664,6 +1664,24 @@ class Patience(unittest.TestCase):
         self.assertIsNone(c.call("message_counts", chat=1))
         self.assertEqual((len(self.calls), c.failure), (1, "never"))
 
+    def test_a_word_in_a_chat_name_is_not_a_bad_network(self):
+        # Not an admin: a "no" that will not change, whatever the channel is called.
+        c = self.collector(RuntimeError("Couldn't load recent actions of “Night Network”. Only its admins see "
+                                        "them, and basic groups have none."))
+        self.assertIsNone(c.call("admin_log", chat=1, limit=1))
+        self.assertEqual((len(self.calls), c.failure, c.outage), (1, "never", 0))
+        # A name Telegram writes without quotes is known from the chat list.
+        c = self.collector(RuntimeError("Telegram didn't send the details of Busy Bees Club, so its "
+                                        "statistics couldn't be checked"))
+        c.named([{"id": 5, "title": "Busy Bees Club"}])
+        self.assertIsNone(c.call("chat_info", chat=5))
+        self.assertEqual((len(self.calls), c.failure), (1, "never"))
+        # Telegram's own words still count, names or not.
+        c = self.collector(RuntimeError("Telegram is busy with “Night Network”, try later"))
+        self.assertIsNone(c.call("admin_log", chat=1, limit=1))
+        self.assertEqual(c.failure, "later")
+        self.assertGreater(len(self.calls), 3)
+
     def test_dictator_restarting_is_waited_out_not_taken_as_a_no(self):
         import urllib.error
         c = self.collector(urllib.error.URLError(ConnectionRefusedError(61, "Connection refused")))
