@@ -452,11 +452,19 @@ component Summary(w, rh, size, s) {
 // language (1 to 64 bytes): no agent in between. Its answer takes the tapped button's place, its error the
 // summary's; a tap while one is at work is dropped. Through the agent the taps went astray (filmed): asked
 // in a chat without the guide, it didn't know the command and sent nothing.
+// The host keeps the answer and the error "" while the handler works. When the picture «В чат» sent came into
+// the chat, Telegram drew the recap again, and the error came back empty, not "" (filmed: "Try again" over a
+// blank error, the handler's answer lost, the picture sent): an empty answer or error is none, the buttons are
+// as they were before the tap, and the picture in the chat says it went.
+func said() = trim(response ?? "")
+func failure() = asked == "" ? "" : trim(responseError ?? "")
+func waiting() = asked != "" && response == "" && responseError == ""
+
 component ShareButton(story, s) {
     let kind = story ? "story" : "chat"
-    let busy = asked != "" && response == "" && responseError == ""
+    let busy = waiting()
     let base = story ? recapText("Post to Story", "В сторис") : recapText("Send to chat", "В чат")
-    let label = asked != kind ? base : (responseError != "" ? recapText("Try again", "Ещё раз") : (response != "" ? response : recapText("Making it…", "Готовлю…")))
+    let label = asked != kind ? base : (failure() != "" ? recapText("Try again", "Ещё раз") : (said() != "" ? said() : (busy ? recapText("Making it…", "Готовлю…") : base)))
     let color = story ? "#FFFFFF" : actionBlue
     let request = kind + " " + (data.year == "" ? "all" : data.year) + (russian ? " ru" : " en")
     Button {
@@ -485,8 +493,8 @@ component Final(s, t) {
         Enter(n: 0) { Plane(size: 84 * s) }.offset(x: 224 * s, y: -3 * s)
         Enter(n: 1, pop: true) { Headline(value: number(data.messages), size: 76, w: 252, h: 86, s: s, color: blue) }.offset(y: 39 * s)
         Enter(n: 2) { Line(value: t.sent, size: 21, w: 312, h: 29, s: s, color: ink) }.offset(y: 125 * s)
-        if responseError != "" {
-            Text(responseError).font(size: 14 * s, weight: .medium).color(ink).lineLimit(6).lineHeight(1.2)
+        if failure() != "" {
+            Text(failure()).font(size: 14 * s, weight: .medium).color(ink).lineLimit(6).lineHeight(1.2)
                 .frame(width: 312 * s, height: 130 * s, alignment: .topLeading).offset(y: 160 * s)
         } else {
             Summary(w: 312, rh: 31.5, size: 15, s: s).offset(y: 160 * s)

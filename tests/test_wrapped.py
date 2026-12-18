@@ -1626,7 +1626,17 @@ class Recap(Base):
         self.assertNotIn('emit("ask"', button)
         for name in ("response", "responseError", "asked"):              # Telegram's answer, and whose it is
             self.assertIn(f'state {name} = ""', template)
-        self.assertIn('if responseError != "" {', template[template.index("component Final("):])
+        self.assertIn('if failure() != "" {', template[template.index("component Final("):])
+        # When the picture came into the chat Telegram drew the recap again and the error came back empty, not
+        # "" (filmed: "Try again" over a blank error). An empty answer or error is none: no error, and the button
+        # as it was, not "Making it…" for good.
+        self.assertIn('func said() = trim(response ?? "")', template)
+        self.assertIn('func failure() = asked == "" ? "" : trim(responseError ?? "")', template)
+        self.assertIn('func waiting() = asked != "" && response == "" && responseError == ""', template)
+        self.assertIn('(busy ? recapText("Making it…", "Готовлю…") : base)', button)
+        self.assertIn("let busy = waiting()", button)
+        self.assertNotIn("responseError !=", template)
+        self.assertNotIn("Text(responseError)", template)
         for kind in ("story", "chat"):
             for year in ("2026", "all"):
                 for lang in ("ru", "en"):
