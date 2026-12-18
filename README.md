@@ -16,6 +16,12 @@ Connect Dictator to Telegram for macOS and send this message to **AI Assistant**
 Install this plugin: https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md
 ```
 
+Already installed? Dictator may reinstall the copy it keeps instead of the new one. To update, send this.
+
+```text
+Update this plugin: download https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md with curl, save its text with create_plugin, then install it.
+```
+
 Then choose a period. All three commands open the same **Paper Blue** recap.
 
 | Send | Period |
