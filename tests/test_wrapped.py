@@ -1598,7 +1598,12 @@ class Recap(Base):
         for name in ("trailDashes", "loopDashes"):
             rows = json.loads(re.search(rf"let {name} = (\[.*\])", source).group(1))
             self.assertGreater(len(rows), 10)
+            self.assertLessEqual(len(rows), 29)        # Dashes draws slice(list, 0, 29)
             self.assertTrue(all(len(row) == 4 for row in rows))
+        # Dictator won't send a widget whose loop has no compile-time bound ("builds every row at once"):
+        # check_widget passes it, send_widget refuses it.
+        for loop in re.findall(r"^\s*for .+? in (.+?) key ", source, flags=re.M):
+            self.assertTrue(loop.startswith("slice("), loop)
 
 
 class Patience(unittest.TestCase):

@@ -62,7 +62,7 @@ let loopDashes = [[1.1, 31, 6.5, 18.4], [10.8, 33.4, 6.5, 8.1], [20.8, 33.7, 6.5
 
 component Dashes(list, unit, thick, w, h) {
     ZStack(alignment: .topLeading) {
-        for d, i in list key i {
+        for d, i in slice(list, 0, 29) key i {
             Rect().fill(blue).frame(width: d[2] * unit, height: thick * unit).cornerRadius(thick * unit / 2)
                 .rotation(d[3]).offset(x: d[0] * unit, y: d[1] * unit)
         }
