@@ -1302,29 +1302,89 @@ class Recap(Base):
         far = [{"name": "future", "id": 10_000}]
         self.assertEqual(wrapped._bot_days(far, dated, day(2026, 12, 17)), [day(2026, 12, 17)])    # never past today
 
-    def test_the_posters_show_the_messages_big_and_not_again_in_a_tile(self):
-        import contextlib
-        import io
+    def test_paper_blue_pages_in_both_languages(self):
         from unittest import mock
-        self.home()
-        seen, real = [], wrapped._loom
+        root = self.home()
+        packs = {"rows": [{"name": "Orbits", "uses": 10, "ever": 120}, {"name": "Clouds", "uses": 30, "ever": 50}]}
+        f = dict(self.SUMMARY, packs=packs)
+        (root / "summary-fast-2026.json").write_text(json.dumps(f))
+        with mock.patch.object(wrapped, "_extra_data", return_value=self.EXTRAS) as extras:
+            data = wrapped._paper_data(root, {"name": "Alex Doe"}, f, 2026, None)
+        extras.assert_called_once()
+        self.assertEqual(data["pages"], ["sent", "split", "people", "groups", "channels", "stickers", "more", "final"])
+        self.assertEqual((data["head"], data["largest"], data["percent"]), ("Alex", "person", 67))
+        self.assertEqual((data["people"][0]["name"], data["groups"][0]["name"]), ("Mira", "Ship It Crew"))
+        self.assertEqual((data["uses"], data["pack"], data["share"]), ("40", "Clouds", 75))
+        self.assertEqual([data[lang]["more"][0]["v"] for lang in ("en", "ru")], ["5", "5"])
+        self.assertEqual((data["en"]["message"], data["ru"]["message"]), ("messages", "сообщений"))
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked:
+            for i, key in enumerate(data["pages"]):
+                for lang in ("en", "ru"):
+                    got = wrapped._widget(["--year", "2026", "--page", key, "--lang", lang])
+                    source = Path(got["file"]).read_text(encoding="utf-8")
+                    self.assertIn(f"state page = {i}\n", source)
+                    self.assertIn("state russian = " + wrapped._loom(lang == "ru"), source)
+                    self.assertLessEqual(len(source.encode()), 65536)
+            asked.assert_not_called()
 
-        def keep(value):
-            seen.append(value)
-            return real(value)
-        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "_loom", keep), \
-                mock.patch.object(wrapped, "harness") as asked, contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(wrapped.widget(["--year", "2026", "--poster", "story"]), 0)
-        asked.assert_not_called()                                      # the extras come from the day's cache
-        data = next(v for v in seen if isinstance(v, dict) and "pages" in v)
-        labels = [[t["l"] for t in data[key]] for key in ("final", "story", "pairs")]
-        said = ["people you wrote to", "groups you wrote in", "bots you messaged", "posts in your channels"]
-        self.assertEqual(labels, [["messages sent", *said, "messages all time"],                # the card is small:
-                                  [*said, "messages all time", "messages per day"], ["people", "groups", "bots", "posts"]])
-        self.assertTrue(all(t["i"] and t["c"].startswith("#") for t in data["final"]))   # an SF Symbol and its colour
-        self.assertEqual((data["head"], data["pages"][-2:]), ("Alex’s", ["more", "final"]))
-        page = (self.dir / "widgets" / "tg-recap-story" / "widget.loom").read_text(encoding="utf-8")
-        self.assertIn('state poster = "story"', page)
+    def test_paper_blue_shares_only_the_public_result(self):
+        from unittest import mock
+        root = self.home()
+        (root / ".collect/extras-2026.json").unlink()
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked, \
+                mock.patch.object(wrapped, "_extra_data", return_value=self.EXTRAS) as extras:
+            summary = wrapped._paper_data(root, {"name": "Alex Doe"}, self.SUMMARY, 2026, None)
+            for poster in ("story", "card"):
+                data = wrapped._paper_data(root, {"name": "Alex Doe"}, self.SUMMARY, 2026, poster)
+                self.assertEqual(set(data), {"head", "messages", "year", "stats", "en", "ru"})
+                self.assertEqual([r["en"] for r in data["stats"]], ["People", "Groups", "Bots", "Channel posts"])
+                self.assertEqual([r["v"] for r in data["stats"]], ["12", "5", "3", "40"])
+                for key in ("head", "year", "messages", "stats"):
+                    self.assertEqual(data[key], summary[key])
+                got = wrapped._widget(["--poster", poster, "--year", "2026", "--lang", "ru"])
+                source = Path(got["file"]).read_text(encoding="utf-8")
+                self.assertIn("state data = " + wrapped._loom(data), source)
+                self.assertIn(f'state poster = "{poster}"', source)
+                self.assertIn("state russian = true", source)
+                for private in ("Mira", "Ship It Crew", "Weather Bot", "Alex Ships", "Doe", "phone.fill"):
+                    self.assertNotIn(private, source)
+            extras.assert_called_once()              # the live recap only, even without the cache
+            asked.assert_not_called()
+
+    def test_paper_blue_sparse_and_all_time(self):
+        from unittest import mock
+        root = self.home()
+        with mock.patch.object(wrapped, "_extra_data", return_value={}):
+            empty = wrapped._paper_data(root, {}, {}, None, None)
+            self.assertEqual((empty["head"], empty["year"], empty["messages"], empty["pages"]),
+                             ("", "", "0", ["sent", "final"]))
+            f = dict(self.SUMMARY, messages=1000, by_kind={"bot": {"messages": 800}, "person": {"messages": 200}},
+                     packs={"rows": [{"name": "Orbits", "uses": 10, "ever": 120}]})
+            data = wrapped._paper_data(root, {}, f, None, None)
+            self.assertEqual((data["largest"], data["percent"], data["uses"]), ("bot", 80, "120"))
+
+    def test_loom_source_bounds_and_inline_art(self):
+        import re
+        import xml.etree.ElementTree as ET
+        from unittest import mock
+        root = self.home()
+        title = '🏔"\\(page)\n' * 300
+        many = [{"title": title, "mine": 52}] * 20
+        f = dict(self.SUMMARY, top_people=many, top_groups=many, own_channels=many,
+                 top_bots=many, packs={"rows": [{"name": title, "uses": 1300000}]})
+        (root / "summary-fast-2026.json").write_text(json.dumps(f))
+        data = wrapped._paper_data(root, {}, f, 2026, None)
+        self.assertEqual([len(data[key]) for key in ("people", "groups", "channels")], [3, 5, 3])
+        self.assertLess(len(json.dumps(data, ensure_ascii=False).encode()), 16 * 1024 - 512)
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
+            source = Path(wrapped._widget(["--year", "2026", "--page", "people"])["file"]).read_text()
+        self.assertLessEqual(len(source.encode()), 65536)
+        self.assertIn(r'\"\\(page)', source)
+        images = re.findall(r'Svg\("""(.*?)"""\)', source, re.S)
+        self.assertGreaterEqual(len(images), 7)
+        for svg in images:
+            self.assertEqual(ET.fromstring(svg).tag, "svg")
+            self.assertNotIn("href=", svg)
 
 
 class Patience(unittest.TestCase):
