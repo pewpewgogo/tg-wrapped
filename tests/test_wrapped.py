@@ -1600,6 +1600,42 @@ class Recap(Base):
             extras.assert_called_once()              # the live recap only, even without the cache
             asked.assert_not_called()
 
+    def test_a_share_button_asks_for_its_command(self):
+        """A share button's tap comes back as the user's message with the command it stands for, in the language
+        the recap shows, 1 to 60 bytes; share writes that count's poster for preview_widget and says what then."""
+        import contextlib
+        import io
+        import re
+        from unittest import mock
+        self.home()
+        template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+        button = template[template.index("component ShareButton"):]
+        labels = re.search(r'let label = story \? recapText\("([^"]+)", "([^"]+)"\) : '
+                           r'recapText\("([^"]+)", "([^"]+)"\)', button).groups()
+        self.assertIn('+ ": tg-wrapped share " + (story ? "story " : "chat ") + span + (russian ? " ru" : " en")',
+                      button)
+        for label, kind, lang in ((labels[0], "story", "en"), (labels[1], "story", "ru"),
+                                  (labels[2], "chat", "en"), (labels[3], "chat", "ru")):
+            for year in ("2026", ""):
+                ask = (f"{label} {year}" if year else label) + f": tg-wrapped share {kind} {year or 'all'} {lang}"
+                self.assertLessEqual(len(ask.encode()), 60, ask)            # emit("ask") takes 1 to 60 bytes
+                command = ask.split(": ", 1)[1].split()
+                self.assertEqual(command[:2], ["tg-wrapped", "share"])
+                with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), \
+                        mock.patch.object(wrapped, "harness") as asked, contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(wrapped.share(command[2:]), 0)
+                asked.assert_not_called()                                    # a poster is drawn, not sent
+                got = json.loads(out.getvalue())
+                poster = "tg-recap-" + ("story" if kind == "story" else "card")
+                self.assertEqual((got["widget"], got["next"]), (poster, f'preview_widget {{"name": "{poster}"}}'))
+                self.assertEqual(got["then"], "post_story its png" if kind == "story" else
+                                 "ask which chat, then send_file its png there")
+                source = Path(got["file"]).read_text(encoding="utf-8")
+                self.assertIn(f"state russian = {'true' if lang == 'ru' else 'false'}", source)
+                self.assertIn(f'"year": "{year}"', source)                   # that count's: all time has no year
+        with self.assertRaises(SystemExit):
+            wrapped.share(["story"])
+
     def test_legacy_summary_including_saved_messages_cannot_be_shared(self):
         from unittest import mock
         root = self.home()

@@ -364,8 +364,9 @@ class PlugAndPlay(unittest.TestCase):
                     self.assertEqual((shown["shown"], shown.get("next"), sent[-1]["name"], len(sent)),
                                      (True, None, "tg-recap", 1 + (name == "fast")))   # one recap a count
                     self.assertIn('"head": "Alex', sent[-1]["loom"])
-                    story = re.search(r"`(tg-wrapped widget --poster story --lang LANG)`, with", guide)[1]
-                    still = run(story + year)                         # step 3: Stories, of that count
+                    story = re.search(r"`(tg-wrapped share story Y LANG)`", guide)[1]
+                    still = run(story.replace(" Y ", year.replace(" --year", "") + " " if year else " all "))
+                    self.assertEqual(still["then"], "post_story its png")   # step 3: Stories, of that count
                     self.assertEqual(still["widget"], "tg-recap-story")
                     data = lambda text: re.search(r"^state data = .*$", text, re.M)[0]
                     public = data(Path(still["file"]).read_text(encoding="utf-8"))

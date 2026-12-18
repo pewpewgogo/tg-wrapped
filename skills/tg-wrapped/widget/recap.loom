@@ -323,8 +323,10 @@ component Summary(w, rh, size, s) {
 component ShareButton(story, s) {
     let color = story ? "#FFFFFF" : actionBlue
     let label = story ? recapText("Post to Story", "В сторис") : recapText("Send to chat", "В чат")
-    let span = data.year == "" ? recapText("all-time", "за всё время") : data.year
-    let request = story ? recapText("Post my \(span) recap to Stories in English", "В сторис мои итоги \(span) RU") : recapText("Send my \(span) recap to a chat in English", "В чат мои итоги \(span) RU")
+    // The tap comes back as the user's message with the command it stands for, in the language shown
+    // (1 to 60 bytes): told only "To Story", the agent made up commands of its own.
+    let span = data.year == "" ? "all" : data.year
+    let request = (data.year == "" ? label : "\(label) \(data.year)") + ": tg-wrapped share " + (story ? "story " : "chat ") + span + (russian ? " ru" : " en")
     Button {
         ZStack {
             Rect().fill(story ? actionBlue : "#E1F0FF").frame(width: 151 * s, height: 41 * s).cornerRadius(21 * s)

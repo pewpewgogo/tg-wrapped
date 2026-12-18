@@ -93,10 +93,9 @@ know they prefer. Reply only where this guide says to.
    where it stopped.
 2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
    widget.loom. Reply with the `say`, as is, and nothing after it: not NO_REPLY.
-3. To share, use the requested LANG (RU means ru). Stories: `tg-wrapped widget --poster story --lang LANG`, with
-   `--year Y` for a year's count (its `run` is fast-Y), then preview_widget
-   {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then the same with
-   `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.
+3. To share: `tg-wrapped share story Y LANG` (a Story) or `tg-wrapped share chat Y LANG`, Y a year or
+   all. A share button's tap comes back with the command. Run it, its `next` (preview_widget
+   draws the poster), then its `then`: post_story the png, or ask which chat and send_file it.
 """
 
 RULES = """

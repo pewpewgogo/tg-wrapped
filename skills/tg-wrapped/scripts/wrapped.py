@@ -3714,6 +3714,24 @@ def widget(argv):
     return 0
 
 
+def share(argv):
+    """tg-wrapped share story|chat YEAR|all [ru|en]: what the recap's share buttons ask for, in the language the
+    recap showed. The poster of that count, written for preview_widget to draw (a Story's 9:16 or a chat's 16:9),
+    and what to do with its png (then). The tap carries the command: told only "To Story", the agent made up
+    commands of its own and an older tg-wrapped's."""
+    if len(argv) < 2 or argv[0] not in ("story", "chat") or \
+            not (argv[1] == "all" or re.fullmatch(r"(19|20)[0-9]{2}", argv[1])):
+        raise SystemExit("usage: tg-wrapped share story|chat YEAR|all [ru|en]")
+    story = argv[0] == "story"
+    lang = argv[2] if len(argv) > 2 and argv[2] in RECAP else _lang(Path("~/tg-wrapped").expanduser())
+    got = _widget(["--poster", "story" if story else "card", *([] if argv[1] == "all" else ["--year", argv[1]]),
+                   "--lang", lang])
+    got.pop("run")
+    got["then"] = "post_story its png" if story else "ask which chat, then send_file its png there"
+    print(json.dumps(got, ensure_ascii=False))
+    return 0
+
+
 def _note(root, run, got):
     """What the recap's send said, kept in its count's log (status reads it from there)."""
     log = root / f"run-{run}.log"
@@ -4246,7 +4264,7 @@ def main(argv=None):
     import time
     _BEGUN = time.time()
     names = {"collect": "collect", "summary": "summary", "start": "start", "card": "fast_card", "widget": "widget",
-             "_fast": "_fast_run", "_loop": "_loop", "status": "status", "recap": "recap"}
+             "_fast": "_fast_run", "_loop": "_loop", "status": "status", "recap": "recap", "share": "share"}
     commands = {k: globals()[f] for k, f in names.items() if f in globals()}   # the plugin's copy has fewer
     if argv[:1] and argv[0] in commands:
         if argv[0] != "_loop":                           # the run's own steps: start already did this
