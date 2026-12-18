@@ -10,6 +10,7 @@ state page = 0
 state box = ["width": 360, "height": 480]
 state dir = 1
 state came = 0
+state hide = false
 state reduce = false from motion.reduced()
 let ink = "#101821"
 let muted = "#596675"
@@ -38,10 +39,15 @@ func pageOf(i) = recapText("Page \(i + 1) of \(count(data.pages))", "Стран�
 
 // A page leaves by the side it was drawn with last, so the side is set first and the page turns a
 // moment later. The side the new page came from changes with the page, so no part on screen restarts.
+// A photo is a sprite, which a page's exit doesn't carry: it vanished at once while the rest still faded.
+// So a page with photos fades them out first and turns when they are gone.
+func photos() = (facePx("me") > 0 && (current() == "sent" || current() == "final")) || (facePx("p0") + facePx("p1") + facePx("p2") > 0 && current() == "people")
 func show(to) {
     if to != page && to >= 0 && to < count(data.pages) {
         dir = to > page ? 1 : -1
-        after(0.02) { withAnimation(0.42) { came = dir; page = to } }
+        let fade = photos()
+        if fade { withAnimation(0.1) { hide = true } }
+        after(fade ? 0.1 : 0.02) { withAnimation(0.42) { came = dir; page = to; hide = false } }
     }
 }
 
@@ -148,7 +154,7 @@ component Face(sheet, size) {
                 Sprite("p2", clip: "still", scale: 0.5)
             }
         }.frame(width: half, height: half).anchor(x: 0.5, y: 0.5).scale(size / half)
-    }.frame(width: size, height: size).cornerRadius(size / 2).clip()
+    }.frame(width: size, height: size).cornerRadius(size / 2).clip().opacity(hide ? 0 : 1)
 }
 // </faces>
 

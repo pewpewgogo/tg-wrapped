@@ -1681,8 +1681,17 @@ class Recap(Base):
         self.assertIn('reduce ? "fade', turn)
         show = template[template.index("func show(to)"):template.index("func turn()")]
         # The side is set before the turn; the side the new page came from changes with the page.
-        self.assertLess(show.index("dir = "), show.index("after(0.02) { withAnimation(0.42) { came = dir; page = to } }"))
+        turned = "after(fade ? 0.1 : 0.02) { withAnimation(0.42) { came = dir; page = to; hide = false } }"
+        self.assertLess(show.index("dir = "), show.index(turned))
         self.assertIn("state came = 0", template)                  # the first page drawn stands still
+        # A page's exit doesn't carry a sprite (a photo vanished at once, filmed in Telegram), so photos fade out
+        # before their page turns.
+        self.assertLess(show.index("if fade { withAnimation(0.1) { hide = true } }"), show.index(turned))
+        face = template[template.index("component Face("):template.index("// </faces>")]
+        self.assertIn(".clip().opacity(hide ? 0 : 1)", face)
+        photos = re.search(r"^func photos\(\) = (.+)$", template, re.M).group(1)
+        for kind in ('"sent"', '"final"', '"people"'):
+            self.assertIn(kind, photos)
         enter = template[template.index("component Enter("):template.index("component Messages(")]
         self.assertIn("let still = came == 0 || reduce", enter)
         self.assertIn("still ? [1, 1, 1] : [0, 0, 1]", enter)
