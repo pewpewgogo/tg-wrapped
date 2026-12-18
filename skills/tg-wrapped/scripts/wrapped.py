@@ -3575,8 +3575,19 @@ def widget(argv):
         say.append(f'{t["posted"]} {num(posts)} {data["t"]["postsIn"]}.')
     elif uses:
         say.append(f'{t["packsTop"]} {num(uses)} {data["t"]["usesIn"]}.')
-    print(json.dumps({"widget": name, "file": str(out),
-                      "next": f'{"preview_widget" if a.poster else "send_widget"} {{"name": "{name}"}}',
+    # The recap goes into the chat from here, through the bridge the agent's own send_widget takes. An agent
+    # that sent it read send_widget's answer, "Reply with exactly NO_REPLY", and after its own lines in the
+    # turn Dictator showed NO_REPLY under the recap as text. When Dictator can't send it (it can't tell which
+    # chat, with two at work at once), the agent is told to: next.
+    shown = False
+    if not (a.poster or a.page):
+        try:
+            shown = bool((harness("send_widget", {"name": name, "loom": source}, service="widgets",
+                                  timeout=120) or {}).get("shown"))
+        except Exception:
+            shown = False
+    after = {} if shown else {"next": f'{"preview_widget" if a.poster else "send_widget"} {{"name": "{name}"}}'}
+    print(json.dumps({"widget": name, "file": str(out), **({} if a.poster or a.page else {"shown": shown}), **after,
                       **({} if a.poster or a.page else {"say": " ".join(say)})}, ensure_ascii=False))
     return 0
 

@@ -85,10 +85,10 @@ know they prefer. Talk to the user in it, only where this guide says to: don't n
    it asks for the user's bots (one card) and asks @Stickers for their sticker sets' numbers by
    message: Dictator shows a card for each, the user allows them or not. On an `error`, or
    `incomplete` above 0, say so and run the same start again: it goes on from where it stopped.
-2. Once `finished`, run the `next` it prints: `tg-wrapped widget` for that count. Then send_widget
-   {"name": "tg-recap"}. Don't edit its widget.loom. Then reply with the `say` the widget printed,
-   as is, and nothing after it: not NO_REPLY, though send_widget asks for it. After your lines in
-   this turn, Dictator shows NO_REPLY as text.
+2. Once `finished`, run the `next` it prints: `tg-wrapped widget` for that count. It puts the
+   recap in this chat itself; if it can't, it prints a `next`, send_widget {"name": "tg-recap"}:
+   run that. Don't edit its widget.loom. Then reply with the `say` it printed, as is, and nothing
+   after it: not NO_REPLY. After your lines in this turn, Dictator shows NO_REPLY as text.
 3. Its last page asks to share it. Stories: the same widget command with `--poster story`, then
    preview_widget {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then
    `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.

@@ -1084,12 +1084,37 @@ class Recap(Base):
             with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked, \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(wrapped.widget(argv), 0)
-            asked.assert_not_called()                                   # the language comes from start's file
+            self.assertEqual([c.args[0] for c in asked.call_args_list], ["send_widget"])   # the language: start's file
             said[argv[-1]] = json.loads(out.getvalue().splitlines()[-1])["say"]
         self.assertEqual(said["2026"], "Вы отправили 900 сообщений за 2026 год. Вы написали 12 людям. "
                                        "Вы опубликовали 40 постов в своих каналах.")
         self.assertEqual(said["en"], "You sent 900 messages in 2026. You wrote to 12 people. "
                                      "You posted 40 posts in your channels.")
+
+    def test_the_recap_goes_into_the_chat_by_itself(self):
+        """The widget command puts the recap in the chat itself: an agent that sent it read send_widget's
+        "Reply with exactly NO_REPLY", and after its own lines Dictator showed NO_REPLY under the recap. When
+        Dictator can't send it (two chats at work at once), the agent is told to."""
+        import contextlib
+        import io
+        from unittest import mock
+        self.home()
+        for effect, shown in (({"return_value": {"shown": True, "message": "Reply with exactly NO_REPLY"}}, True),
+                              ({"side_effect": RuntimeError("which chat?")}, False)):
+            with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness", **effect) \
+                    as asked, contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(wrapped.widget(["--year", "2026"]), 0)
+            got = json.loads(out.getvalue().splitlines()[-1])
+            (tool, arguments), extra = asked.call_args.args, asked.call_args.kwargs
+            self.assertEqual((tool, arguments["name"], extra["service"]), ("send_widget", "tg-recap", "widgets"))
+            self.assertIn("state data = [", arguments["loom"])           # the source itself, as the bridge sends it
+            self.assertEqual((got["shown"], got.get("next")), (shown, None if shown else 'send_widget {"name": "tg-recap"}'))
+            self.assertNotIn("NO_REPLY", out.getvalue())
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wrapped.widget(["--year", "2026", "--poster", "story"]), 0)
+        asked.assert_not_called()                                        # a poster is drawn for its png, not sent
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["next"], 'preview_widget {"name": "tg-recap-story"}')
 
     def test_telegram_s_language_is_the_recap_s(self):
         from unittest import mock

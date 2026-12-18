@@ -338,6 +338,9 @@ class PlugAndPlay(unittest.TestCase):
                     self.assertIn('"head": "Alex', page)
                     self.assertRegex(page, '"recap": "Итоги Telegram')             # LANG=ru
                     self.assertTrue(shown["say"].startswith("Вы отправили"), shown)  # the reply under the bubble
+                    sent = [b for t, b in fake.calls if t == "send_widget"]           # in the chat, sent by the command
+                    self.assertEqual((shown["shown"], shown.get("next"), sent[-1]["name"]), (True, None, "tg-recap"))
+                    self.assertIn('"head": "Alex', sent[-1]["loom"])
                     if not card:
                         continue
                     drawn = run(card.group(1).replace(" --year Y", year))

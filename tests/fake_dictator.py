@@ -113,6 +113,10 @@ class Fake:
         v = self.variant
         if name == "my_profile": return {"id": 42, "username": "secret_handle", "first_name": "Alex"}
         if name == "app_language": return {"language": "ru", "title": "Russian", "available": [{"code": "en"}, {"code": "ru"}]}
+        if name == "send_widget":                        # Dictator's widgets service, as its guest bridge calls it
+            if not str(a.get("loom") or "").strip(): raise KeyError("pass name for the source, e.g. calculator")
+            return {"shown": True, "message": "The widget is in the user's chat now. Reply with exactly NO_REPLY "
+                                              "unless something needs their attention."}
         if name == "list_chats":
             if a.get("archived") or a.get("folder"): return {"chats": []}
             rows = [dict(c, last_message={"from_me": False, "date": self.history[c["id"]][-1]["date"].isoformat()})
