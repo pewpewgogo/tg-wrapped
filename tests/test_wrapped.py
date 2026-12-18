@@ -1656,6 +1656,14 @@ class Recap(Base):
         for args in sprites:
             self.assertRegex(args, r'^"p?\w+", clip: "still", scale: 0\.5$')
         self.assertIn(".anchor(x: 0.5, y: 0.5).scale(size / half)", template)
+        # A widget with sprites is a game to Telegram, sent only with keys that do what its buttons do: "this
+        # game has no keyboard controls: add on key(code, down) { … } that maps the arrows, WASD and space".
+        keys = re.search(r"^on key\(code\) \{\n(.*?)^\}", template, flags=re.M | re.S)
+        self.assertIsNotNone(keys)
+        for name in ("right", "left", "up", "down", "space", "w", "a", "s", "d"):
+            self.assertIn(f'k == "{name}"', keys.group(1))
+        self.assertIn('show(current() == "final" ? 0 : page + 1)', keys.group(1))
+        self.assertIn("show(page - 1)", keys.group(1))
 
     def test_pages_turn_by_their_own_transition(self):
         """In a chat bubble Telegram plays a page's own enter and exit, but swaps a container's content at once.

@@ -45,6 +45,19 @@ func show(to) {
     }
 }
 
+// The photos are sprites, so Telegram takes the recap for a game and sends it only with keys that do what its
+// buttons do: the arrows, WASD and space. Forward turns the page, and on the last one replays; back turns
+// back. A letter comes as the character typed, so WASD is read in the Russian layout too. One parameter:
+// the handler runs on key down only, and the second one is a list of modifiers outside a game.
+on key(code) {
+    let k = lower(code)
+    if k == "right" || k == "down" || k == "space" || k == "d" || k == "s" || k == "в" || k == "ы" {
+        show(current() == "final" ? 0 : page + 1)
+    } else if k == "left" || k == "up" || k == "a" || k == "w" || k == "ф" || k == "ц" {
+        show(page - 1)
+    }
+}
+
 // In a chat bubble Telegram plays a page's own enter and exit, not a container's content transition
 // (the page swapped at once). The old page drifts away blurring out; the new one comes in part by part
 // (Enter). Under Reduce motion the pages cross-fade.
