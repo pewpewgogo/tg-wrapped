@@ -1,6 +1,11 @@
 # tg-wrapped
 
-Your Telegram year in cards, drawn the way Telegram talks: the message count is a message,
+Your Telegram year, counted on your own machine. In [Dictator](https://github.com/TelegramMessenger/Dictator)'s
+AI Assistant chat it is a live recap you flip like Telegram's own slideshows.
+
+![The recap in the AI Assistant chat, with made-up data](docs/recap.png)
+
+It also draws your year in cards, the way Telegram talks: the message count is a message,
 the year is a voice note, your top sticker is a sticker, your top chats are a poll.
 
 ![Day and Night themes](docs/preview.png)
@@ -17,7 +22,7 @@ plane. `--style chat|stickers|wire|plane` fixes one; in Dictator, say `/wrapped 
 ![The four looks](docs/looks.png)
 
 It runs on your own machine and writes 1080x1920 PNGs you can post as Stories or drop in a chat.
-Nothing is uploaded. The cards above are made-up data.
+Nothing is uploaded. The pictures above are made-up data.
 
 ## Get yours
 
@@ -28,16 +33,19 @@ there is nothing to export. Send your AI Assistant one message:
 Install this plugin: https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md
 ```
 
-Then send `/wrapped`. The agent counts in the background and sends the card when it is ready:
+Then send `/wrapped`. The agent counts in the background, in 2 to 15 minutes, and sends a live
+recap into the chat: your year as a slideshow you flip like Telegram's own, with your messages,
+your top people, groups and channels, stickers, bots, gifts, Stars, calls and stories. Telegram
+counts every chat on its side. The last page makes a poster for your Stories or for a chat,
+drawn by Dictator itself. `/wrapped`, `/wrapped all time`, `/wrapped 2025`
 
-- **Main card**: your messages this year or over all time, your top people and groups, and the
-  posts in your own channels. Telegram counts every chat on its side, in 5 to 30 minutes.
-  `/wrapped`, `/wrapped all time`
+- **Cards**: the PNG cards above, in one of the four looks. `/wrapped card`, `/wrapped night wire`
 - **Full**: every card, with hours, words, streaks, calls and gifts. It reads your messages, so
   it takes hours; you can leave it running. `/wrapped full`, `/wrapped 2024 full`
 
 A slow network or a busy Telegram is waited out. If a count stops anyway, ask again: it goes on
-from where it stopped.
+from where it stopped. A count is kept for 12 hours: asked again within them, the recap comes at
+once; after that, it is counted anew.
 
 Everything is counted with Dictator's own Telegram tools, inside its VM, on your Mac. Reading
 messages has to be set to Allow in Dictator, or it will ask for every chat.
@@ -122,9 +130,11 @@ commit and checks its SHA-256. That script installs `wrapped.py`, the fonts (eac
 against a pinned SHA-256) and a `tg-wrapped` command inside the agent's VM. Nothing is installed
 on the Mac, and the plugin adds `/wrapped` to the AI Assistant chat.
 
-- Without an export the agent runs `tg-wrapped start` in the background, which calls Dictator's
-  Telegram tools from code inside the VM. For the main card Telegram counts your messages in each
-  chat on its side, and only this year's part of private chats is read. The full set reads every
+- Without an export the agent runs `tg-wrapped start`, which counts this year, the year you name
+  or all time in the background by calling Dictator's Telegram tools from code inside the VM, and
+  waits for it in the chat. The recap is in the language you write in, else in Telegram's. For
+  the recap Telegram counts your messages in each chat on its side, and only this year's part of
+  private chats is read. The full set reads every
   chat of the year for voice time, stickers, reactions, reply time and the clock, then calls,
   channels, your own posts, stories and gifts. A run that stops continues where it stopped, and
   each Telegram account keeps its own files. Messages go from Telegram to a file in the VM and
@@ -133,8 +143,8 @@ on the Mac, and the plugin adds `/wrapped` to the AI Assistant chat.
   [`references/collect.md`](skills/tg-wrapped/references/collect.md). If you attach a
   `result.json` instead (zip it if it is over 40 MB), it uses that.
 - The VM needs internet for the install.
-- The first card needs Chromium in the VM. If it is missing, the agent installs it and the VM
-  restarts once; send `/wrapped night` again after that.
+- The recap and its posters need nothing more: Dictator draws them. The PNG cards need Chromium
+  in the VM; the first card installs it and the VM restarts once, so send `/wrapped card` again.
 - By hand instead: save the file into `~/Library/Application Support/AgentHarness/plugins/` and
   send `/install tg-wrapped`.
 - For a VM that cannot reach GitHub, build a self-contained plugin and install it by hand:

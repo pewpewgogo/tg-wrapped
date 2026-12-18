@@ -60,83 +60,73 @@ FRONT = """\
 ---
 id: tg-wrapped
 name: Telegram Wrapped
-summary: Your Telegram year, or all of it, on a card in minutes. Runs in the VM, uploads nothing.
+summary: Your Telegram year, or all of it, as a live recap in the chat, with posters for Stories. Runs in the VM, uploads nothing.
 commands:
-  wrapped: Make my Telegram Wrapped card. Read ~/.harness/plugins/tg-wrapped/GUIDE.md first and follow it. {args}
+  wrapped: Make my Telegram Recap. Read ~/.harness/plugins/tg-wrapped/GUIDE.md first and follow it. {args}
 ---
 """
 
-GUIDE = """\
-# Telegram Wrapped
+# What every build does first: count in Dictator, show the recap widget, make its posters. Dictator
+# draws the widget and the posters itself (send_widget, preview_widget), so no browser is needed.
+RECAP = """\
+# Telegram Recap
 
-`tg-wrapped` draws the user's Telegram as 1080x1920 cards. LANG is ru if the user writes
-Russian, else en. Y is this year unless they name one.
+`tg-wrapped` counts the user's Telegram messages in the VM and shows them as a live recap widget.
+LANG is ru or en: the language of the words the user adds to /wrapped or writes, or the one you
+know they prefer; pick it without a word. Talk to the user in it only where this guide says to.
 
-## Make the card
-
-1. Collect in the background (the terminal stops commands after a minute):
-   `tg-wrapped start --fast --year Y`; for all time ("за всё время") leave out `--year`.
-   It takes 5 to 30 minutes.
-   Run `tg-wrapped status` when the user asks or once a minute; say one short line. If Dictator
-   asks whether to keep the programs running, ask the user to press Allow. Reading messages
-   must be set to Allow. Wait until it prints `finished`. If it shows an `error`, or `incomplete`
-   above 0, say so and run the same start again: it goes on from where it stopped.
-2. Draw: `tg-wrapped card --year Y --lang LANG --theme night --png` (all time: no `--year`).
-   Ask day or night first. `--style chat|stickers|wire|plane` if named; `--private` hides
-   names, only when asked. It prints `png`.
-3. If `png` is null, call mcp__harness__install_packages with apt ["chromium",
-   "fonts-noto-color-emoji"], say the VM restarts, then run step 2 again. Never pip or npm.
-4. Send the png with send_file, as drawn, with two or three facts from
-   ~/tg-wrapped/summary-fast-Y.json (summary-fast.json for all time).
-5. Then the live recap: `tg-wrapped widget --year Y --lang LANG`, then send_widget
-   {"name": "tg-recap"}. Don't edit its widget.loom.
-6. Its last page asks to share it. Stories: the same command with `--poster story`, then
-   preview_widget {"name": "tg-recap-story"} and post_story its png. A chat: ask which,
+1. Count: `tg-wrapped start --lang LANG` counts this year; add `--year Y` for a year Y they name,
+   or `--all` for all time ("за всё время"). If you can't tell LANG, leave `--lang` out: Telegram's
+   own is used. Run it as a plain command, not in the background: it waits up to 2.5 minutes (a
+   background job wakes nobody when it ends). Then run the `next` it prints, as written (a command,
+   or a tool and its arguments), and the `next` that one prints, until one prints none, in this
+   same turn; nothing else. Each also takes up to 2.5 minutes. While it counts (`running`, next
+   `tg-wrapped status --wait`), say one short line: the first count takes 2 to 15 minutes, several
+   of them in a row. If Dictator asks to keep the program running or to read messages, ask the user
+   to press Allow. On the way it asks for the user's bots (one card) and asks @Stickers for their
+   sticker sets' numbers by message: Dictator shows a card for each, the user allows them or not.
+   On an `error`, or `incomplete` above 0, say so and run the same start again: it goes on from
+   where it stopped.
+2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
+   widget.loom. Reply with the `say`, as is, and nothing after it: not NO_REPLY.
+3. Its last page asks to share it. Stories: `tg-wrapped widget --poster story --lang LANG`, with
+   `--year Y` for a year's count (its `run` is fast-Y), then preview_widget
+   {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then the same with
    `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.
+"""
 
-Full mode, only when the user asks for it (hours, words, streaks, calls, gifts; hours to run):
-`tg-wrapped start --year Y --lang LANG`, then `tg-wrapped ~/tg-wrapped/messages-Y.jsonl --year Y
---lang LANG --png --out ~/tg-wrapped/wrapped-Y.html`, and send every png in `cards`. With an
-attached Telegram Desktop `result.json` or .zip, save it with open_attachment and draw from it.
-If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/references/collect.md.
-
+RULES = """
 ## Rules
 
-- The cards are the user's own: keep real chat names. Never edit the html or draw your own card;
-  say what is missing in your message. Do not ask for an export or write your own collector.
+- What it draws is the user's own: keep real chat names. Never edit it or draw your own; say
+  what is missing in your message. Do not ask for an export or write your own collector.
 """
+
+# A release installs the whole script. It leads with the same recap; the PNG cards (Chromium in the
+# VM), the full mode (hours of reading) and an export are there when the user asks for them.
+GUIDE = RECAP.replace("`tg-wrapped start --lang LANG`", "`tg-wrapped start --fast --lang LANG`") + """
+## Only when the user asks
+
+- The PNG card, when they ask for a card or name day, night or a look (chat, stickers, wire,
+  plane): after step 1, `tg-wrapped card --year Y --lang LANG --theme night --png` (Y and LANG
+  as counted; all time: no `--year`; ask day or night unless named; `--style NAME` for
+  a look; `--private` hides names, only when asked). If it prints `png` null, call
+  mcp__harness__install_packages with apt ["chromium", "fonts-noto-color-emoji"], say the VM
+  restarts, then run it again. Never pip or npm. Send the png with send_file, as drawn.
+- Full mode (hours, words, streaks; it reads every message, so it takes hours):
+  `tg-wrapped start --year Y --lang LANG` goes on in the background: say so, don't wait. Once
+  `tg-wrapped status` shows it `finished`, `tg-wrapped ~/tg-wrapped/messages-Y.jsonl --year Y
+  --lang LANG --png --out ~/tg-wrapped/wrapped-Y.html`, and send every png in `cards`.
+- An attached Telegram Desktop `result.json` or .zip: save it with open_attachment, draw from it.
+
+If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/references/collect.md.
+""" + RULES
 
 # The embedded plugin counts in Dictator only (fast mode): it shows the recap widget and its posters.
 # The cards from an export, the full mode that reads every message and the HTML cards with their
 # fonts and Chrome stay in the repository's script; the build cuts them, 37 KB of the 64 the file
 # may weigh, to make room for what the fast mode shows.
-GUIDE_FAST = """\
-# Telegram Recap
-
-`tg-wrapped` counts the user's Telegram messages in the VM and shows them as a live recap widget.
-LANG is ru if the user writes Russian, else en. Y is this year unless they name one.
-
-1. Count in the background (the terminal stops commands after a minute):
-   `tg-wrapped start --year Y`; for all time ("за всё время") leave out `--year`. It takes
-   2 to 15 minutes. Run `tg-wrapped status` when the user asks or once a minute; say one short
-   line. If Dictator asks whether to keep the program running, ask the user to press Allow;
-   reading messages must be allowed. Near the end it asks for the list of the user's bots (one
-   card: it counts the bots made in @BotFather's mini app) and asks @Stickers for the numbers of
-   the user's own sticker sets, by message: Dictator shows a card for each, the user allows them
-   or not. Wait for `finished`. On an `error`, or `incomplete` above 0, say so and run the same
-   start again: it goes on from where it stopped.
-2. `tg-wrapped widget --year Y --lang LANG` (all time: no `--year`), then send_widget
-   {"name": "tg-recap"}. Don't edit its widget.loom. Add two or three facts from
-   ~/tg-wrapped/summary-fast-Y.json (summary-fast.json for all time).
-3. Its last page asks to share it. Stories: the same widget command with `--poster story`, then
-   preview_widget {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then
-   `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.
-
-## Rules
-
-- The recap is the user's own: keep real chat names. Never edit the widget or draw your own;
-  say what is missing in your message. Do not ask for an export or write your own collector.
-"""
+GUIDE_FAST = RECAP + RULES
 
 # What the embedded build leaves out of wrapped.py: top-level names and Collector's methods.
 FAST_ONLY_CUT = (
@@ -144,7 +134,7 @@ FAST_ONLY_CUT = (
     "_text _when _export_message _row_extra _row_message _export_chats _guess_me _unzip read export_cards "
     # the full year's statistics and the cards' words
     "EMOJI WORD CYR LAT STOP _top Year persona count summary TEXT "
-    "Words.__call__ Words.span Words.persona "
+    "Words.__call__ Words.persona "
     # the HTML cards and their picture through Chrome
     "COLORS ICON _DOODLES _doodle _fonts CSS _hours_ring render STYLES STYLE_CSS pick_style CARDS GIFT_EMOJI "
     "cards_for _fit _shell render_card compact clock _browsers to_png _find _first fast_card "

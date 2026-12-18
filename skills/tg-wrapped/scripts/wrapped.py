@@ -752,7 +752,7 @@ PLURAL = {
            "postw": ("post in your channels", "posts in your channels"),
            "chatw": ("chat you wrote in", "chats you wrote in"), "madebot": ("bot you made", "bots you made"),
            "app": ("mini app", "mini apps"), "set": ("sticker set", "sticker sets"), "time": ("time", "times"),
-           "spentstar": ("Star spent", "Stars spent")},
+           "spentstar": ("Star spent", "Stars spent"), "view": ("view", "views")},
     "ru": {"day": ("день", "дня", "дней"), "chat_in": ("чате", "чатах", "чатах"), "chat": ("чат", "чата", "чатов"),
            "voice": ("голосовое", "голосовых", "голосовых"), "sticker": ("стикер", "стикера", "стикеров"),
            "message": ("сообщение", "сообщения", "сообщений"), "call": ("звонок", "звонка", "звонков"),
@@ -775,7 +775,8 @@ PLURAL = {
            "madebot": ("бот создан", "бота создано", "ботов создано"),
            "app": ("мини-приложение", "мини-приложения", "мини-приложений"),
            "set": ("набор стикеров", "набора стикеров", "наборов стикеров"), "time": ("раз", "раза", "раз"),
-           "spentstar": ("звезда потрачена", "звезды потрачено", "звёзд потрачено")},
+           "spentstar": ("звезда потрачена", "звезды потрачено", "звёзд потрачено"),
+           "view": ("просмотр", "просмотра", "просмотров")},
 }
 
 TEXT = {
@@ -1973,14 +1974,17 @@ def harness(tool, arguments=None, service="telegram", timeout=180):
     return payload.get("result")
 
 
-def _keep(path, value=None, indent=None, text=None):
+def _keep(path, value=None, indent=None, text=None, at=None):
     """Write a file whole or not at all (JSON of value, or text). A full disk stops the run with a plain
-    message; what was saved stays."""
+    message; what was saved stays. at: the time the file is dated, when its contents are older than the save
+    (_load goes by the date)."""
     path = Path(path)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")   # two runs never write one tmp
     try:
         tmp.write_text(json.dumps(value, ensure_ascii=False, indent=indent) if text is None else text, encoding="utf-8")
         os.replace(tmp, path)
+        if at is not None:
+            os.utime(path, (at, at))
     except OSError as error:
         tmp.unlink(missing_ok=True)
         raise SystemExit(f"tg-wrapped: could not save {path.name} ({error.strerror or error}). If the VM's disk is "
@@ -2848,7 +2852,7 @@ def collect(argv):
     ap.add_argument("--since", help="start on this day (YYYY-MM-DD) instead of January 1: a short test run")
     a = ap.parse_args(argv)
     today = dt.date.today()
-    year = a.year or (today.year - 1 if today.month == 1 else today.year)
+    year = a.year or _recap_year()
     out = Path(a.out or f"~/tg-wrapped/messages-{year}.jsonl").expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
     run_name = str(year) + (f"-{a.since}" if a.since else "")
@@ -2895,6 +2899,9 @@ def fast(argv):
     chats = c.chats(me)
     store = root / ".collect" / "fast.json"
     done = _load(store)
+    # Saved with the counts' own date, not the save's: a run that only took them up would make them look
+    # new, and runs less than 12 hours apart would keep a count from days ago.
+    at = store.stat().st_mtime if done else time.time()
     order = sorted(chats, key=lambda ch: ch.get("last") or "", reverse=True)   # recent chats first, channels last
     order.sort(key=lambda ch: ch["kind"] == "channel")
     began, calls0, asked = time.time(), c.calls_made, 0
@@ -2940,16 +2947,16 @@ def fast(argv):
                 done[str(chat["id"])] = got
                 asked += 1
                 if asked % 50 == 0:
-                    _keep(store, done)
+                    _keep(store, done, at=at)
                     _same_account(me_ref)
                     report()
             pending = missed
             if not missed or attempt == 3:
                 break
-            _keep(store, done)
+            _keep(store, done, at=at)
             _pause(30 * (attempt + 1))
     finally:                                             # stopped for any reason: what was counted stays
-        _keep(store, done)
+        _keep(store, done, at=at)
 
     def top(kind, n=10, by="mine"):
         rows = [r for r in done.values() if r["kind"] in kind and (r.get(by) or 0) > 0]
@@ -2978,7 +2985,11 @@ def fast(argv):
         if key == "made" and kept and "owned" not in kept:         # kept before the owned bots were asked
             kept = None
         extra[key[:5]] = kept or get()
-        if key == "made" or extra[key[:5]]["rows"] or not extra[key[:5]]["sets"]:   # unanswered: ask next time
+        # A new answer only: saving a kept one again would date it today and never ask again. Unanswered
+        # sticker stats are not kept: asked next time. A message the user refused is, for the day: Dictator
+        # asks for each one every time, and a user who said no got the same two cards on every recap.
+        if not kept and (key == "made" or extra[key[:5]]["rows"] or not extra[key[:5]]["sets"]
+                         or extra[key[:5]].get("refused")):
             _keep(path, extra[key[:5]])
     out.update(extra)
     _keep(root / "summary-fast.json", out, 1)
@@ -2998,6 +3009,7 @@ def fast_year(year, done, me, me_ref, root, extra=None):
     c = Collector(year, root / f"fast-{year}.jsonl", minutes=600, cache=f"fast-{year}")
     store = root / ".collect" / f"fast-{year}.json"
     got = _load(store)
+    at = store.stat().st_mtime if got else time.time()       # the counts' own date, as in fast
     began, calls0 = time.time(), c.calls_made
     todo = [k for k, r in done.items() if r.get("mine")
             and (r.get("last") or "9999") >= c.since and (k not in got or "cursor" in got[k])]
@@ -3031,17 +3043,17 @@ def fast_year(year, done, me, me_ref, root, extra=None):
                 if row is not None:
                     got[key] = dict(row, title=done[key]["title"], kind=done[key]["kind"])
                 if n % 20 == 0:
-                    _keep(store, got)
+                    _keep(store, got, at=at)
                     _same_account(me_ref)
                     print(json.dumps({"done": False, "current": {"run": f"fast-{year}", "left": {"chats": len(todo) - n}},
                                       "calls": c.calls_made - calls0, "seconds": int(time.time() - began)}), flush=True)
             todo = missed
             if not missed or attempt == 3:
                 break
-            _keep(store, got)
+            _keep(store, got, at=at)
             _pause(30 * (attempt + 1))
     finally:
-        _keep(store, got)
+        _keep(store, got, at=at)
 
     # The views of the year's posts in the user's own channels: Telegram's stats keep three months only.
     seen = root / ".collect" / f"views-{year}.json"
@@ -3110,6 +3122,7 @@ RECAP = {
            "spentOn": {"gift": "on gifts", "reaction": "on reactions", "subscription": "on subscriptions",
                        "message": "on messages", "payment": "on purchases"}, "strangers": "people outside contacts you wrote to",
            "packsTop": "Your stickers and emoji were used", "new": "{n} new in {year}",
+           "page": "Page", "of": "of", "prev": "Previous", "next": "Next", "h": "h", "min": "min", "s": "s",
            "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]},
     "ru": {"recap": "Итоги Telegram", "recap_ever": "Итоги Telegram за всё время", "ever": "Всё время", "your": "Мои",
            "open": "Открыть", "sent": "Вы отправили", "in": "за {year} год", "in_ever": "за всё время",
@@ -3124,6 +3137,7 @@ RECAP = {
                        "message": "на сообщения", "payment": "на покупки"},
            "strangers": "не из контактов, кому вы писали", "packsTop": "Ваши стикеры и эмодзи отправили",
            "new": "{n} новых за {year}", "sep": "\u202f",
+           "page": "Страница", "of": "из", "prev": "Предыдущая", "next": "Следующая", "h": "ч", "min": "мин", "s": "с",
            "months": ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]},
 }
 
@@ -3292,6 +3306,7 @@ def _ask_stickers(c, texts, wanted):
         top = newer(0)[1]
         if c.call("send_message", chat="@Stickers", text=text) is None:    # not allowed: no more asking
             print(json.dumps({"stickers": "not sent", "why": c.shapes.get("send_message error")}), flush=True)
+            c.stickers_refused = True
             return None
         reply = None
         for _ in range(20):
@@ -3310,7 +3325,8 @@ def _ask_stickers(c, texts, wanted):
 
 def _packs(c, year):
     """The user's own sticker and emoji sets: how many, and for @Stickers' top five (/packtop) the uses and
-    installs in the year and ever. @Stickers answers messages only: 1 + 3 per set, each allowed by the user."""
+    installs in the year and ever. @Stickers answers messages only: 1 + 3 per set, each allowed by the user;
+    refused says the user did not allow one."""
     sets = _records(c.call("my_sticker_sets", action="list"), "sets", "items")
     out = {"sets": len(sets), "rows": []}
     by = {str(_get(x, "title") or "").strip(): x for x in sets}
@@ -3328,6 +3344,8 @@ def _packs(c, year):
             out["rows"].append({"name": title.strip(), "kind": _get(x, "kind") or "stickers",
                                 "uses": num(part, "Usage"), "installs": num(part, "Installed"),
                                 "ever": num(total, "Total usage"), "ever_installs": num(total, "Total installed")})
+    if getattr(c, "stickers_refused", False):
+        out["refused"] = True
     return out
 
 
@@ -3357,9 +3375,10 @@ def _spent(ask, year):
 
 
 def _more(root, me, f, year, w, t):
-    """The tiles of the recap's "And also" page: the own channels' views this year, the Stars spent and on
-    balance, profile gifts, the favourite bot, the contacts. One call each (the Stars spent: a page per 100),
-    kept a day in .collect; what a tool does not answer is left out."""
+    """The tiles of the recap's "And also" page: the own channels' views this year, the stories posted, the
+    bots made, profile gifts, the Stars spent, the calls, the Stars on balance, the favourite bot, the sticker
+    sets, the contacts, in that order, six at most. One call each (the Stars spent: a page per 100), kept a
+    day in .collect; what a tool does not answer is left out."""
     path = root / ".collect" / f"extras-{year or 'all'}.json"
     raw = _load(path, hours=24)
 
@@ -3376,15 +3395,30 @@ def _more(root, me, f, year, w, t):
         raw = {"stars": ask("stars_balance"), "gifts": ask("profile_gifts", limit=50), "spent": _spent(ask, year),
                "views": [ask("audience_stats", chat=int(k) if k.lstrip("-").isdigit() else k, graphs=["views"],
                              from_date=f"{year}-01-01") for k in own] if year else [],
-               "contacts": {"total": total or len(contacts), "ids": [str(_get(c, "id", "chat_id")) for c in contacts]}}
+               "contacts": {"total": total or len(contacts), "ids": [str(_get(c, "id", "chat_id")) for c in contacts]},
+               "calls": ask("recent_calls", limit=100), "stories": ask("story_archive", limit=100)}
         if raw["stars"] is not None or raw["gifts"] is not None:      # Telegram answered: keep it for the posters
             path.parent.mkdir(parents=True, exist_ok=True)
             _keep(path, raw)
-    elif "spent" not in raw:                             # kept before the Stars spent were asked
-        raw["spent"] = _spent(ask, year)
-        if raw["spent"] is not None:
+    else:                                                # kept before some of them were asked: ask those
+        late = {"spent": lambda: _spent(ask, year), "calls": lambda: ask("recent_calls", limit=100),
+                "stories": lambda: ask("story_archive", limit=100)}
+        got = {k: late[k]() for k in late if k not in raw}
+        raw.update({k: v for k, v in got.items() if v is not None})
+        if any(v is not None for v in got.values()):
             _keep(path, raw)
     out = []
+
+    def year_of(x):                                     # Unix seconds (calls) or an ISO date (stories), local
+        when = _local(_get(x, "date", "time", "timestamp"))
+        return when.year if when else None
+
+    def cut(listed, whole=None):
+        """The newest 100 come, not the year's: a full list whose oldest one is of the year holds only some
+        of them, and their counts get a +. In January the newest are partly this year's."""
+        years = [y for y in map(year_of, listed) if y]
+        return len(listed) >= 100 and (whole is None or whole > len(listed)) and (
+            not year or min(years, default=0) >= year)
 
     def tile(v, label, i, c, sub=""):
         out.append({"v": v, "l": label, "s": sub, "i": i, "c": c})
@@ -3397,6 +3431,15 @@ def _more(root, me, f, year, w, t):
     elif views:
         tile(w.num(views), t["views"], "eye.fill", "#2f80ff",
              t["since"].format(d=w.day(start)) if year and start > f"{year}-01-01" else "")
+    told = _records(raw.get("stories"), "stories", "items")      # the newest 100, with their views
+    stories = [x for x in told if not year or year_of(x) == year]
+    whole = _int(_get(raw.get("stories"), "total")) or 0
+    n = len(stories) if year else max(len(stories), whole)
+    if n:
+        views = sum(_int(_get(x, "views")) or 0 for x in stories)
+        more = bool(year) and cut(told, whole or None)
+        tile(w.num(n) + "+" * more, w.plural("story", n), "circle.dashed", "#00b8f0",
+             f'{w.num(views)}{"+" * more} {w.plural("view", views)}' if views and n == len(stories) else "")
     made = f.get("made") or {}
 
     def mine(kind):                                     # made in the year, or ever
@@ -3418,6 +3461,16 @@ def _more(root, me, f, year, w, t):
         what = t["spentOn"].get(on, "")
         tile(w.num(spent["stars"]), w.plural("spentstar", spent["stars"]), "cart.fill", "#ff9f0a",
              (t["allOn"].format(what=what) if most >= spent["stars"] else f"{w.num(most)} {what}") if what else "")
+    listed = _records(raw.get("calls"), "calls", "items")       # the newest 100; calls in a row come as one, with a count
+
+    def took(x):                                        # Dictator's duration_seconds, or what the full mode reads too
+        return _int(_get(x, "duration_seconds", "duration", "seconds", "length")) or 0
+    talked = [x for x in listed if (not year or year_of(x) == year) and took(x) > 0]
+    if talked:
+        n = sum(_int(_get(x, "count")) or 1 for x in talked)
+        more = cut(listed)
+        tile(w.num(n) + "+" * more, w.plural("call", n), "phone.fill", "#34c759",
+             w.span(sum(took(x) for x in talked)) + "+" * more)
     stars = _number(raw.get("stars"), "balance", "stars", "amount")
     if stars:
         tile(w.num(stars), t["stars"], "star.fill", "#ffb300")
@@ -3444,14 +3497,35 @@ def _more(root, me, f, year, w, t):
 def widget(argv):
     """tg-wrapped widget [--year Y] [--lang ru] [--poster story|card]: the recap as a live widget in the
     assistant chat, ~/widgets/tg-recap/widget.loom, from the fast run; send_widget shows it. --poster writes the
-    last page standing still (tg-recap-story 9:16, tg-recap-card 16:9) for preview_widget to draw as a picture."""
+    last page standing still (tg-recap-story 9:16, tg-recap-card 16:9) for preview_widget to draw as a picture.
+    The live one prints `say`: the recap's first facts in its own words, for the agent's message under it."""
+    got = _widget(argv)
+    run = got.pop("run")
+    if "say" in got:                                     # shown: status says it again, and sends no second one
+        _note(Path("~/tg-wrapped").expanduser(), run, got)
+    print(json.dumps(got, ensure_ascii=False))
+    return 0
+
+
+def _note(root, run, got):
+    """What the recap's send said, kept in its count's log (status reads it from there)."""
+    log = root / f"run-{run}.log"
+    if log.exists():
+        with open(log, "a", encoding="utf-8") as out:
+            out.write(json.dumps({k: got.get(k) for k in TOLD}, ensure_ascii=False) + "\n")
+
+
+def _widget(argv, by=None):
+    """widget's work: what it says, and the count it is of (run). by: when the send must be over, in time.time();
+    by default SEND seconds after the command began."""
     ap = argparse.ArgumentParser(prog="tg-wrapped widget")
     ap.add_argument("--year", type=int)
-    ap.add_argument("--lang", choices=sorted(RECAP), default="en")
+    ap.add_argument("--lang", choices=sorted(RECAP))      # without it: Telegram's own, as start saw it
     ap.add_argument("--poster", choices=("story", "card"))
     ap.add_argument("--page", help=argparse.SUPPRESS)    # one page standing open, for preview_widget
     a = ap.parse_args(argv)
     root = Path("~/tg-wrapped").expanduser()
+    a.lang = a.lang or _lang(root)
     f, me = _fast_summary(root, a.year)
     w, t = Words(a.lang), RECAP[a.lang]
     num, plural = w.num, w.plural
@@ -3525,9 +3599,39 @@ def widget(argv):
     out = Path(f"~/widgets/{name}/widget.loom").expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
     _keep(out, text=source)
-    print(json.dumps({"widget": name, "file": str(out),
-                      "next": f'{"preview_widget" if a.poster else "send_widget"} {{"name": "{name}"}}'}))
-    return 0
+    # What the agent says under the bubble: the first pages' own words, in the recap's language. An agent
+    # retelling the summary called messages dialogs and sticker sets bots.
+    say = [f'{t["sent"]} {num(n)} {data["t"]["messagesIn"]}.']
+    if chats["person"]:
+        say.append(f'{t["wrote"]} {num(chats["person"])} {plural("person_to", chats["person"])}.')
+    if posts:
+        say.append(f'{t["posted"]} {num(posts)} {data["t"]["postsIn"]}.')
+    elif uses:
+        say.append(f'{t["packsTop"]} {num(uses)} {data["t"]["usesIn"]}.')
+    # The recap goes into the chat from here, through the bridge the agent's own send_widget takes. An agent
+    # that sent it read send_widget's answer, "Reply with exactly NO_REPLY", and after its own lines in the
+    # turn Dictator showed NO_REPLY under the recap as text. When Dictator can't send it (it can't tell which
+    # chat, with two at work at once), the agent is told to: next. Any answer but an error means it is there.
+    # No answer in time (a Telegram reconnecting) is not a no: the recap may still come, and a second send
+    # would put two in the chat. shown is null then, with no next.
+    shown = False
+    if not (a.poster or a.page):
+        import socket
+        import time
+        now = time.time()
+        try:
+            got = harness("send_widget", {"name": name, "loom": source}, service="widgets",
+                          timeout=max(10.0, (by or (_BEGUN or now) + SEND) - now))
+            shown = not (isinstance(got, dict) and got.get("shown") is False)
+        except Exception as error:
+            shown = None if isinstance(getattr(error, "reason", error), (TimeoutError, socket.timeout)) else False
+    after = {"next": f'{"preview_widget" if a.poster else "send_widget"} {{"name": "{name}"}}'} if shown is False else {}
+    year = f" --year {a.year}" if a.year else ""
+    # No command for the posters here: an agent runs any command it is shown, and made a Stories poster
+    # nobody asked for. The guide says how, for when the user asks.
+    live = {} if a.poster or a.page else {"say": " ".join(say)}
+    return {"widget": name, "file": str(out), **({} if a.poster or a.page else {"shown": shown}), **after, **live,
+            "run": f"fast{year.replace(' --year ', '-')}"}
 
 
 def fast_card(argv):
@@ -3560,20 +3664,136 @@ def fast_card(argv):
     return 0
 
 
+# The agent gives a command the time the guide names, and stops it then with nothing said: "up to 2.5 minutes"
+# (it gave widget 30 seconds when the guide named none; with only "2 to 15 minutes" in view, start 900, past
+# Hermes's 600-second cap, and Hermes ran it in the background). Each ends well before, counted from when
+# the command began (main sets _BEGUN): its own calls to Telegram come out of the same time.
+WAIT = 100   # how long start and status --wait wait for a count: one done by then is sent by them, in time
+SEND = 100   # by when widget has sent the recap: Dictator waits up to 90 seconds for a reconnecting Telegram
+SHOWN = 140  # by when start or status --wait has, when they send it themselves (the guide gives them 2.5 minutes)
+SEND_LEAST = 30   # the least time they give a send of their own; with less left, the agent runs widget
+TOLD = ("shown", "say")   # what a recap's send printed, kept in its count's log for status to say again
+_BEGUN = None
+
+
+def _wait_for(root, name=None, proc=None):
+    """Wait until the run (without a name, every run) is over, at most WAIT seconds from when the command
+    began, scaled like every wait. The agent waiting in its turn needs nothing to wake it: a job left in
+    the background wakes nobody when it ends."""
+    import time
+    end = (_BEGUN or time.time()) + WAIT * float(os.environ.get("TG_WRAPPED_WAIT") or 1)
+    pids = [root / f"run-{name}.pid"] if name else sorted(root.glob("run-*.pid"))
+    while time.time() < end:
+        if (proc.poll() is not None) if proc else not any(_alive(p) for p in pids):
+            return
+        time.sleep(1)
+
+
+def _lang(root):
+    """The recap's language when none is asked for: Telegram's own, as start last saw it, else English."""
+    try:
+        saved = (root / "lang").read_text(encoding="utf-8").strip()
+    except OSError:
+        saved = ""
+    return saved if saved in RECAP else "en"
+
+
+def _app_lang(root, asked=None):
+    """The recap's language, kept for widget and status: the one the agent asked for (the user's), else
+    Telegram's interface language from Dictator's app_language (allowed: no card), English when the recap
+    has no words for it, the last one known when Dictator does not say."""
+    lang = asked if asked in RECAP else None
+    if lang is None:
+        try:
+            code = str((harness("app_language", timeout=10) or {}).get("language") or "").lower()[:2]
+            lang = code if code in RECAP else "en"
+        except Exception:
+            lang = _lang(root)
+    _keep(root / "lang", text=lang)
+    return lang
+
+
+def _recap_year():
+    """The year a recap is for when none is named: this one; in January, the one just over."""
+    today = dt.date.today()
+    return today.year - 1 if today.month == 1 else today.year
+
+
+def _next(root, row):
+    """The agent's next command for a fast count: wait while it counts; once it is done, its widget. None for
+    a full run: it reads for hours, far longer than a turn."""
+    if not row["run"].startswith("fast") or "say" in row:  # a full run, or a recap in the chat already
+        return None
+    if row.get("running"):
+        return "tg-wrapped status --wait"
+    if row.get("finished"):
+        year = row["run"][5:]
+        return f"tg-wrapped widget{f' --year {year}' if year else ''} --lang {_lang(root)}"
+    return None
+
+
+def _told(root, name, **head):
+    """What start says: the run as status shows it, the recap once it is done, and the next command."""
+    row = next((r for r in _runs(root) if r["run"] == name), {"run": name})
+    now = _recap_now(root, row)
+    after = now.get("next") if now else _next(root, row)
+    return json.dumps({**head, **row, **now, **({"next": after} if after else {})}, ensure_ascii=False)
+
+
+def _recap_now(root, row):
+    """A finished fast count's recap, sent by start or status --wait themselves: one command less for the
+    agent, and one line less it writes before a command. Only for a complete count, and soon enough after
+    the command began for the send to end before the agent stops it; else, and when it fails, the next is
+    widget, as before. Its log keeps what it said: asked again, it says it again, with no second recap."""
+    import time
+    if "say" in row:
+        return {k: row[k] for k in TOLD if k in row}
+    begun = _BEGUN or time.time()
+    if not (row["run"].startswith("fast") and row.get("finished") and not row.get("incomplete")
+            and not row.get("error") and begun + SHOWN - time.time() >= SEND_LEAST):
+        return {}
+    year = row["run"][5:]
+    try:
+        got = _widget([*(["--year", year] if year else []), "--lang", _lang(root)], by=begun + SHOWN)
+    except (Exception, SystemExit):
+        return {}                                        # the agent runs widget, and it says what is wrong
+    _note(root, got.pop("run"), got)
+    return {k: got[k] for k in (*TOLD, "next") if k in got}
+
+
 def start(argv):
-    """tg-wrapped start [collect options]: collect in the background until done, then write the summary.
-    The agent's terminal stops a command after a minute; this keeps going on its own."""
+    """tg-wrapped start [--year Y | --all] [--lang ru] [collect options]: collect in the background until
+    done, then write the summary. Without a year it counts this one (in January the one just over);
+    --all counts all time, which only the fast count can. It waits for the count up to WAIT seconds and
+    says how it went; a fast count done by then has its recap sent to the chat (shown, say), else it
+    says the next command. The count goes on by itself after. The language is the one
+    asked for, else Telegram's."""
     import subprocess
     if "_loop" not in globals() and "--fast" not in argv:     # the plugin's copy has the fast count only
         argv = ["--fast", *argv]
     root = Path("~/tg-wrapped").expanduser()
     root.mkdir(parents=True, exist_ok=True)
-    name = _run_name(argv)
-    # One fast count at a time: two would ask Telegram everything twice. A year's count writes the
-    # all-time summary too.
-    busy = [p for p in root.glob("run-fast*.pid" if "--fast" in argv else f"run-{name}.pid") if _alive(p)]
-    if busy:
-        print(json.dumps({"started": False, "running": True, "run": busy[0].stem[4:], "next": "tg-wrapped status"}))
+    asked = argv[argv.index("--lang") + 1] if "--lang" in argv[:-1] else None
+    if "--lang" in argv:
+        i = argv.index("--lang")
+        argv = argv[:i] + argv[i + 2:]
+    if "--all" in argv:                                        # all time wins over a year asked with it
+        if "--year" in argv[:-1]:
+            i = argv.index("--year")
+            argv = argv[:i] + argv[i + 2:]
+        argv = [x for x in argv if x != "--all"]
+        argv = argv if "--fast" in argv else ["--fast", *argv]
+    elif "--year" not in argv:                                 # the agent need not work the year out
+        argv = [*argv, "--year", str(_recap_year())]
+    name, lang = _run_name(argv), _app_lang(root, asked)
+    if "--fast" not in argv:                                   # the full mode words its summary in it
+        argv = [*argv, "--lang", lang]
+    # This very count going already: wait for it, don't start it twice. Another one going (the year's, and
+    # all time is asked): this one starts and waits its turn (_fast_run), so what start and status say, and
+    # the widget they name, are this one's.
+    if _alive(root / f"run-{name}.pid"):
+        _wait_for(root, name)
+        print(_told(root, name, started=False, lang=lang))
         return 0
     pid_file, log = root / f"run-{name}.pid", root / f"run-{name}.log"
     with open(log, "a", encoding="utf-8") as out:
@@ -3583,9 +3803,20 @@ def start(argv):
                                  *argv], stdout=out,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     pid_file.write_text(str(proc.pid))
-    print(json.dumps({"started": True, "run": name, "pid": proc.pid, "log": str(log),
-                      "next": "tg-wrapped status (any time; the run keeps going by itself)"}))
+    _wait_for(root, name, proc)
+    print(_told(root, name, started=True, pid=proc.pid, log=str(log), lang=lang))
     return 0
+
+
+def _fast_run(argv):
+    """The background fast count, one at a time: two would ask Telegram everything twice. One asked for
+    while another goes on waits for it, then takes up what that one kept."""
+    import fcntl
+    root = Path("~/tg-wrapped").expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    with open(root / ".fast.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return fast(argv)
 
 
 def _loop(argv):
@@ -3631,15 +3862,36 @@ def _loop(argv):
     return 0
 
 
-def status(_argv):
-    """tg-wrapped status: every background run, whether it is still going, and its latest progress."""
+def status(argv):
+    """tg-wrapped status [--wait]: the latest run (the one started last) on top: whether it is still going,
+    its progress, how it ended, and `next`, the command for it; every run under runs. --wait first waits for
+    the latest one, up to WAIT seconds: not for an older one (a full run reads for hours), and an older
+    one's error is not on top. With --wait, a fast count done by then has its recap sent, as start does."""
+    ap = argparse.ArgumentParser(prog="tg-wrapped status")
+    ap.add_argument("--wait", action="store_true")
     root = Path("~/tg-wrapped").expanduser()
+    started = sorted(root.glob("run-*.pid"), key=lambda p: p.stat().st_mtime)
+    latest = started[-1].stem[4:] if started else None
+    wait = ap.parse_args(argv).wait
+    if wait and latest:
+        _wait_for(root, latest)
+    runs = _runs(root)
+    last = next((r for r in runs if r["run"] == latest), None)
+    now = _recap_now(root, last) if wait and last else {}     # the agent's status: the recap, once it is done
+    after = now.get("next") if now else last and _next(root, last)
+    print(json.dumps({**(last or {}), **now, "runs": runs, **({"next": after} if after else {})}, ensure_ascii=False))
+    return 0
+
+
+def _runs(root):
+    """Every background run: whether it is still going, how it ended, and its latest progress."""
+    import time
     runs = []
     for pid_file in sorted(root.glob("run-*.pid")):
         name, alive = pid_file.stem[4:], _alive(pid_file)
         log = root / f"run-{name}.log"
         last, incomplete, error, tail = None, None, None, None
-        finished = False
+        finished, told = False, {}
         if log.exists():
             for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-400:]:
                 if line.startswith("tg-wrapped:"):              # what a run stopped with, in its own words
@@ -3652,18 +3904,27 @@ def status(_argv):
                     except ValueError:
                         continue
                     if row.get("started"):
-                        finished, last, incomplete, error, tail = False, None, None, None, None
+                        finished, last, incomplete, error, tail, told = False, None, None, None, None, {}
+                    if "say" in row:                     # its recap, sent: what the send said
+                        told = {k: row[k] for k in TOLD if k in row}
                     finished = finished or bool(row.get("finished"))
                     incomplete = row.get("incomplete", incomplete) if row.get("finished") else incomplete
                     if "done" in row:
                         last = row
         cur = (last or {}).get("current") or last or {}
+        # How far it got, until it is done: then the last progress line is stale (posts in, chats it had left),
+        # and an agent quoted it next to the recap's own count.
+        # A year's count first counts all time: until its own pass, the messages so far are all time's.
+        # And how long it has run: through a long flood wait two answers a wait apart were the same, and Hermes
+        # showed the second as a note that nothing had changed.
+        progress = {} if finished else {"messages": cur.get("messages") if cur.get("run") in (None, name) else None,
+                                         "left": cur.get("left"),
+                                         **({"seconds": round(time.time() - pid_file.stat().st_mtime)} if alive else {})}
         runs.append({"run": name, "running": alive, "finished": finished,
                      "summary": str(root / f"summary-{name}.json") if finished else None,
-                     "messages": cur.get("messages"), "left": cur.get("left"), "incomplete": incomplete,
-                     "error": None if alive or finished else error or tail})
-    print(json.dumps({"runs": runs}, ensure_ascii=False))
-    return 0
+                     **progress, "incomplete": incomplete, "error": None if alive or finished else error or tail,
+                     **told})
+    return runs
 
 
 # --------------------------------------------------------------------------- cli
@@ -3672,8 +3933,11 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     # Telegram's text field turns -- into a long dash, and the agent copies what it was sent: —year is --year
     argv = ["--" + x[1:] if len(x) > 1 and x[0] in "\u2014\u2013" else x for x in argv]
+    global _BEGUN
+    import time
+    _BEGUN = time.time()
     names = {"collect": "collect", "summary": "summary", "start": "start", "card": "fast_card", "widget": "widget",
-             "_fast": "fast", "_loop": "_loop", "status": "status"}
+             "_fast": "_fast_run", "_loop": "_loop", "status": "status"}
     commands = {k: globals()[f] for k, f in names.items() if f in globals()}   # the plugin's copy has fewer
     if argv[:1] and argv[0] in commands:
         if argv[0] != "_loop":                           # the run's own steps: start already did this

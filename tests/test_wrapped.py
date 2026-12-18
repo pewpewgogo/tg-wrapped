@@ -622,6 +622,114 @@ class Collecting(Base):
             else:
                 os.environ["HARNESS_URL"] = old_url
 
+    def test_start_waits_for_a_short_count(self):
+        # The agent waits in its own turn: a job it leaves in the background wakes nobody when it ends.
+        server, fake = fake_dictator.serve("a")
+        old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME", "TG_WRAPPED_WAIT")}
+        os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/",
+                          HOME=str(self.dir / "home-wait"), TG_WRAPPED_WAIT="0.2")   # up to 20 s here
+        try:
+            import contextlib, io
+            from unittest import mock
+
+            def said(*argv):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf), mock.patch.object(wrapped, "_recap_year", return_value=2026):
+                    wrapped.main(list(argv))
+                return json.loads(buf.getvalue())
+            got = said("start", "--fast")                            # no year named: this one
+            self.assertEqual((got["run"], got["started"], got["running"], got["finished"], got["incomplete"],
+                              got["error"]), ("fast-2026", True, False, True, 0, None), got)
+            self.assertEqual(got["lang"], "ru")                      # Telegram's language, kept for widget
+            self.assertEqual((got["shown"], got.get("next")), (True, None))   # done in time: the recap is in the chat
+            self.assertTrue(got["say"].startswith("Вы отправили"), got)
+            self.assertNotIn("messages", got)                        # no stale progress next to the recap's count
+            self.assertEqual((self.dir / "home-wait" / "tg-wrapped" / "lang").read_text(), "ru")
+            self.assertEqual(json.loads(Path(got["summary"]).read_text())["year"], 2026)
+            got = said("start", "--all", "--lang", "en")             # all time, in the user's language
+            self.assertEqual((got["run"], got["finished"], got["lang"], got["shown"], got.get("next")),
+                             ("fast", True, "en", True, None), got)
+            self.assertTrue(got["say"].startswith("You sent"), got)
+            got = said("status", "--wait")                           # nothing runs: it answers at once
+            self.assertEqual(([r["run"] for r in got["runs"]], got["run"], got["finished"], got["shown"], got.get("next")),
+                             (["fast-2026", "fast"], "fast", True, True, None))   # the latest on top, its say again,
+            self.assertEqual([c[0] for c in fake.calls].count("send_widget"), 2)    # and no second recap
+        finally:
+            server.shutdown()
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_a_count_asked_while_another_goes_on_is_that_count(self):
+        """All time asked while the year's count goes on: start and status say all time's and name its widget,
+        not the year's recap, and all time is counted once the year's is over (two would ask Telegram
+        everything twice)."""
+        import contextlib, fcntl, io, subprocess, sys, time
+        from unittest import mock
+        server, fake = fake_dictator.serve("a")
+        home = self.dir / "home-queue"
+        root = home / "tg-wrapped"
+        root.mkdir(parents=True)
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", "wrapped"])   # the year's count
+        (root / "run-fast-2026.pid").write_text(str(other.pid))
+        turn = open(root / ".fast.lock", "w")
+        fcntl.flock(turn, fcntl.LOCK_EX)                                  # it holds the turn
+        env = {"HARNESS_URL": f"http://127.0.0.1:{server.server_address[1]}/harness/", "HOME": str(home)}
+
+        def said(*argv):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wrapped.main(list(argv))
+            return json.loads(buf.getvalue())
+        try:
+            with mock.patch.dict(os.environ, env):
+                got = said("start", "--all", "--lang", "en")
+                self.assertEqual((got["run"], got["started"], got["running"], got["next"]),
+                                 ("fast", True, True, "tg-wrapped status --wait"), got)
+                time.sleep(1.5)                                           # long enough to have asked Telegram
+                self.assertEqual((said("status", "--wait")["run"], fake.calls), ("fast", []))   # it waits its turn
+                other.kill()
+                other.wait()
+                fcntl.flock(turn, fcntl.LOCK_UN)                          # the year's is over
+                for _ in range(240):
+                    try:
+                        os.waitpid(-1, os.WNOHANG)    # start's count is this process's child here: reap it once over
+                    except ChildProcessError:
+                        pass
+                    got = said("status", "--wait")
+                    if not got["running"]:
+                        break
+                    time.sleep(0.25)
+                self.assertEqual((got["run"], got["finished"], got["error"], got["shown"], got.get("next")),
+                                 ("fast", True, None, True, None), got)
+                self.assertTrue(got["say"].startswith("You sent"), got)          # all time's recap, in the chat
+        finally:
+            other.kill()
+            turn.close()
+            server.shutdown()
+
+    def test_a_year_s_count_shows_no_all_time_messages(self):
+        """A year's count first counts all time: those messages so far are not the year's, and the agent quoted
+        the number next to the recap's own."""
+        import time
+        root = self.dir / "progress"
+        root.mkdir()
+        (root / "run-fast-2026.pid").write_text(str(os.getpid()))        # going on
+        lines = [{"started": True}, {"done": False, "current": {"run": "fast", "messages": 48760, "left": {"chats": 12}}}]
+        (root / "run-fast-2026.log").write_text("".join(json.dumps(x) + "\n" for x in lines))
+        began = time.time() - 75
+        os.utime(root / "run-fast-2026.pid", (began, began))
+        row = wrapped._runs(root)[0]
+        self.assertEqual((row["run"], row["running"], row["messages"], row["left"]), ("fast-2026", True, None, {"chats": 12}))
+        self.assertIn(row["seconds"], (75, 76))     # how long it has run: no two answers a wait apart are the same
+        lines.append({"done": False, "current": {"run": "fast", "messages": 48760, "left": {"chats": 0}}})
+        (root / "run-fast.pid").write_text(str(os.getpid()))
+        (root / "run-fast.log").write_text("".join(json.dumps(x) + "\n" for x in lines))
+        self.assertEqual(next(r for r in wrapped._runs(root) if r["run"] == "fast")["messages"], 48760)   # all time's own
+        self.assertEqual(wrapped._next(root, {"run": "2026", "running": True}), None)   # a full run: hours, no wait in a turn
+
     def test_stars_count_every_kind_spent(self):
         _r, s, _fake, _out = self.collect("a", tag="stars")
         self.assertEqual(s["stars"]["spent"], 265)
@@ -665,6 +773,26 @@ class Collecting(Base):
         self.assertEqual(mira["mine"], mine)
         self.assertEqual(s["incomplete"], 0)
         self.assertEqual(s["account"], "42")
+
+    def test_a_kept_count_keeps_its_date(self):
+        """A run that only takes up kept counts saves them with their own date: runs less than 12 hours apart
+        must not keep a count from days ago, nor the bots and sticker stats asked once a day."""
+        import time
+        self.fast("aged", "--year", "2026")
+        kept = self.dir / "aged" / "tg-wrapped" / ".collect"
+        names = ("fast.json", "fast-2026.json", "made.json", "packs-2026.json")
+        old = time.time() - 11 * 3600
+        for name in names:
+            os.utime(kept / name, (old, old))
+        _s, fake = self.fast("aged", "--year", "2026")
+        self.assertFalse([a for tool, a in fake.calls if tool in ("message_counts", "send_message")])  # taken up
+        for name in names:
+            self.assertAlmostEqual((kept / name).stat().st_mtime, old, delta=2, msg=name)
+        stale = time.time() - 13 * 3600
+        os.utime(kept / "fast.json", (stale, stale))
+        _s, fake = self.fast("aged", "--year", "2026")
+        self.assertTrue([a for tool, a in fake.calls if tool == "message_counts"])   # too old: counted again
+        self.assertGreater((kept / "fast.json").stat().st_mtime, time.time() - 60)
 
     def test_a_channel_that_does_not_answer_is_asked_again_not_taken_for_someone_elses(self):
         clean, _fake = self.fast("fastclean")
@@ -721,6 +849,8 @@ class Collecting(Base):
         self.assertEqual(said, ["/packtop 5", "/packstats", "alexcats", "2026", "/packstats", "tinyships", "2026"])
 
     def test_no_numbers_when_stickers_may_not_be_asked(self):
+        """A refused message ends the asking, and the no is kept for the day: Dictator asks the user for each
+        message every time, and one who said no got the same two cards on every recap."""
         real = fake_dictator.Fake.__init__
         def init(self, *a, **k):
             real(self, *a, **k)
@@ -728,10 +858,13 @@ class Collecting(Base):
         fake_dictator.Fake.__init__ = init
         try:
             s, fake = self.fast("nosend")
+            self.assertEqual(s["packs"], {"sets": 3, "rows": [], "refused": True})
+            self.assertEqual(sum(t == "send_message" for t, _ in fake.calls), 1)       # one refusal: no more asking
+            s, fake = self.fast("nosend")                                   # the same day: not asked again
+            self.assertEqual(s["packs"], {"sets": 3, "rows": [], "refused": True})
+            self.assertFalse([t for t, _ in fake.calls if t in ("send_message", "my_sticker_sets")])
         finally:
             fake_dictator.Fake.__init__ = real
-        self.assertEqual(s["packs"], {"sets": 3, "rows": []})
-        self.assertEqual(sum(t == "send_message" for t, _ in fake.calls), 1)       # one refusal: no more asking
 
     def test_one_fast_count_at_a_time(self):
         import contextlib, io
@@ -918,7 +1051,8 @@ class Recap(Base):
               "spent": {"stars": 265, "kinds": {"gift": 250, "reaction": 15}},
               "views": [{"graphs": {"views": {"from": "2026-09-16", "to": "2026-12-16", "series": [
                   {"name": "Views", "total": 1200}, {"name": "Shares", "total": 30}]}}}],
-              "contacts": {"total": 3, "ids": ["1", "2"]}}
+              "contacts": {"total": 3, "ids": ["1", "2"]},
+              "calls": {"count": 0, "calls": []}, "stories": {"list": "archive", "total": 0, "stories": []}}
 
     def home(self):
         root = self.dir / "tg-wrapped"
@@ -941,6 +1075,35 @@ class Recap(Base):
             ("cart.fill", "265", "250 on gifts"),      # the Stars spent, and on what the most
             ("heart.fill", "Weather Bot", "50 messages"),
             ("person.crop.circle.fill", "3", "")])    # two of three contacts known: no tile of strangers
+
+    def test_calls_and_stories_come_from_dictator_s_own_lists(self):
+        at = lambda *day: wrapped.dt.datetime(*day, 12).timestamp()          # noqa: E731
+        extras = dict(self.EXTRAS, calls={"count": 4, "calls": [            # recent_calls, newest first
+            {"name": "Mira", "chat_id": "7000000001", "date": at(2026, 11, 2), "outgoing": True, "count": 2,
+             "video": False, "duration_seconds": 1500, "result": "answered"},
+            {"name": "Mira", "chat_id": "7000000001", "date": at(2026, 10, 1), "outgoing": False, "count": 1,
+             "video": True, "result": "missed"},
+            {"name": "Sam", "chat_id": "7000000002", "date": at(2026, 3, 5), "outgoing": False, "count": 1,
+             "video": False, "duration_seconds": 2400, "result": "answered"},
+            {"name": "Sam", "chat_id": "7000000002", "date": at(2025, 12, 30), "outgoing": True, "count": 1,
+             "video": False, "duration_seconds": 60, "result": "answered"}]},
+            stories={"list": "archive", "total": 3, "stories": [                # story_archive, newest first
+                {"id": 3, "date": "2026-08-01T10:00:00Z", "views": 120, "media": "photo"},
+                {"id": 2, "date": "2026-02-01T10:00:00Z", "views": 80, "media": "video"},
+                {"id": 1, "date": "2025-05-01T10:00:00Z", "views": 40, "media": "photo"}]})
+        root = self.home()
+        for name in ("extras-2026.json", "extras-all.json"):
+            (root / ".collect" / name).write_text(json.dumps(extras), encoding="utf-8")
+        more = wrapped._more(root, {"username": "alex"}, self.SUMMARY, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
+        self.assertEqual([m["i"] for m in more], ["eye.fill", "circle.dashed", "gift.fill", "cart.fill", "phone.fill",
+                                                  "heart.fill"])              # six at most: the contacts wait
+        tiles = {m["i"]: (m["v"], m["l"], m["s"]) for m in more}
+        self.assertEqual(tiles["circle.dashed"], ("2", "stories", "200 views"))
+        self.assertEqual(tiles["phone.fill"], ("3", "calls", "1 h 5 min"))   # answered in 2026: two in a row, then one
+        ever = {m["i"]: (m["v"], m["l"], m["s"]) for m in
+                wrapped._more(root, {"username": "alex"}, self.SUMMARY, None, wrapped.Words("ru"), wrapped.RECAP["ru"])}
+        self.assertEqual(ever["circle.dashed"], ("3", "истории", "240 просмотров"))
+        self.assertEqual(ever["phone.fill"], ("4", "звонка", "1 ч 6 мин"))
 
     def test_the_stars_spent_are_the_outgoing_ones_page_by_page(self):
         pages = {0: {"transactions": [{"amount": -250, "kind": "gift"}, {"amount": -15, "kind": "paid reaction"},
@@ -986,6 +1149,108 @@ class Recap(Base):
         page = Path(json.loads(out.getvalue().splitlines()[-1])["file"]).read_text(encoding="utf-8")
         self.assertIn("Итоги Telegram", page)
 
+    def test_the_recap_says_its_first_facts_in_telegram_s_language(self):
+        import contextlib
+        import io
+        from unittest import mock
+        root = self.home()
+        (root / "lang").write_text("ru", encoding="utf-8")             # what start saw: Telegram is in Russian
+        said = {}
+        for argv in (["--year", "2026"], ["--year", "2026", "--lang", "en"]):
+            with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(wrapped.widget(argv), 0)
+            self.assertEqual([c.args[0] for c in asked.call_args_list], ["send_widget"])   # the language: start's file
+            said[argv[-1]] = json.loads(out.getvalue().splitlines()[-1])["say"]
+        self.assertEqual(said["2026"], "Вы отправили 900 сообщений за 2026 год. Вы написали 12 людям. "
+                                       "Вы опубликовали 40 постов в своих каналах.")
+        self.assertEqual(said["en"], "You sent 900 messages in 2026. You wrote to 12 people. "
+                                     "You posted 40 posts in your channels.")
+
+    def test_the_recap_goes_into_the_chat_by_itself(self):
+        """The widget command puts the recap in the chat itself: an agent that sent it read send_widget's
+        "Reply with exactly NO_REPLY", and after its own lines Dictator showed NO_REPLY under the recap. When
+        Dictator can't send it (two chats at work at once), the agent is told to."""
+        import contextlib
+        import io
+        from unittest import mock
+        import urllib.error
+        self.home()
+        again = 'send_widget {"name": "tg-recap"}'
+        for effect, shown, after in (
+                ({"return_value": {"shown": True, "message": "Reply with exactly NO_REPLY"}}, True, None),
+                ({"return_value": None}, True, None),                     # an answer that is no error: it is there
+                ({"return_value": {"shown": False}}, False, again),
+                ({"side_effect": RuntimeError("which chat?")}, False, again),
+                ({"side_effect": TimeoutError("timed out")}, None, None),  # no answer in time: it may still come,
+                ({"side_effect": urllib.error.URLError(TimeoutError())}, None, None)):   # and two would show
+            with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness", **effect) \
+                    as asked, mock.patch.object(wrapped, "_BEGUN", None), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(wrapped.widget(["--year", "2026"]), 0)
+            got = json.loads(out.getvalue().splitlines()[-1])
+            (tool, arguments), extra = asked.call_args.args, asked.call_args.kwargs
+            self.assertEqual((tool, arguments["name"], extra["service"]), ("send_widget", "tg-recap", "widgets"))
+            # Dictator waits up to 90 s for a reconnecting Telegram; the guide gives the command 2 minutes
+            self.assertTrue(90 < extra["timeout"] <= wrapped.SEND < 120, extra)
+            self.assertIn("state data = [", arguments["loom"])           # the source itself, as the bridge sends it
+            self.assertEqual((got["shown"], got.get("next")), (shown, after))
+            self.assertNotIn("NO_REPLY", out.getvalue())
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wrapped.widget(["--year", "2026", "--poster", "story"]), 0)
+        asked.assert_not_called()                                        # a poster is drawn for its png, not sent
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["next"], 'preview_widget {"name": "tg-recap-story"}')
+
+    def test_start_shows_a_done_count_s_recap_once(self):
+        """start and status --wait send a finished count's recap themselves (one command and one line less for
+        the agent), once, and only when the send can end before the agent stops them; else the agent runs
+        widget, as before."""
+        import contextlib
+        import io
+        import time
+        from unittest import mock
+        root = self.home()
+
+        def ran(*lines):
+            (root / "run-fast-2026.pid").write_text("999999")             # over
+            (root / "run-fast-2026.log").write_text("".join(json.dumps(x) + "\n" for x in ({"started": True}, *lines)))
+        done, widget = {"finished": True, "run": "fast-2026", "incomplete": 0}, "tg-wrapped widget --year 2026 --lang en"
+        row = lambda: wrapped._runs(root)[0]
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), \
+                mock.patch.object(wrapped, "harness", return_value={"shown": True}) as asked:
+            sends = lambda: [c.args[0] for c in asked.call_args_list].count("send_widget")
+            ran(done)
+            with mock.patch.object(wrapped, "_BEGUN", time.time() - wrapped.SHOWN + wrapped.SEND_LEAST - 5):  # too late:
+                self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())), ({}, widget))
+            ran(dict(done, incomplete=3))                                 # incomplete: the agent says so first
+            self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())), ({}, widget))
+            ran(done)
+            with mock.patch.object(wrapped, "_widget", side_effect=SystemExit("tg-wrapped: damaged")):
+                self.assertEqual(wrapped._recap_now(root, row()), {})     # widget, run by the agent, says what
+            self.assertLessEqual(wrapped.WAIT + 5, wrapped.SHOWN - wrapped.SEND_LEAST)   # a count done in the wait,
+            with mock.patch.object(wrapped, "_BEGUN", time.time() - wrapped.WAIT - 1):    # even at its end, is sent
+                got = wrapped._recap_now(root, row())
+            self.assertEqual((got["shown"], got.get("next"), sends()), (True, None, 1))
+            self.assertTrue(got["say"].startswith("You sent"), got)
+            self.assertNotIn("story", json.dumps(got))                      # no poster command: the agent made one
+            self.assertEqual(wrapped._recap_now(root, row()), {"shown": True, "say": got["say"]})   # said again,
+            self.assertEqual((sends(), wrapped._next(root, row())), (1, None))                     # not sent again
+            ran(done)                                                     # widget, run by the agent, notes it too
+            with contextlib.redirect_stdout(io.StringIO()):
+                wrapped.widget(["--year", "2026"])
+            self.assertEqual((sends(), row()["shown"], wrapped._recap_now(root, row())["say"]), (2, True, got["say"]))
+
+    def test_telegram_s_language_is_the_recap_s(self):
+        from unittest import mock
+        root = self.home()
+        with mock.patch.object(wrapped, "harness", return_value={"language": "ru", "title": "Russian"}):
+            self.assertEqual(wrapped._app_lang(root), "ru")
+        with mock.patch.object(wrapped, "harness", side_effect=RuntimeError("no such tool")):
+            self.assertEqual(wrapped._app_lang(root), "ru")             # an older Dictator: the last one known
+        with mock.patch.object(wrapped, "harness", return_value={"language": "de"}):
+            self.assertEqual(wrapped._app_lang(root), "en")             # the recap has no words for it
+        self.assertEqual(wrapped._lang(root), "en")
+
     def test_what_the_user_made_counts_in_its_year(self):
         made = dict(self.SUMMARY, made={"bots": {"2025": 1, "2026": 2}, "apps": {"2026": 1}, "sets": {"2024": 1, "2026": 1}},
                     packs={"sets": 3, "rows": []})
@@ -999,6 +1264,27 @@ class Recap(Base):
         made["made"] = {"bots": {"2025": 7, "2026": 2, "?": 1}}         # no mini app: the bots made all time
         more = wrapped._more(root, {"username": "alex"}, made, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
         self.assertEqual(next(m for m in more if m["i"] == "hammer.fill")["s"], "10 all time")
+
+    def test_a_list_cut_inside_the_year_counts_with_a_plus(self):
+        """recent_calls and story_archive give the newest 100, not the year's. In January the newest are partly
+        this year's: the year before has more than its part of the list, and its counts say so."""
+        root = self.home()
+        jan, dec = (int(wrapped.dt.datetime(*d, 12).timestamp()) for d in ((2027, 1, 5), (2026, 12, 20)))
+        calls = [{"date": jan - i * 3600, "duration_seconds": 60} for i in range(20)] + \
+                [{"date": dec - i * 3600, "duration_seconds": 60} for i in range(80)]
+        stories = [{"date": "2027-01-03T10:00:00Z", "views": 10}] * 10 + [{"date": "2026-12-01T10:00:00Z", "views": 10}] * 90
+
+        def tiles():
+            (root / ".collect" / "extras-2026.json").write_text(json.dumps(
+                {"calls": {"calls": calls}, "stories": {"stories": stories, "total": 400}, "spent": {}}))
+            more = wrapped._more(root, {"username": "alex"}, self.SUMMARY, 2026, wrapped.Words("en"), wrapped.RECAP["en"])
+            return {m["i"]: (m["v"], m["s"]) for m in more}
+        got = tiles()
+        self.assertEqual((got["phone.fill"], got["circle.dashed"]), (("80+", "1 h 20 min+"), ("90+", "900+ views")))
+        calls[-1] = dict(calls[-1], date=int(wrapped.dt.datetime(2025, 12, 30, 12).timestamp()))
+        stories[-1] = {"date": "2025-12-30T10:00:00Z", "views": 10}      # the list reaches the year before:
+        got = tiles()                                                     # all of the year's are in it
+        self.assertEqual((got["phone.fill"], got["circle.dashed"]), (("79", "1 h 19 min"), ("89", "890 views")))
 
     def test_a_bot_made_in_the_mini_app_is_dated_by_its_id(self):
         day = wrapped.dt.date
