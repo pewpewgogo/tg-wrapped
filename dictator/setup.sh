@@ -1,18 +1,19 @@
 #!/bin/bash
-# Installs tg-wrapped 0.3.0 into a Dictator VM. The plugin's setup block downloads this file,
+# Installs tg-wrapped 0.4.0 into a Dictator VM. The plugin's setup block downloads this file,
 # checks its SHA-256 and runs it. Written by tools/build_dictator_plugin.py; safe to run again.
 set -eo pipefail
-BASE="${TG_WRAPPED_BASE:-https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/63dbf79e9b020bf9db464c5c5a7fb4dd4498b2cf/skills/tg-wrapped}"
+BASE="${TG_WRAPPED_BASE:-https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/1e31ac40df7efcb5c37de77332bf7fb64c2612fb/skills/tg-wrapped}"
 D="$HOME/.harness/plugins/tg-wrapped"
-mkdir -p "$D/scripts" "$D/assets/fonts" "$D/references" "$HOME/.local/bin"
-ok() { echo "$1  $2" | sha256sum -c --quiet - >/dev/null 2>&1; }
+mkdir -p "$D/scripts" "$D/widget" "$D/assets/fonts" "$D/references" "$HOME/.local/bin"
+ok() { case "$(sha256sum "$2" 2>/dev/null)" in "$1"*) ;; *) return 1;; esac; }  # sha256 or its start
 get() {  # path under BASE, sha256
   ok "$2" "$D/$1" && return 0
   curl -fsSL --max-time 90 "$BASE/$1" -o "$D/$1.new" && ok "$2" "$D/$1.new" && mv "$D/$1.new" "$D/$1"
 }
 
-get scripts/wrapped.py a222823ef6b4f3becda5ace1a892a1bed2cabfccd62d70779ec800cd5e305c00 || { echo "tg-wrapped: could not download wrapped.py"; exit 1; }
-get references/collect.md 54004ea4f0de08b7681e48bad4caba1f189d16211438c5c663780e70ca7fc815 || { echo "tg-wrapped: could not download collect.md"; exit 1; }
+get scripts/wrapped.py a241ff3676bad6052c17cd805871b29afd70a2084539aa353d334d4e9ade6c83 || { echo "tg-wrapped: could not download wrapped.py"; exit 1; }
+get references/collect.md e70ddb0f3868ba8549ab70018b3ccca78966aebe4f718c256e6d72256c56a5ed || { echo "tg-wrapped: could not download collect.md"; exit 1; }
+get widget/recap.loom 16eddc307c348b7d92cb8882cda70d1a7ad667d1f94da04e1952f6a7a612d69b || { echo "tg-wrapped: could not download the widget"; exit 1; }
 
 # Fonts are optional: without them the card still renders, in a system font.
 if [ -z "${TG_WRAPPED_OFFLINE:-}" ]; then

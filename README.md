@@ -1,9 +1,10 @@
 # tg-wrapped
 
 Your Telegram year, counted on your own machine. In [Dictator](https://github.com/TelegramMessenger/Dictator)'s
-AI Assistant chat it is a live recap you flip like Telegram's own slideshows.
+AI Assistant chat, the Paper Blue recap opens on your message count. Tap or swipe through up to
+eight pages. Switch between English and Russian at any time.
 
-![The recap in the AI Assistant chat, with made-up data](docs/recap.png)
+![Paper Blue design preview of all eight pages with fictional data](docs/recap.png)
 
 It also draws your year in cards, the way Telegram talks: the message count is a message,
 the year is a voice note, your top sticker is a sticker, your top chats are a poll.
@@ -33,11 +34,13 @@ there is nothing to export. Send your AI Assistant one message:
 Install this plugin: https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md
 ```
 
-Then send `/wrapped`. The agent counts in the background, in 2 to 15 minutes, and sends a live
-recap into the chat: your year as a slideshow you flip like Telegram's own, with your messages,
-your top people, groups and channels, stickers, bots, gifts, Stars, calls and stories. Telegram
-counts every chat on its side. The last page makes a poster for your Stories or for a chat,
-drawn by Dictator itself. `/wrapped`, `/wrapped all time`, `/wrapped 2025`
+Then send `/wrapped`, `/wrapped all time` or `/wrapped 2025`. Telegram counts each chat on its
+side. The recap skips pages without data. Personal avatars are illustrations and group avatars
+use initials. No profile photos are loaded for the widget.
+
+The last page lets you replay the recap or share a 9:16 Story or a 16:9 chat card. Both include
+your first name, period, message count and totals for people, groups, bots and channel posts.
+Chat names and rankings stay in your private recap.
 
 - **Cards**: the PNG cards above, in one of the four looks. `/wrapped card`, `/wrapped night wire`
 - **Full**: every card, with hours, words, streaks, calls and gifts. It reads your messages, so

@@ -73,7 +73,7 @@ RECAP = """\
 
 `tg-wrapped` counts the user's Telegram messages in the VM and shows them as a live recap widget.
 LANG is ru or en: the language of the words the user adds to /wrapped or writes, or the one you
-know they prefer; pick it without a word. Talk to the user in it only where this guide says to.
+know they prefer. Reply only where this guide says to.
 
 1. Count: `tg-wrapped start --lang LANG` counts this year; add `--year Y` for a year Y they name,
    or `--all` for all time ("за всё время"). If you can't tell LANG, leave `--lang` out: Telegram's
@@ -89,7 +89,7 @@ know they prefer; pick it without a word. Talk to the user in it only where this
    where it stopped.
 2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
    widget.loom. Reply with the `say`, as is, and nothing after it: not NO_REPLY.
-3. Its last page asks to share it. Stories: `tg-wrapped widget --poster story --lang LANG`, with
+3. To share, use the requested LANG (RU means ru). Stories: `tg-wrapped widget --poster story --lang LANG`, with
    `--year Y` for a year's count (its `run` is fast-Y), then preview_widget
    {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then the same with
    `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.

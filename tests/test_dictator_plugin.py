@@ -351,7 +351,13 @@ class PlugAndPlay(unittest.TestCase):
                     still = run(story + year)                         # step 3: Stories, of that count
                     self.assertEqual(still["widget"], "tg-recap-story")
                     data = lambda text: re.search(r"^state data = .*$", text, re.M)[0]
-                    self.assertEqual(data(Path(still["file"]).read_text(encoding="utf-8")), data(page))
+                    public = data(Path(still["file"]).read_text(encoding="utf-8"))
+                    for field in ("head", "year", "messages"):
+                        value = re.search(rf'"{field}": "[^"]*"', data(page))[0]
+                        self.assertIn(value, public)
+                    self.assertIn('state russian = true', page)
+                    self.assertNotIn("phone.fill", public)
+                    self.assertNotIn('"people": [', public)
                     if not card:
                         continue
                     drawn = run(card.group(1).replace(" --year Y", year))
