@@ -30,9 +30,10 @@ know they prefer. Reply only where this guide says to.
    where it stopped.
 2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
    widget.loom. Reply with the `say`, as is, and nothing after it: not NO_REPLY.
-3. To share: `tg-wrapped share story Y LANG` (a Story) or `tg-wrapped share chat Y LANG`, Y a year or
-   all. A share button's tap comes back with the command. Run it, its `next` (preview_widget
-   draws the poster), then its `then`: post_story the png, or ask which chat and send_file it.
+3. The recap's share buttons work by themselves: nothing to run. Only when the user asks in words,
+   or an older recap's tap comes as a message with its command: `tg-wrapped share story Y LANG`
+   (a Story) or `tg-wrapped share chat Y LANG`, Y a year or all. Run it, its `next`
+   (preview_widget draws the poster), then its `then`: post_story the png, or send_file it here.
 
 ## Only when the user asks
 
@@ -60,7 +61,7 @@ If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/reference
 ```bash setup
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D"
-curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/a1d8c4e78e5fd3b997a0cba14633b98059e8005c/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
-echo "2f3c4a457b39091b69b4710644a17053565673d486fb452fbefeaa0ac320936f  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
+curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/7a2d4e32b4c381fed6e4792f7b9f08937f121472/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
+echo "c349c43b15286738387b2f4e01e73f49fb4602f9615736fc0eb9851c7549b936  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
 bash "$D/install.sh"
 ```
