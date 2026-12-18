@@ -10,6 +10,7 @@ commands:
 
 For /wrapped or a recap request, start the Paper Blue recap in step 1. Never ask for a theme.
 If the user only asked to install or update, stop after setup.
+Never read or count Saved Messages. Never ask for access to them, even on retries.
 LANG is ru or en: the language of the words the user adds to /wrapped or writes, or the one you
 know they prefer. Reply only where this guide says to.
 
@@ -39,7 +40,7 @@ know they prefer. Reply only where this guide says to.
   If it prints `png` null, call mcp__harness__install_packages with apt
   ["chromium", "fonts-noto-color-emoji"], say the VM restarts, then run it again.
   Never pip or npm. Send the png with send_file, as drawn.
-- Full mode (hours, words, streaks; it reads every message, so it takes hours):
+- Full mode reads eligible chats for activity by hour, words and streaks. It can take hours.
   `tg-wrapped start --year Y --lang LANG` goes on in the background: say so, don't wait. Once
   `tg-wrapped status` shows it `finished`, `tg-wrapped ~/tg-wrapped/messages-Y.jsonl --year Y
   --lang LANG --png --out ~/tg-wrapped/wrapped-Y.html`, and send every png in `cards`.
@@ -57,7 +58,7 @@ If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/reference
 ```bash setup
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D"
-curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/36f343b711b1c74a5d86e524b5bfa97eb01032d9/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
-echo "3f495383a426affb03282b5ec621a03b7b396f1d8f15baf1bff5fbcb920aa0e6  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
+curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/c2f070d8690e2a890ff573d49bd5bd5dec12696c/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
+echo "38964be9f266a52cf3242ebba462f3946201d5fde8a70774f2ce77d7a225c970  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
 bash "$D/install.sh"
 ```
