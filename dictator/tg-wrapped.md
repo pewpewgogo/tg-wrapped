@@ -60,7 +60,7 @@ If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/reference
 ```bash setup
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D"
-curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/55e9bcc8784fff3053832b604333046bf50d0564/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
-echo "1e8b8a7a7d971b99e23351d4302b81c8040396befa890919bb846e93532e4712  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
+curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/f145a9f7a20a66342d4004b9f4a50449a1aedb64/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
+echo "3b35a74a933168c312d97c876a3138270133575a60ace90d15bff30f2ac27b0d  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
 bash "$D/install.sh"
 ```
