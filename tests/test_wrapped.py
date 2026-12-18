@@ -1575,9 +1575,8 @@ class Recap(Base):
             data = wrapped._paper_data(root, {}, f, None, None)
             self.assertEqual((data["largest"], data["percent"], data["uses"]), ("bot", 80, "120"))
 
-    def test_loom_source_bounds_and_inline_art(self):
+    def test_loom_source_bounds_and_drawable_art(self):
         import re
-        import xml.etree.ElementTree as ET
         from unittest import mock
         root = self.home()
         title = '🏔"\\(page)\n' * 300
@@ -1592,11 +1591,14 @@ class Recap(Base):
             source = Path(wrapped._widget(["--year", "2026", "--page", "people"])["file"]).read_text()
         self.assertLessEqual(len(source.encode()), 65536)
         self.assertIn(r'\"\\(page)', source)
-        images = re.findall(r'Svg\("""(.*?)"""\)', source, re.S)
-        self.assertGreaterEqual(len(images), 7)
-        for svg in images:
-            self.assertEqual(ET.fromstring(svg).tag, "svg")
-            self.assertNotIn("href=", svg)
+        # Dictator refuses to send a message widget that draws vector art (Svg, Path) or calls what the shipped
+        # Loom lacks (text.measure, kerning). The dashed lines are rows of bars instead.
+        for refused in ("Svg(", "Path(", "text.measure(", ".kerning("):
+            self.assertNotIn(refused, source)
+        for name in ("trailDashes", "loopDashes"):
+            rows = json.loads(re.search(rf"let {name} = (\[.*\])", source).group(1))
+            self.assertGreater(len(rows), 10)
+            self.assertTrue(all(len(row) == 4 for row in rows))
 
 
 class Patience(unittest.TestCase):
