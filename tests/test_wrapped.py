@@ -1646,6 +1646,17 @@ class Recap(Base):
         for name, first in bodies:
             self.assertNotEqual(first, "if", name)
 
+    def test_sprites_have_a_constant_scale(self):
+        """send_widget refuses a sprite whose scale is worked out: "Sprite scale: is a constant number of points
+        per pixel, 0…64". The photos draw at a fixed scale, and a .scale on their stack fits them."""
+        import re
+        template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+        sprites = re.findall(r"Sprite\((.*)\)", template)
+        self.assertEqual(len(sprites), 4)
+        for args in sprites:
+            self.assertRegex(args, r'^"p?\w+", clip: "still", scale: 0\.5$')
+        self.assertIn(".anchor(x: 0.5, y: 0.5).scale(size / half)", template)
+
     def test_pages_turn_by_their_own_transition(self):
         """In a chat bubble Telegram plays a page's own enter and exit, but swaps a container's content at once.
         So each page is a keyed child: the old one drifts away by its own exit, the new one comes in part by part,

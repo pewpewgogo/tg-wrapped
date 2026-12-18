@@ -118,19 +118,23 @@ spritesheet p1(image: "p1Art", frame: 1, clips: ["still": ["frames": [0]]])
 pixels p2Art(palette: ["a": "#00000000"], size: [1, 1], data: "a")
 spritesheet p2(image: "p2Art", frame: 1, clips: ["still": ["frames": [0]]])
 
-// A photo in a circle: its sheet scaled to the circle (a sheet's pixel is a point at scale 1).
+// A photo in a circle. A sprite's scale must be a constant, in points a pixel, so a sheet draws at half a
+// point a pixel, the size it was cut for, and .scale, which takes any value and leaves the layout alone,
+// fits it to the circle.
 component Face(sheet, size) {
-    let k = size / max(1, facePx(sheet))
+    let half = max(1, facePx(sheet)) / 2
     ZStack {
-        if sheet == "me" {
-            Sprite("me", clip: "still", scale: k)
-        } else if sheet == "p0" {
-            Sprite("p0", clip: "still", scale: k)
-        } else if sheet == "p1" {
-            Sprite("p1", clip: "still", scale: k)
-        } else {
-            Sprite("p2", clip: "still", scale: k)
-        }
+        ZStack {
+            if sheet == "me" {
+                Sprite("me", clip: "still", scale: 0.5)
+            } else if sheet == "p0" {
+                Sprite("p0", clip: "still", scale: 0.5)
+            } else if sheet == "p1" {
+                Sprite("p1", clip: "still", scale: 0.5)
+            } else {
+                Sprite("p2", clip: "still", scale: 0.5)
+            }
+        }.frame(width: half, height: half).anchor(x: 0.5, y: 0.5).scale(size / half)
     }.frame(width: size, height: size).cornerRadius(size / 2).clip()
 }
 // </faces>
