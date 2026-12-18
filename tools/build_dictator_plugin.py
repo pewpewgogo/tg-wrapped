@@ -60,7 +60,7 @@ FRONT = """\
 ---
 id: tg-wrapped
 name: Telegram Wrapped
-summary: Your Telegram year, or all of it, as a live recap in the chat, with posters for Stories. Runs in the VM, uploads nothing.
+summary: Your Telegram year or all-time recap in one interactive Paper Blue widget. Share the summary as a Story or in a chat.
 commands:
   wrapped: Make my Telegram Recap. Read ~/.harness/plugins/tg-wrapped/GUIDE.md first and follow it. {args}
 ---
@@ -71,20 +71,20 @@ commands:
 RECAP = """\
 # Telegram Recap
 
-`tg-wrapped` counts the user's Telegram messages in the VM and shows them as a live recap widget.
+For /wrapped or a recap request, start the Paper Blue recap in step 1. Never ask for a theme.
+If the user only asked to install or update, stop after setup.
 LANG is ru or en: the language of the words the user adds to /wrapped or writes, or the one you
 know they prefer. Reply only where this guide says to.
 
-1. Count: `tg-wrapped start --lang LANG` counts this year; add `--year Y` for a year Y they name,
-   or `--all` for all time ("за всё время"). If you can't tell LANG, leave `--lang` out: Telegram's
-   own is used. Run it as a plain command, not in the background: it waits up to 2.5 minutes (a
-   background job wakes nobody when it ends). Then run the `next` it prints, as written (a command,
-   or a tool and its arguments), and the `next` that one prints, until one prints none, in this
-   same turn; nothing else. Each also takes up to 2.5 minutes. While it counts (`running`, next
-   `tg-wrapped status --wait`), say one short line: the first count takes 2 to 15 minutes, several
-   of them in a row. If Dictator asks to keep the program running or to read messages, ask the user
-   to press Allow. On the way it asks for the user's bots (one card) and asks @Stickers for their
-   sticker sets' numbers by message: Dictator shows a card for each, the user allows them or not.
+1. Run `tg-wrapped start --lang LANG`. Add `--year Y` for a specific year
+   or `--all` for all time ("за всё время"). Omit `--lang` to use Telegram’s language.
+   Run it as a plain command, not in the background: it waits up to 2.5 minutes.
+   Then run the `next` it prints, as written (a command or a tool with arguments).
+   Follow each `next` in the same turn until the result has none.
+   While `running` with next `tg-wrapped status --wait`, say once that the first count
+   can take 2 to 15 minutes. If Dictator asks to keep the program running or read messages,
+   explain that Allow lets it continue. Users can decline requests to list their bots or send
+   messages to @Stickers for pack statistics.
    On an `error`, or `incomplete` above 0, say so and run the same start again: it goes on from
    where it stopped.
 2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
@@ -107,12 +107,12 @@ RULES = """
 GUIDE = RECAP.replace("`tg-wrapped start --lang LANG`", "`tg-wrapped start --fast --lang LANG`") + """
 ## Only when the user asks
 
-- The PNG card, when they ask for a card or name day, night or a look (chat, stickers, wire,
-  plane): after step 1, `tg-wrapped card --year Y --lang LANG --theme night --png` (Y and LANG
-  as counted; all time: no `--year`; ask day or night unless named; `--style NAME` for
-  a look; `--private` hides names, only when asked). If it prints `png` null, call
-  mcp__harness__install_packages with apt ["chromium", "fonts-noto-color-emoji"], say the VM
-  restarts, then run it again. Never pip or npm. Send the png with send_file, as drawn.
+- For an explicitly requested PNG card, after step 1 run
+  `tg-wrapped card --year Y --lang LANG --png`. Omit `--year` for all time.
+  Only add `--theme day`, `--theme night`, `--style NAME` or `--private` if requested.
+  If it prints `png` null, call mcp__harness__install_packages with apt
+  ["chromium", "fonts-noto-color-emoji"], say the VM restarts, then run it again.
+  Never pip or npm. Send the png with send_file, as drawn.
 - Full mode (hours, words, streaks; it reads every message, so it takes hours):
   `tg-wrapped start --year Y --lang LANG` goes on in the background: say so, don't wait. Once
   `tg-wrapped status` shows it `finished`, `tg-wrapped ~/tg-wrapped/messages-Y.jsonl --year Y

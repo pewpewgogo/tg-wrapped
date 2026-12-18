@@ -222,6 +222,20 @@ class Release(unittest.TestCase):
         self.assertLess(guide.index("preview_widget"), guide.index("install_packages"))
         self.assertLessEqual(len(module.release("v9.9.9")[0]), 4096)   # the next release still fits one message
 
+    def test_recap_needs_no_theme_selection(self):
+        module = builder()
+        for guide in (module.GUIDE, module.GUIDE_FAST):
+            self.assertIn("Paper Blue", guide)
+            self.assertIn("Never ask for a theme", guide)
+            self.assertNotIn("--theme", guide.split("## Only when the user asks")[0])
+            self.assertNotIn("ask day or night", guide.lower())
+
+    @unittest.skipUnless(shutil.which("loomc"), "needs Telegram's Loom compiler")
+    def test_widget_compiles_at_chat_trust_level(self):
+        check = subprocess.run(["loomc", "check", str(builder().WIDGET), "--trust", "untrusted"],
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
     def test_guide_defaults_to_collecting_without_an_export(self):
         guide = builder().GUIDE                          # what a release ships; the committed file may lag
         self.assertIn("references/collect.md", guide)

@@ -18,15 +18,15 @@ let actionBlue = "#0075D4"
 let paper = "#FCFDFF"
 let rule = "#DFE6EF"
 
-func tr(en, ru) = russian ? ru : en
-func labels() = tr(data.en, data.ru)
+func recapText(en, ru) = russian ? ru : en
+func labels() = recapText(data.en, data.ru)
 func number(v) = russian ? replace(v, ",", " ") : v
-func period() = data.year == "" ? tr("All time", "Всё время") : data.year
-func owner() = data.head == "" ? tr("My recap", "Мои итоги") : data.head
+func period() = data.year == "" ? recapText("All time", "Всё время") : data.year
+func owner() = data.head == "" ? recapText("My recap", "Мои итоги") : data.head
 func liveScale() = min(1.15, box.width / 360)
 func tall() = poster == "story" ? round(box.width * 16 / 9) : (poster == "card" ? round(box.width * 9 / 16) : round(480 * liveScale()))
 func current() = data.pages[min(page, count(data.pages) - 1)]
-func pageOf(i) = tr("Page \(i + 1) of \(count(data.pages))", "Страница \(i + 1) из \(count(data.pages))")
+func pageOf(i) = recapText("Page \(i + 1) of \(count(data.pages))", "Страница \(i + 1) из \(count(data.pages))")
 
 func show(to) {
     if to != page && to >= 0 && to < count(data.pages) {
@@ -101,10 +101,10 @@ component GroupAvatar(i, name, size) {
 
 // Live pages use a 312 × 340 content area below the header.
 component Messages(s, t) {
-    let intro = tr("You sent", "Вы отправили")
-    let greeting = data.head == "" ? intro : data.head + tr(", you sent", ", вы отправили")
-    let dated = data.thisYear ? tr(" this year.", " за этот год.") : tr(" in \(data.year).", " за \(data.year) год.")
-    let suffix = data.year == "" ? tr(" in total.", " за всё время.") : dated
+    let intro = recapText("You sent", "Вы отправили")
+    let greeting = data.head == "" ? intro : data.head + recapText(", you sent", ", вы отправили")
+    let dated = data.thisYear ? recapText(" this year.", " за этот год.") : recapText(" in \(data.year).", " за \(data.year) год.")
+    let suffix = data.year == "" ? recapText(" in total.", " за всё время.") : dated
     ZStack(alignment: .topLeading) {
         Trail(size: 146 * s).offset(x: 21 * s, y: 81 * s)
         Plane(size: 187 * s).offset(x: 104 * s, y: 0)
@@ -116,11 +116,11 @@ component Messages(s, t) {
 }
 
 component Breakdown(s) {
-    let endings = ["person": tr("in private chats.", "в личных чатах."), "group": tr("in groups.", "в группах."), "bot": tr("in chats with bots.", "в чатах с ботами."), "other": tr("in other chats.", "в других чатах.")]
+    let endings = ["person": recapText("in private chats.", "в личных чатах."), "group": recapText("in groups.", "в группах."), "bot": recapText("in chats with bots.", "в чатах с ботами."), "other": recapText("in other chats.", "в других чатах.")]
     let rh = count(data.split) > 3 ? 31 : 40
     ZStack(alignment: .topLeading) {
         Headline(value: "\(data.percent)%", size: 86, w: 312, h: 102, s: s, color: blue)
-        Line(value: tr("of your messages were", "ваших сообщений"), size: 26, w: 312, h: 33, s: s, color: ink).offset(y: 94 * s)
+        Line(value: recapText("of your messages were", "ваших сообщений"), size: 26, w: 312, h: 33, s: s, color: ink).offset(y: 94 * s)
         Line(value: endings[data.largest], size: 26, w: 312, h: 33, s: s, color: ink).offset(y: 125 * s)
         HStack(spacing: 4 * s) {
             for part, i in slice(data.split, 0, 4) key i {
@@ -132,7 +132,7 @@ component Breakdown(s) {
                 Rect().fill(rule).frame(width: 312 * s, height: s)
                 HStack(spacing: 10 * s) {
                     Circle().fill(part.color).frame(width: 11 * s, height: 11 * s)
-                    Text(tr(part.en, part.ru)).font(size: 16 * s).color(ink).lineLimit(1).grow(1)
+                    Text(recapText(part.en, part.ru)).font(size: 16 * s).color(ink).lineLimit(1).grow(1)
                     Text(number(part.v)).font(size: 16 * s, weight: .semibold).color(ink)
                 }.frame(width: 312 * s, height: (rh - 1) * s)
             }
@@ -162,11 +162,11 @@ component Ranking(rows, kind, s) {
 component People(s, t) {
     let best = data.people[0].name
     let tie = count(data.people) > 1 && data.people[0].v == data.people[1].v
-    let intro = tie ? tr("One of your top chats", "Один из лидеров") : tr("You messaged", "Ваш главный чат")
-    let detail = tr(tie ? "tied for first place." : "more than anyone else.", "по числу сообщений.")
+    let intro = tie ? recapText("One of your top chats", "Один из лидеров") : recapText("You messaged", "Ваш главный чат")
+    let detail = recapText(tie ? "tied for first place." : "more than anyone else.", "по числу сообщений.")
     let total = number(data.stats[0].v)
     let top = count(data.people)
-    let caption = tr("Top \(top) of \(total) \(t.person) by messages sent", "Топ-\(top) по сообщениям · Всего \(total) \(t.person)")
+    let caption = recapText("Top \(top) of \(total) \(t.person) by messages sent", "Топ-\(top) по сообщениям · Всего \(total) \(t.person)")
     ZStack(alignment: .topLeading) {
         Line(value: intro, size: 23, w: 312, h: 31, s: s, color: ink).offset(y: 17 * s)
         Headline(value: best, size: 89, w: 312, h: 96, s: s, color: blue).offset(y: 44 * s)
@@ -178,9 +178,9 @@ component People(s, t) {
 
 component Publishing(groups, s, t) {
     let value = number(groups ? data.stats[1].v : data.stats[3].v)
-    let title = groups ? tr("You wrote in", "Вы писали в") : tr("You published", "Вы опубликовали")
-    let noun = groups ? tr(value == "1" ? "group chat." : "group chats.", t.group + ".") : tr("channel " + t.post + ".", t.post + " в каналах.")
-    let caption = groups ? tr("Most messages sent", "Больше всего сообщений") : tr("Channels by post count", "Каналы по числу постов")
+    let title = groups ? recapText("You wrote in", "Вы писали в") : recapText("You published", "Вы опубликовали")
+    let noun = groups ? recapText(value == "1" ? "group chat." : "group chats.", t.group + ".") : recapText("channel " + t.post + ".", t.post + " в каналах.")
+    let caption = groups ? recapText("Most messages sent", "Больше всего сообщений") : recapText("Channels by post count", "Каналы по числу постов")
     ZStack(alignment: .topLeading) {
         Line(value: title, size: 23, w: 312, h: 30, s: s, color: ink).offset(y: (groups ? 3 : 18) * s)
         Headline(value: value, size: groups ? 80 : 88, w: 312, h: 94, s: s, color: blue).offset(y: (groups ? 21 : 47) * s)
@@ -192,14 +192,14 @@ component Publishing(groups, s, t) {
 
 component Stickers(s, t) {
     ZStack(alignment: .topLeading) {
-        Line(value: tr("People used your", "Ваши стикеры"), size: 25, w: 233, h: 32, s: s, color: ink).offset(y: 15 * s)
-        Line(value: tr("stickers and emoji", "и эмодзи отправили"), size: 25, w: 233, h: 32, s: s, color: ink).offset(y: 46 * s)
+        Line(value: recapText("People used your", "Ваши стикеры"), size: 25, w: 233, h: 32, s: s, color: ink).offset(y: 15 * s)
+        Line(value: recapText("stickers and emoji", "и эмодзи отправили"), size: 25, w: 233, h: 32, s: s, color: ink).offset(y: 46 * s)
         Sticker(size: 65 * s).offset(x: 245 * s, y: 15 * s)
         Headline(value: number(data.uses), size: 81, w: 312, h: 92, s: s, color: blue).offset(y: 85 * s)
         Line(value: t.times + ".", size: 25, w: 312, h: 34, s: s, color: ink).offset(y: 166 * s)
         Rect().fill(rule).frame(width: 312 * s, height: s).offset(y: 228 * s)
-        Line(value: tr("\(data.share)% of uses across your", "\(data.share)% отправок из ваших"), size: 19, w: 312, h: 26, s: s, color: muted).offset(y: 241 * s)
-        Line(value: tr("top packs came from", "топ-наборов пришлось на"), size: 19, w: 312, h: 26, s: s, color: muted).offset(y: 266 * s)
+        Line(value: recapText("\(data.share)% of uses across your", "\(data.share)% отправок из ваших"), size: 19, w: 312, h: 26, s: s, color: muted).offset(y: 241 * s)
+        Line(value: recapText("top packs came from", "топ-наборов пришлось на"), size: 19, w: 312, h: 26, s: s, color: muted).offset(y: 266 * s)
         Headline(value: data.pack, size: 20, w: 312, h: 32, s: s, color: ink).offset(y: 292 * s)
     }.frame(width: 312 * s, height: 340 * s)
 }
@@ -241,7 +241,7 @@ component Summary(w, rh, size, s) {
         for row, i in slice(data.stats, 0, 4) key i {
             Rect().fill(i == 0 && poster == "card" ? paper : rule).frame(width: w * s, height: s)
             HStack(spacing: 6 * s) {
-                Text(tr(row.en, row.ru)).font(size: size * s).kerning(-0.02 * size * s).color(ink).lineLimit(1).grow(1)
+                Text(recapText(row.en, row.ru)).font(size: size * s).kerning(-0.02 * size * s).color(ink).lineLimit(1).grow(1)
                 Text(number(row.v)).font(size: size * s, weight: .semibold).color(ink).lineLimit(1)
             }.frame(width: w * s, height: (rh - 1) * s)
         }
@@ -250,9 +250,9 @@ component Summary(w, rh, size, s) {
 
 component ShareButton(story, s) {
     let color = story ? "#FFFFFF" : actionBlue
-    let label = story ? tr("Post to Story", "В сторис") : tr("Send to chat", "В чат")
-    let span = data.year == "" ? tr("all-time", "за всё время") : data.year
-    let request = story ? tr("Post my \(span) recap to Stories in English", "В сторис мои итоги \(span) RU") : tr("Send my \(span) recap to a chat in English", "В чат мои итоги \(span) RU")
+    let label = story ? recapText("Post to Story", "В сторис") : recapText("Send to chat", "В чат")
+    let span = data.year == "" ? recapText("all-time", "за всё время") : data.year
+    let request = story ? recapText("Post my \(span) recap to Stories in English", "В сторис мои итоги \(span) RU") : recapText("Send my \(span) recap to a chat in English", "В чат мои итоги \(span) RU")
     Button {
         ZStack {
             Rect().fill(story ? actionBlue : "#E1F0FF").frame(width: 151 * s, height: 41 * s).cornerRadius(21 * s)
@@ -331,20 +331,20 @@ component Footer(s) {
             Button {
                 HStack(spacing: 6 * s) {
                     Image("arrow.counterclockwise").color(muted).frame(width: 16 * s, height: 16 * s)
-                    Text(tr("Replay", "Ещё раз")).font(size: 15 * s, weight: .medium).color(muted)
+                    Text(recapText("Replay", "Ещё раз")).font(size: 15 * s, weight: .medium).color(muted)
                 }.frame(height: 44 * s)
             }.onTap { show(0) }
         } else {
             if page > 0 {
                 Button {
-                    Text(tr("Back", "Назад")).font(size: 15 * s).color(muted).frame(width: 73 * s, height: 44 * s)
+                    Text(recapText("Back", "Назад")).font(size: 15 * s).color(muted).frame(width: 73 * s, height: 44 * s)
                 }.onTap { show(page - 1) }
             }
             Button {
                 ZStack {
                     Rect().fill(actionBlue).frame(width: 100 * s, height: 40 * s).cornerRadius(20 * s)
                     HStack(spacing: 10 * s) {
-                        Text(tr("Next", "Далее")).font(size: 15 * s, weight: .semibold).color("#FFFFFF")
+                        Text(recapText("Next", "Далее")).font(size: 15 * s, weight: .semibold).color("#FFFFFF")
                         Image("arrow.right").color("#FFFFFF").frame(width: 17 * s, height: 17 * s)
                     }
                 }.frame(width: 100 * s, height: 44 * s)
@@ -366,7 +366,7 @@ component Recap(s, t) {
     }.frame(width: 360 * s, height: 480 * s)
     .onSwipe { show(page + direction) }
     .accessibility(pageOf(page), role: "groupWithChildren")
-    .accessibilityAction([tr("Previous", "Назад"), tr("Next", "Далее")]) { show(page + (action == 0 ? -1 : 1)) }
+    .accessibilityAction([recapText("Previous", "Назад"), recapText("Next", "Далее")]) { show(page + (action == 0 ? -1 : 1)) }
 }
 
 // The posters contain no buttons, page navigation or private rankings.

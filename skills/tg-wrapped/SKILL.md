@@ -12,9 +12,12 @@ metadata:
 
 # Telegram Wrapped
 
-Turns one year of the user's Telegram into a 1080x1920 card styled as a chat: the number of
-messages in a bubble, the year as a voice-message waveform, the top sticker, a 24-hour clock of
-when they write, top chats as a poll, and a persona in the pinned message.
+In Dictator, use the installed `tg-wrapped` plugin guide at
+`~/.harness/plugins/tg-wrapped/GUIDE.md` for `/wrapped` or a recap request. The interactive
+recap uses Paper Blue. Never ask for a theme. An install or update by itself does not
+request a count.
+
+Use the steps below for static cards from exports or JSONL in other agents.
 
 `SKILL_DIR` below is the folder this file is in. If you don't know it:
 `find ~ -path '*tg-wrapped/scripts/wrapped.py' 2>/dev/null | head -1`
@@ -39,13 +42,14 @@ was said in a chat, and not for anyone else's account.
      send `result.json`. A fresh Telegram Desktop login has to wait 24 hours or be confirmed from
      another device.
 
-2. **Ask once** which look they want: `day` (light) or `night` (dark). Offer `--private` if the
-   card is going anywhere public. It replaces chat names with "A friend" / "A group chat".
+2. **Use the defaults** unless the user requests a particular card theme. Offer `--private`
+   before sharing. It masks chat names on the cards. The handle, avatar and JSON can still
+   identify people.
 
 3. **Run it.**
 
    ```bash
-   python3 "$SKILL_DIR/scripts/wrapped.py" result.json --theme night --png
+   python3 "$SKILL_DIR/scripts/wrapped.py" result.json --png
    ```
 
    The script prints one line of JSON with the paths it wrote: `wrapped.html`, `wrapped.json`
