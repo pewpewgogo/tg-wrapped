@@ -118,11 +118,6 @@ class Fake:
             if not str(a.get("loom") or "").strip(): raise KeyError("pass name for the source, e.g. calculator")
             return {"shown": True, "message": "The widget is in the user's chat now. Reply with exactly NO_REPLY "
                                               "unless something needs their attention."}
-        if name == "show_review":                        # a card with buttons; a tap comes back as the user's message
-            acts = a.get("actions") or []
-            if len(acts) > 4 or any(len(x["message"].encode()) > 60 or x["message"].startswith("/") for x in acts):
-                raise KeyError("show_review: up to 4 buttons, each message at most 60 bytes and no command")
-            return {"shown": True, "buttons": [f'"{x['label']}" answers "{x['message']}"' for x in acts]}
         if name == "list_chats":
             if a.get("archived") or a.get("folder"): return {"chats": []}
             rows = [dict(c, last_message={"from_me": False, "date": self.history[c["id"]][-1]["date"].isoformat()})

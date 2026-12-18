@@ -1,6 +1,7 @@
 """Run from the repo root:  python3 -m unittest discover -s tests -v"""
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -668,9 +669,10 @@ class Collecting(Base):
                 return json.loads(buf.getvalue())
             got = said("start", "--fast")                            # no year named: the user picks it on a card
             self.assertEqual((got["asked"], got["reply"]), ("year", "Выберите год на карточке."), got)
-            card = next(args for tool, args in fake.calls if tool == "show_review")
-            self.assertEqual((card["title"], card["text"]), ("Итоги Telegram", "За какой год считаем?"))
-            self.assertEqual([(a["label"], a["message"]) for a in card["actions"]],
+            card = next(args for tool, args in fake.calls if tool == "send_widget")["loom"]
+            self.assertIn('state head = "Итоги Telegram"', card)
+            self.assertIn('state question = "За какой год считаем?"', card)
+            self.assertEqual(re.findall(r'"label": "([^"]+)", "ask": "([^"]+)"', card),
                              [("2026", "Итоги 2026"), ("2025", "Итоги 2025"), ("За всё время", "Итоги за всё время")])
             self.assertFalse(list((self.dir / "home-wait" / "tg-wrapped").glob("run-*.pid")))   # nothing counted yet
             got = said("start", "--fast", "--year", "2026")          # the tap: "Итоги 2026"
@@ -689,7 +691,8 @@ class Collecting(Base):
             got = said("status", "--wait")                           # nothing runs: it answers at once
             self.assertEqual(([r["run"] for r in got["runs"]], got["run"], got["finished"], got["shown"], got.get("next")),
                              (["fast-2026", "fast"], "fast", True, True, None))   # the latest on top, its say again,
-            self.assertEqual([c[0] for c in fake.calls].count("send_widget"), 2)    # and no second recap
+            recaps = [c for c in fake.calls if c[0] == "send_widget" and c[1].get("name") == "tg-recap"]
+            self.assertEqual(len(recaps), 2)                         # and no second recap (the year card aside)
         finally:
             server.shutdown()
             for k, v in old.items():
@@ -1359,9 +1362,19 @@ class Recap(Base):
                 mock.patch.object(wrapped, "_recap_year", return_value=2025):          # January 2026: last year first
             self.assertEqual(wrapped._ask_year("en"), {"asked": "year", "reply": "Pick the year on the card."})
         (tool, card), extra = asked.call_args.args, asked.call_args.kwargs
-        self.assertEqual((tool, extra["service"], [a["message"] for a in card["actions"]]),
-                         ("show_review", "widgets", ["Recap 2025", "Recap 2024", "Recap for all time"]))
-        self.assertTrue(all(len(a["message"].encode()) <= 60 for a in card["actions"]))   # Dictator's limit
+        # Sent like the recap, by name with the state written into the source. show_review's card, which sends
+        # its state beside the source, Telegram for macOS didn't show.
+        self.assertEqual((tool, extra["service"], sorted(card)), ("send_widget", "widgets", ["loom", "name"]))
+        asks = re.findall(r'"ask": "([^"]+)"', card["loom"])
+        self.assertEqual(asks, ["Recap 2025", "Recap 2024", "Recap for all time"])
+        self.assertTrue(all(len(a.encode()) <= 60 and not a.startswith("/") for a in asks))   # Dictator's limit
+        for loop in re.findall(r"^\s*for .+? in (.+?) key ", card["loom"], flags=re.M):
+            self.assertTrue(loop.startswith("slice("), loop)                  # send_widget refuses unbounded loops
+        self.assertIn('emit("ask", choice.ask)', card["loom"])
+        with mock.patch.object(wrapped, "harness", return_value={"shown": False, "error": "no chat"}), \
+                mock.patch.object(wrapped, "_recap_year", return_value=2026):
+            got = wrapped._ask_year("en")                                      # a no is asked in words too
+        self.assertEqual((got["reply"], got["card"]), ("Which year should I count: 2026, 2025 or all time?", "no chat"))
 
     def test_the_recap_goes_into_the_chat_by_itself(self):
         """The widget command puts the recap in the chat itself: an agent that sent it read send_widget's

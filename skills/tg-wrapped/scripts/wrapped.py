@@ -3872,18 +3872,57 @@ ASK_YEAR = {
 }
 
 
+# The year card: Dictator's own review card (MIT, Telegram Messenger LLP), drawn as a widget of our own.
+# show_review sends that card's state beside its source, with no name, and Telegram for macOS showed nothing
+# in the chat (18.12). The same card with its state written into the source, sent by name like the recap, it
+# draws. A tap comes back as the user's message, through emit("ask").
+YEAR_CARD = r"""title "Year"
+state head = ""
+state question = ""
+state note = ""
+state choices = []
+state chosen = -1
+
+VStack(spacing: 12, alignment: .leading) {
+    HStack(spacing: 10) {
+        ZStack {
+            Rect().frame(width: 32, height: 32).background(.accent).cornerRadius(10)
+            Image("calendar").frame(width: 16, height: 16).color(.accentText)
+        }
+        Text(head).font(size: 15, weight: .semibold).lineLimit(1)
+    }
+    Text(question).font(size: 14).padding(h: 12, v: 10).fillWidth().background(.card).cornerRadius(14)
+    if note != "" { Text(note).font(size: 12).color(.secondary) }
+    for choice, i in slice(choices, 0, 4) key i {
+        Button(choice.label) {
+            if chosen < 0 {
+                chosen = i
+                emit("ask", choice.ask)
+            }
+        }.fillWidth().opacity(chosen < 0 || chosen == i ? 1 : 0.45).background(i == 0 ? .accent : .surface).color(i == 0 ? .accentText : .accent).id("year-\(i)")
+    }
+}.padding(14).fillWidth().background(.surface).cornerRadius(20)
+"""
+
+
 def _ask_year(lang):
-    """/wrapped with no year: which one, on a card in the chat (Dictator's show_review with buttons of its own:
-    this year, the last one, all time). A tap comes back as the user's message, "Recap 2025", and the agent
-    starts that count. Asked, not guessed: a year counts its own chats only, so a wrong guess is a second
-    count. With no card (an older Dictator, two chats at work at once) the agent asks in words."""
+    """/wrapped with no year: which one, on a card in the chat with three buttons (this year, the last one, all
+    time). A tap comes back as the user's message, "Recap 2025", and the agent starts that count. Asked, not
+    guessed: a year counts its own chats only, so a wrong guess is a second count. With no card (an older
+    Dictator, two chats at work at once) the agent asks in words."""
     year = _recap_year()
     question, note, pick, plain, said, every, said_all = ASK_YEAR[lang if lang in ASK_YEAR else "en"]
-    actions = [{"label": str(y), "message": said.format(year=y)} for y in (year, year - 1)]
-    actions.append({"label": every, "message": said_all})
+    choices = [{"label": str(y), "ask": said.format(year=y)} for y in (year, year - 1)]
+    choices.append({"label": every, "ask": said_all})
+    slots = {"state head": RECAP[lang if lang in RECAP else "en"]["recap"], "state question": question,
+             "state note": note, "state choices": choices}
+    source = YEAR_CARD
+    for slot, value in slots.items():
+        source = re.sub(rf"^{slot} = .*$", lambda m: f"{slot} = {_loom(value)}", source, count=1, flags=re.M)
     try:
-        harness("show_review", {"title": RECAP[lang if lang in RECAP else "en"]["recap"], "text": question,
-                                "note": note, "actions": actions}, service="widgets", timeout=60)
+        got = harness("send_widget", {"name": "tg-recap-year", "loom": source}, service="widgets", timeout=60)
+        if isinstance(got, dict) and got.get("shown") is False:
+            raise RuntimeError(str(got.get("error") or got.get("message") or "not shown"))
         return {"asked": "year", "reply": pick}
     except Exception as error:
         return {"asked": "year", "reply": plain.format(a=year, b=year - 1), "card": str(error)[:200] or "no card"}
