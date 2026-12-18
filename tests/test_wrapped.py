@@ -642,6 +642,7 @@ class Collecting(Base):
                               got["error"]), ("fast-2026", True, False, True, 0, None), got)
             self.assertEqual(got["lang"], "ru")                      # Telegram's language, kept for widget
             self.assertEqual(got["next"], "tg-wrapped widget --year 2026 --lang ru")   # nothing to wait for
+            self.assertNotIn("messages", got)                        # no stale progress next to the recap's count
             self.assertEqual((self.dir / "home-wait" / "tg-wrapped" / "lang").read_text(), "ru")
             self.assertEqual(json.loads(Path(got["summary"]).read_text())["year"], 2026)
             got = said("start", "--all", "--lang", "en")             # all time, in the user's language

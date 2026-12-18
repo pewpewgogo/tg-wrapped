@@ -3796,10 +3796,12 @@ def _runs(root):
                     if "done" in row:
                         last = row
         cur = (last or {}).get("current") or last or {}
+        # How far it got, until it is done: then the last progress line is stale (posts in, chats it had left),
+        # and an agent quoted it next to the recap's own count.
+        progress = {} if finished else {"messages": cur.get("messages"), "left": cur.get("left")}
         runs.append({"run": name, "running": alive, "finished": finished,
                      "summary": str(root / f"summary-{name}.json") if finished else None,
-                     "messages": cur.get("messages"), "left": cur.get("left"), "incomplete": incomplete,
-                     "error": None if alive or finished else error or tail})
+                     **progress, "incomplete": incomplete, "error": None if alive or finished else error or tail})
     return runs
 
 

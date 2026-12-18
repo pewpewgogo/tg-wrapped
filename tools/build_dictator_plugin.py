@@ -73,7 +73,7 @@ RECAP = """\
 
 `tg-wrapped` counts the user's Telegram messages in the VM and shows them as a live recap widget.
 LANG is ru or en: the language of the words the user adds to /wrapped or writes, or the one you
-know they prefer. Talk to the user in it.
+know they prefer. Talk to the user in it, only where this guide says to: don't narrate your steps.
 
 1. Count: `tg-wrapped start --lang LANG` counts this year; add `--year Y` for a year Y they name,
    or `--all` for all time ("за всё время"). If you can't tell LANG, leave `--lang` out: Telegram's
@@ -81,9 +81,8 @@ know they prefer. Talk to the user in it.
    says `finished`, or `running` and how far it got. While it is running, say one short line and
    run the `next` it prints, `tg-wrapped status --wait`, until `finished`, in this same turn: a
    background job wakes nobody when it ends. The first count takes 2 to 15 minutes. If Dictator
-   asks whether to keep the program running, ask the user to press Allow; reading messages must be
-   allowed. Near the end it asks for the list of the user's bots (one card: it counts the bots made
-   in @BotFather's mini app) and asks @Stickers for the numbers of the user's own sticker sets, by
+   asks to keep the program running or to read messages, ask the user to press Allow. Near the end
+   it asks for the user's bots (one card) and asks @Stickers for their sticker sets' numbers by
    message: Dictator shows a card for each, the user allows them or not. On an `error`, or
    `incomplete` above 0, say so and run the same start again: it goes on from where it stopped.
 2. Once `finished`, run the `next` it prints: `tg-wrapped widget` for that count. Then send_widget
@@ -108,11 +107,11 @@ GUIDE = RECAP.replace("`tg-wrapped start --lang LANG`", "`tg-wrapped start --fas
 ## Only when the user asks
 
 - The PNG card, when they ask for a card or name day, night or a look (chat, stickers, wire,
-  plane): after step 1, `tg-wrapped card --year Y --lang LANG --theme night --png` (Y and LANG as
-  in step 2's `next`; all time: no `--year`; ask day or night unless named; `--style NAME` for a look; `--private` hides names,
-  only when asked). If it prints `png` null, call mcp__harness__install_packages with apt
-  ["chromium", "fonts-noto-color-emoji"], say the VM restarts, then run it again. Never pip or
-  npm. Send the png with send_file, as drawn.
+  plane): after step 1, `tg-wrapped card --year Y --lang LANG --theme night --png` (Y and LANG
+  as in step 2's `next`; all time: no `--year`; ask day or night unless named; `--style NAME` for
+  a look; `--private` hides names, only when asked). If it prints `png` null, call
+  mcp__harness__install_packages with apt ["chromium", "fonts-noto-color-emoji"], say the VM
+  restarts, then run it again. Never pip or npm. Send the png with send_file, as drawn.
 - Full mode (hours, words, streaks; it reads every message, so it takes hours):
   `tg-wrapped start --year Y --lang LANG`, then `tg-wrapped ~/tg-wrapped/messages-Y.jsonl --year Y
   --lang LANG --png --out ~/tg-wrapped/wrapped-Y.html`, and send every png in `cards`.
