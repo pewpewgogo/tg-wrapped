@@ -22,8 +22,11 @@ func labels() = recapText(data.en, data.ru)
 func number(v) = russian ? replace(v, ",", " ") : v
 func period() = data.year == "" ? recapText("All time", "Всё время") : data.year
 func owner() = data.head == "" ? recapText("My recap", "Мои итоги") : data.head
-func liveScale() = min(1.15, box.width / 360)
-func tall() = poster == "story" ? round(box.width * 16 / 9) : (poster == "card" ? round(box.width * 9 / 16) : round(480 * liveScale()))
+// Telegram can lay the card out at width 0 before it knows the bubble. Scaled by that, the card stayed a
+// blank strip, so until a width arrives it is drawn at its design width.
+func wide() = box.width > 0 ? box.width : 360
+func liveScale() = min(1.15, wide() / 360)
+func tall() = poster == "story" ? round(wide() * 16 / 9) : (poster == "card" ? round(wide() * 9 / 16) : round(480 * liveScale()))
 func current() = data.pages[min(page, count(data.pages) - 1)]
 func pageOf(i) = recapText("Page \(i + 1) of \(count(data.pages))", "Страница \(i + 1) из \(count(data.pages))")
 
@@ -417,9 +420,9 @@ component Card(s, t) {
 ZStack {
     Rect().fill(paper).fillWidth().fillHeight()
     if poster == "story" {
-        Story(s: box.width / 360, t: labels())
+        Story(s: wide() / 360, t: labels())
     } else if poster == "card" {
-        Card(s: box.width / 720, t: labels())
+        Card(s: wide() / 720, t: labels())
     } else {
         Recap(s: liveScale(), t: labels())
     }

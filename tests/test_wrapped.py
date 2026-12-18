@@ -1604,6 +1604,9 @@ class Recap(Base):
         # check_widget passes it, send_widget refuses it.
         for loop in re.findall(r"^\s*for .+? in (.+?) key ", source, flags=re.M):
             self.assertTrue(loop.startswith("slice("), loop)
+        # Telegram may lay the card out at width 0 first: everything sized from the width goes through wide().
+        self.assertIn("func wide() = box.width > 0 ? box.width : 360", source)
+        self.assertEqual(source.count("box.width"), 2)
 
 
 class Patience(unittest.TestCase):
