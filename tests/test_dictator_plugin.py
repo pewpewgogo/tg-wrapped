@@ -376,6 +376,27 @@ class PlugAndPlay(unittest.TestCase):
                     self.assertIn('state russian = true', page)
                     self.assertNotIn("phone.fill", public)
                     self.assertNotIn('"people": [', public)
+                    # The share buttons: Telegram runs the handler setup wrote with what a button emits, and the
+                    # poster goes out with no agent in between: the picture into this chat, or a Story.
+                    handler = vm.home / "widgets" / "tg-recap" / "handler"
+                    for kind, answer, tool in (("chat", "В чате ✓", "send_file"), ("story", "Выложено ✓", "post_story")):
+                        before = len(fake.calls)
+                        done = subprocess.run([str(handler), f"{kind} {'2026' if year else 'all'} ru"],
+                                              env=dict(env, no_proxy="*"), cwd=handler.parent, capture_output=True,
+                                              text=True, timeout=60, stdin=subprocess.DEVNULL)
+                        self.assertEqual((done.returncode, done.stdout.strip()), (0, answer), done.stderr)
+                        tools = [t for t, _ in fake.calls[before:]]
+                        self.assertEqual(tools, ["preview_widget", tool], tools)   # no my_profile: no account check
+                        drawn, sent = (b for _, b in fake.calls[before:])
+                        self.assertEqual(drawn["name"], "tg-recap-" + ("story" if kind == "story" else "card"))
+                        self.assertNotIn("phone.fill", drawn["loom"])              # the public poster, not the recap
+                        self.assertTrue(base64.b64decode(sent["data"]).startswith(b"\x89PNG"))
+                        self.assertEqual(Path(sent["path"]).read_bytes(), base64.b64decode(sent["data"]))
+                    taps = [json.loads(line) for line in (root / "share.log").read_text(encoding="utf-8").splitlines()]
+                    self.assertEqual([t["sent"] for t in taps[-2:]], [True, True])
+                    bad = subprocess.run([str(handler), "story 2026 ru; rm -rf ~"], env=env, capture_output=True,
+                                         text=True, timeout=60, stdin=subprocess.DEVNULL)
+                    self.assertNotEqual(bad.returncode, 0)                          # only the button's words
                     if not card:
                         continue
                     drawn = run(card.group(1).replace(" --year Y", year))

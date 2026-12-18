@@ -2,9 +2,17 @@
 
 Nobody knows the exact shape of the real results from outside Dictator, so the collector is tested
 against two spellings of the same data and has to count both the same way."""
-import datetime as dt, http.server, json, os, random, sys, threading
+import base64, datetime as dt, http.server, json, os, random, struct, sys, threading, zlib
 
 DELAY = float(os.environ.get("FAKE_DELAY") or 0)
+
+def png(width=9, height=16):
+    """A plain PNG of that size, the way Dictator's renderer answers preview_widget."""
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    rows = b"".join(b"\0" + b"\xff\xff\xff" * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 def build(seed=3):
     rnd = random.Random(seed)
@@ -118,6 +126,13 @@ class Fake:
             if not str(a.get("loom") or "").strip(): raise KeyError("pass name for the source, e.g. calculator")
             return {"shown": True, "message": "The widget is in the user's chat now. Reply with exactly NO_REPLY "
                                               "unless something needs their attention."}
+        if name == "preview_widget":                     # the saved widget, drawn
+            if not str(a.get("loom") or "").strip(): raise KeyError("pass name for the source, e.g. calculator")
+            return {"data": base64.b64encode(png(*((9, 16) if "story" in a["name"] else (16, 9)))).decode(),
+                    "mime_type": "image/png", "name": a["name"] + ".png", "texts": [], "tree": []}
+        if name in ("send_file", "post_story"):          # the guest bridge sends the file's bytes along
+            if not base64.b64decode(a.get("data") or "").startswith(b"\x89PNG"): raise KeyError("no file at " + str(a.get("path")))
+            return {"sent": True, "message": "The file is in the user's chat now."} if name == "send_file" else {"story_id": 7}
         if name == "list_chats":
             if a.get("archived") or a.get("folder"): return {"chats": []}
             rows = [dict(c, last_message={"from_me": False, "date": self.history[c["id"]][-1]["date"].isoformat()})

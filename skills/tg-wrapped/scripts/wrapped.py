@@ -3579,6 +3579,7 @@ def _paper_data(root, me, f, year, poster):
     key = "uses" if year else "ever"
     sets = sorted((r for r in (f.get("packs") or {}).get("rows") or [] if r.get(key)), key=lambda r: -r[key])[:5]
     uses = sum(r[key] for r in sets)
+    installs = sum(int(r.get("installs" if year else "ever_installs") or 0) for r in sets)   # of the same packs
     raw = _extra_data(root, f, year)
     for lang, t in RECAP.items():
         w = Words(lang)
@@ -3593,7 +3594,7 @@ def _paper_data(root, me, f, year, poster):
     data.update(thisYear=year == dt.date.today().year, pages=[p for p, keep in pages if keep],
                 split=split, largest=largest["kind"],
                 percent=round(100 * largest["n"] / n) if n else 0, people=people, groups=groups, channels=channels,
-                uses=fmt(uses), pack=_short(sets[0]["name"]) if sets else "",
+                uses=fmt(uses), installs=fmt(installs) if installs else "", pack=_short(sets[0]["name"]) if sets else "",
                 share=round(100 * sets[0][key] / uses) if uses else 0)
     return data
 
@@ -3789,8 +3790,105 @@ def share(argv):
     got = _widget(["--poster", "story" if story else "card", *([] if argv[1] == "all" else ["--year", argv[1]]),
                    "--lang", lang])
     got.pop("run")
-    got["then"] = "post_story its png" if story else "ask which chat, then send_file its png there"
+    got["then"] = "post_story its png" if story else "send_file its png here"
     print(json.dumps(got, ensure_ascii=False))
+    return 0
+
+
+# A share button's tap, as the recap's handler gets it from emit("request") (1 to 64 bytes): what to make, of
+# which count (a year or all), in the language the recap shows.
+TAP = re.compile(r"(story|chat) ((?:19|20)[0-9]{2}|all) (ru|en)")
+TAP_TIME = 24          # Dictator gives a handler 30 s; the rest is python starting and the answer's way back
+TAPPED = {"ru": {"chat": "В чате ✓", "story": "Выложено ✓", "chat_wait": "Отправляю…", "story_wait": "Подтвердите",
+                 "no": "Не вышло: "},
+          "en": {"chat": "In the chat ✓", "story": "Posted ✓", "chat_wait": "Sending…", "story_wait": "Confirm it",
+                 "no": "Couldn't share: "}}
+
+
+def tap(argv):
+    """tg-wrapped tap "story|chat YEAR|all ru|en": a share button's tap, with no agent in between. Telegram's
+    Loom runs ~/widgets/tg-recap/handler (setup writes it) with what the button emits, and the handler runs
+    this. The count's poster is drawn by Dictator's own renderer (preview_widget) and sent through the same
+    bridge the recap came by: «В чат» puts the picture into this chat, where it forwards like any photo;
+    «В сторис» posts it as a Story, which Dictator asks the user to allow. Prints the button's new words (the
+    handler's answer); a failure goes to stderr, which the recap shows. Each tap is noted in share.log."""
+    import base64
+    import select
+    import time
+    begun = time.time()
+    got = TAP.fullmatch(" ".join(argv).strip())
+    if not got:
+        raise SystemExit("tg-wrapped: usage: tg-wrapped tap \"story|chat YEAR|all ru|en\"")
+    kind, span, lang = got.groups()
+    words, story = TAPPED[lang], kind == "story"
+    root = Path("~/tg-wrapped").expanduser()
+
+    def note(**fields):
+        try:
+            with open(root / "share.log", "a", encoding="utf-8") as out:
+                out.write(json.dumps({"at": round(time.time()), "tap": " ".join(got.groups()), **fields},
+                                     ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+    def fail(why):
+        note(error=why, seconds=round(time.time() - begun, 1))
+        raise SystemExit(words["no"] + why)
+
+    try:
+        poster = _widget(["--poster", kind if story else "card", *([] if span == "all" else ["--year", span]),
+                          "--lang", lang])
+        drawn = harness("preview_widget", {"name": poster["widget"], "loom": Path(poster["file"]).read_text(
+            encoding="utf-8")}, service="widgets", timeout=max(5.0, TAP_TIME - 6 - (time.time() - begun)))
+    except SystemExit as error:                               # no count yet, a damaged template
+        fail(str(error.code).removeprefix("tg-wrapped: "))
+    except Exception as error:
+        fail((str(error) or type(error).__name__)[:200])
+    picture = base64.b64decode((drawn or {}).get("data") or "") if isinstance(drawn, dict) else b""
+    if picture[:8] != b"\x89PNG\r\n\x1a\n":
+        fail("Dictator drew no picture")
+    size = int.from_bytes(picture[16:20], "big"), int.from_bytes(picture[20:24], "big")
+    png = root / "share" / f"{poster['widget']}-{span}.png"
+    png.parent.mkdir(parents=True, exist_ok=True)
+    tmp = png.with_name(f"{png.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(picture)
+    os.replace(tmp, png)
+    # The send goes on in a process of its own, so a Story waiting for the user's Allow outlives the handler's
+    # 30 s; the handler answers with what it knows by then. Its own session: Dictator stops the handler's.
+    # Nothing of it may hold the handler's output open, or Dictator waits for it to the end.
+    r, w = os.pipe()
+    child = os.fork()
+    if child == 0:
+        try:
+            os.close(r)
+            os.setsid()
+            null = os.open(os.devnull, os.O_RDWR)
+            for fd in (0, 1, 2):
+                os.dup2(null, fd)
+            args = {"path": str(png), "name": png.name, "data": base64.b64encode(picture).decode()}
+            try:
+                if story:
+                    harness("post_story", args, service="telegram", timeout=600)
+                else:
+                    harness("send_file", args, service="widgets", timeout=120)
+                outcome = "ok"
+            except Exception as error:
+                outcome = "no " + ((str(error) or type(error).__name__)[:200])
+            note(sent=outcome == "ok", error=None if outcome == "ok" else outcome[3:], png=list(size),
+                 seconds=round(time.time() - begun, 1))
+            try:
+                os.write(w, outcome.encode()[:1000])
+            except OSError:                                   # the handler is gone: share.log has it
+                pass
+        finally:
+            os._exit(0)
+    os.close(w)
+    ready, _, _ = select.select([r], [], [], max(1.0, TAP_TIME - (time.time() - begun)))
+    outcome = os.read(r, 1024).decode(errors="replace") if ready else ""
+    os.close(r)
+    if outcome.startswith("no "):
+        raise SystemExit(words["no"] + outcome[3:])
+    print(words[kind] if outcome == "ok" else words[kind + "_wait"])
     return 0
 
 
@@ -4326,10 +4424,12 @@ def main(argv=None):
     import time
     _BEGUN = time.time()
     names = {"collect": "collect", "summary": "summary", "start": "start", "card": "fast_card", "widget": "widget",
-             "_fast": "_fast_run", "_loop": "_loop", "status": "status", "recap": "recap", "share": "share"}
+             "_fast": "_fast_run", "_loop": "_loop", "status": "status", "recap": "recap", "share": "share",
+             "tap": "tap"}
     commands = {k: globals()[f] for k, f in names.items() if f in globals()}   # the plugin's copy has fewer
     if argv[:1] and argv[0] in commands:
-        if argv[0] != "_loop":                           # the run's own steps: start already did this
+        # The run's own steps: start already did this. A tap draws the count on screen, quickly, outside a turn.
+        if argv[0] not in ("_loop", "tap"):
             account()
         return commands[argv[0]](argv[1:])
     if argv[:1] == ["--version"]:

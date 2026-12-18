@@ -1554,12 +1554,18 @@ class Recap(Base):
     def test_paper_blue_pages_in_both_languages(self):
         from unittest import mock
         root = self.home()
-        packs = {"rows": [{"name": "Orbits", "uses": 10, "ever": 120}, {"name": "Clouds", "uses": 30, "ever": 50}]}
+        packs = {"rows": [{"name": "Orbits", "uses": 10, "ever": 120, "installs": 1200, "ever_installs": 5000},
+                          {"name": "Clouds", "uses": 30, "ever": 50, "installs": 34}]}
         f = dict(self.SUMMARY, packs=packs)
         (root / "summary-fast-2026.json").write_text(json.dumps(f))
         with mock.patch.object(wrapped, "_extra_data", return_value=self.EXTRAS) as extras:
             data = wrapped._paper_data(root, {"name": "Alex Doe"}, f, 2026, None)
-        extras.assert_called_once()
+            ever = wrapped._paper_data(root, {"name": "Alex Doe"}, f, None, None)
+            none = wrapped._paper_data(root, {"name": "Alex Doe"}, dict(f, packs={"rows": [{"name": "O", "uses": 3}]}),
+                                       2026, None)
+        self.assertEqual((data["installs"], ever["installs"], none["installs"]), ("1,234", "5,000", ""))   # the same packs'
+        template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+        self.assertIn('if data.installs != "" {', template[template.index("component Stickers("):])
         self.assertEqual(data["pages"], ["sent", "split", "people", "groups", "channels", "stickers", "more", "final"])
         self.assertEqual((data["head"], data["largest"], data["percent"]), ("Alex", "person", 67))
         self.assertEqual((data["people"][0]["name"], data["groups"][0]["name"]), ("Mira", "Ship It Crew"))
@@ -1601,41 +1607,100 @@ class Recap(Base):
             extras.assert_called_once()              # the live recap only, even without the cache
             asked.assert_not_called()
 
-    def test_a_share_button_asks_for_its_command(self):
-        """A share button's tap comes back as the user's message with the command it stands for, in the language
-        the recap shows, 1 to 60 bytes; share writes that count's poster for preview_widget and says what then."""
+    def test_a_share_button_runs_its_handler(self):
+        """A share button's tap runs the recap's own handler (emit "request", 1 to 64 bytes) with what to make, of
+        which count and in which language, and tap reads exactly that. Through the agent the taps went astray
+        (filmed: asked in a chat without the guide, it sent nothing). share stays for the agent, when the user
+        asks in words: it writes that count's poster for preview_widget and says what then."""
         import contextlib
         import io
-        import re
         from unittest import mock
         self.home()
         template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
-        button = template[template.index("component ShareButton"):]
-        labels = re.search(r'let label = story \? recapText\("([^"]+)", "([^"]+)"\) : '
-                           r'recapText\("([^"]+)", "([^"]+)"\)', button).groups()
-        self.assertIn('+ ": tg-wrapped share " + (story ? "story " : "chat ") + span + (russian ? " ru" : " en")',
+        button = template[template.index("component ShareButton"):template.index("component Final(")]
+        self.assertIn('let request = kind + " " + (data.year == "" ? "all" : data.year) + (russian ? " ru" : " en")',
                       button)
-        for label, kind, lang in ((labels[0], "story", "en"), (labels[1], "story", "ru"),
-                                  (labels[2], "chat", "en"), (labels[3], "chat", "ru")):
-            for year in ("2026", ""):
-                ask = (f"{label} {year}" if year else label) + f": tg-wrapped share {kind} {year or 'all'} {lang}"
-                self.assertLessEqual(len(ask.encode()), 60, ask)            # emit("ask") takes 1 to 60 bytes
-                command = ask.split(": ", 1)[1].split()
-                self.assertEqual(command[:2], ["tg-wrapped", "share"])
-                with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), \
-                        mock.patch.object(wrapped, "harness") as asked, contextlib.redirect_stdout(io.StringIO()) as out:
-                    self.assertEqual(wrapped.share(command[2:]), 0)
-                asked.assert_not_called()                                    # a poster is drawn, not sent
-                got = json.loads(out.getvalue())
-                poster = "tg-recap-" + ("story" if kind == "story" else "card")
-                self.assertEqual((got["widget"], got["next"]), (poster, f'preview_widget {{"name": "{poster}"}}'))
-                self.assertEqual(got["then"], "post_story its png" if kind == "story" else
-                                 "ask which chat, then send_file its png there")
-                source = Path(got["file"]).read_text(encoding="utf-8")
-                self.assertIn(f"state russian = {'true' if lang == 'ru' else 'false'}", source)
-                self.assertIn(f'"year": "{year}"', source)                   # that count's: all time has no year
+        self.assertIn('emit("request", request)', button)
+        self.assertNotIn('emit("ask"', button)
+        for name in ("response", "responseError", "asked"):              # Telegram's answer, and whose it is
+            self.assertIn(f'state {name} = ""', template)
+        self.assertIn('if responseError != "" {', template[template.index("component Final("):])
+        for kind in ("story", "chat"):
+            for year in ("2026", "all"):
+                for lang in ("ru", "en"):
+                    request = f"{kind} {year} {lang}"
+                    self.assertTrue(1 <= len(request.encode()) <= 64)
+                    self.assertTrue(wrapped.TAP.fullmatch(request), request)
+        for bad in ("story 2026", "story 2026 de", "post 2026 ru", "story 2026 ru; ls", "chat 1812 ru"):
+            with self.assertRaises(SystemExit):
+                wrapped.tap([bad])
+        for kind in ("story", "chat"):
+            with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), \
+                    mock.patch.object(wrapped, "harness") as asked, contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(wrapped.share([kind, "2026", "ru"]), 0)
+            asked.assert_not_called()                                    # a poster is drawn, not sent
+            got = json.loads(out.getvalue())
+            poster = "tg-recap-" + ("story" if kind == "story" else "card")
+            self.assertEqual((got["widget"], got["next"]), (poster, f'preview_widget {{"name": "{poster}"}}'))
+            self.assertEqual(got["then"], "post_story its png" if kind == "story" else "send_file its png here")
+            source = Path(got["file"]).read_text(encoding="utf-8")
+            self.assertIn("state russian = true", source)
+            self.assertIn('"year": "2026"', source)
         with self.assertRaises(SystemExit):
             wrapped.share(["story"])
+
+    def test_a_tap_shares_without_the_agent(self):
+        """tap draws the count's poster with Dictator's renderer and sends it from a process of its own, so a
+        Story waiting for the user's Allow outlives the handler's 30 s; the button says what is known by then.
+        A failure goes to stderr, which the recap shows in its summary's place, and every tap to share.log."""
+        import base64
+        import contextlib
+        import io
+        import warnings
+        from unittest import mock
+        self.home()
+        picture = base64.b64encode(fake_dictator.png()).decode()
+
+        def dictator(tool, args=None, service="telegram", timeout=180):
+            if tool == "preview_widget":
+                return {"data": picture}
+            if tool == "post_story" and slow:
+                import time
+                time.sleep(3)
+            return {"sent": True}
+
+        log = self.dir / "tg-wrapped" / "share.log"
+        for kind, slow, said in (("chat", False, "В чате ✓"), ("story", False, "Выложено ✓"), ("story", True, "Подтвердите")):
+            with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "TAP_TIME", 1.5), \
+                    mock.patch.object(wrapped, "harness", side_effect=dictator), warnings.catch_warnings(), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                warnings.simplefilter("ignore", DeprecationWarning)   # the test runner has threads; a handler has none
+                self.assertEqual(wrapped.tap([f"{kind} 2026 ru"]), 0)
+            self.assertEqual(out.getvalue().strip(), said)
+        import time
+        for _ in range(50):                                   # the slow Story is still out when its tap answered
+            if len(log.read_text(encoding="utf-8").splitlines()) == 3:
+                break
+            time.sleep(0.1)
+        taps = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(t["tap"], t["sent"]) for t in taps], [("chat 2026 ru", True), ("story 2026 ru", True),
+                                                                 ("story 2026 ru", True)])
+        self.assertTrue((self.dir / "tg-wrapped" / "share" / "tg-recap-story-2026.png").read_bytes().startswith(b"\x89PNG"))
+        # No picture, or Dictator says no: the reason, in the recap's language, and nothing sent.
+        for drawn, sent, why in (({"data": ""}, None, "Не вышло: Dictator drew no picture"),
+                                 ({"data": picture}, RuntimeError("The user didn't allow post_story"),
+                                  "Не вышло: The user didn't allow post_story")):
+            def refusing(tool, args=None, service="telegram", timeout=180):
+                if tool == "preview_widget":
+                    return drawn
+                raise sent
+            with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), \
+                    mock.patch.object(wrapped, "harness", side_effect=refusing), warnings.catch_warnings(), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                warnings.simplefilter("ignore", DeprecationWarning)
+                with self.assertRaises(SystemExit) as stop:
+                    wrapped.tap(["story 2026 ru"])
+            self.assertEqual(stop.exception.code, why)
 
     def test_no_component_has_an_if_for_a_body(self):
         """A component whose body is an if has no layer: a modifier on it is dropped with a warning, and send_widget
@@ -1650,16 +1715,23 @@ class Recap(Base):
     def test_sprites_have_a_constant_scale(self):
         """send_widget refuses a sprite whose scale is worked out: "Sprite scale: is a constant number of points
         per pixel, 0…64". The script writes the one that draws each sheet at its size; nothing scales a photo,
-        since under a .scale its circle's clip came off (a square with one round corner, filmed in Telegram)."""
+        since under a .scale its circle's clip came off (a square with one round corner, filmed in Telegram).
+        A sprite draws from its frame's top left: a smaller circle showed the photo's corner (filmed), so the
+        sprite moves by half the difference and the circle shows the middle."""
         import re
         template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
-        sprites = re.findall(r"Sprite\((.*)\)", template)
+        sprites = re.findall(r"Sprite\(([^)]*)\)(\.offset\([^)]*\))?", template)
         self.assertEqual(len(sprites), 4)
-        for args in sprites:
+        for args, moved in sprites:
             self.assertRegex(args, r'^"p?\w+", clip: "still", scale: 0\.5$')
+            self.assertEqual(moved, ".offset(x: off, y: off)")
         face = template[template.index("component Face("):template.index("// </faces>")]
         self.assertNotIn(".scale(", face)
+        self.assertNotIn(".opacity(", face)                  # a photo leaves with its page, not before it
+        self.assertIn("let off = (size - (faceSizes[sheet] ?? size)) / 2", face)
         self.assertIn("}.frame(width: size, height: size).cornerRadius(size / 2).clip()", face)
+        sizes = re.search(r"^let faceSizes = (\[.*\])$", template, re.M).group(1)
+        self.assertEqual(dict(re.findall(r'"(\w+)": (\d+)', sizes)), {k: str(v) for k, v in wrapped.FACES.items()})
         # A widget with sprites is a game to Telegram, sent only with keys that do what its buttons do: "this
         # game has no keyboard controls: add on key(code, down) { … } that maps the arrows, WASD and space".
         keys = re.search(r"^on key\(code\) \{\n(.*?)^\}", template, flags=re.M | re.S)
@@ -1669,33 +1741,29 @@ class Recap(Base):
         self.assertIn('show(current() == "final" ? 0 : page + 1)', keys.group(1))
         self.assertIn("show(page - 1)", keys.group(1))
 
-    def test_pages_turn_by_their_own_transition(self):
-        """In a chat bubble Telegram plays a page's own enter and exit, but swaps a container's content at once.
-        So each page is a keyed child: the old one drifts away by its own exit, the new one comes in part by part,
-        and nothing a turn changes restarts a part still on screen."""
-        import re
+    def test_pages_turn_by_their_own_drift(self):
+        """In a chat bubble Telegram swaps a container's content at once, and a page's own exit left its photos
+        behind (sprites vanished at once; faded out first, they blinked away before the page moved: both filmed).
+        So the page on screen drifts off by its own offset, blur and opacity, which its photos follow, and then
+        the new page, a keyed child, comes in part by part. Nothing a turn changes restarts a part on screen."""
         template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
         recap = template[template.index("component Recap("):template.index("component Story(")]
         self.assertNotIn("contentTransition", recap)
+        self.assertNotIn(".transition(", recap)
         self.assertIn("for p in [page] key p {", recap)
-        self.assertIn(".transition(turn())", recap)
-        turn = re.search(r"^func turn\(\) = (.+)$", template, re.M).group(1)
-        self.assertIn('"|slideLeftFade@24/0.16+blur6"', turn)       # on: the old page drifts left
-        self.assertIn('"|slideRightFade@24/0.16+blur6"', turn)      # back: right
-        self.assertIn('reduce ? "fade', turn)
-        show = template[template.index("func show(to)"):template.index("func turn()")]
-        # The side is set before the turn; the side the new page came from changes with the page.
-        turned = "after(fade ? 0.1 : 0.02) { withAnimation(0.42) { came = dir; page = to; hide = false } }"
-        self.assertLess(show.index("dir = "), show.index(turned))
+        self.assertIn("}.offset(x: reduce ? 0 : -leaving * 24 * s).blur(reduce ? 0 : abs(leaving) * 6)"
+                      ".opacity(1 - abs(leaving))\n        }.frame(width: 360 * s, height: 352 * s).clip()", recap)
+        for gone in ("func turn()", "func photos()", "state hide", "hide ="):
+            self.assertNotIn(gone, template)
+        show = template[template.index("func show(to)"):template.index("on key(code)")]
+        self.assertIn("&& leaving == 0 {", show)                  # a tap while a page drifts off is dropped
+        drift = "withAnimation(0.16) { leaving = dir }"
+        self.assertLess(show.index("dir = to > page ? 1 : -1"), show.index(drift))
+        self.assertLess(show.index(drift), show.index("after(0.16) {"))
+        # The new page takes its place at once, standing; only its parts and the header animate.
+        self.assertIn("                leaving = 0\n                withAnimation(0.42) { came = dir; page = to }", show)
+        self.assertIn("withAnimation(0.2) { came = dir; page = to; leaving = 0 }", show)   # Reduce motion: fade in
         self.assertIn("state came = 0", template)                  # the first page drawn stands still
-        # A page's exit doesn't carry a sprite (a photo vanished at once, filmed in Telegram), so photos fade out
-        # before their page turns.
-        self.assertLess(show.index("if fade { withAnimation(0.1) { hide = true } }"), show.index(turned))
-        face = template[template.index("component Face("):template.index("// </faces>")]
-        self.assertIn(".clip().opacity(hide ? 0 : 1)", face)
-        photos = re.search(r"^func photos\(\) = (.+)$", template, re.M).group(1)
-        for kind in ('"sent"', '"final"', '"people"'):
-            self.assertIn(kind, photos)
         enter = template[template.index("component Enter("):template.index("component Messages(")]
         self.assertIn("let still = came == 0 || reduce", enter)
         # The keyframes move a layer of their own. On the layer the call's .offset moved, the x track drew a part
@@ -1714,10 +1782,11 @@ class Recap(Base):
 
     def test_group_letters_sit_in_the_middle(self):
         """A group's letter filmed in Telegram sat left of its circle's middle (by the glyph's own width, so the
-        narrow ones most) and half a point high. It is centred across the whole circle and goes down a little."""
+        narrow ones most). Centred across the whole circle, it was filmed 1.25 pt below the middle of a 24 pt
+        circle: it goes up by that much."""
         template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
         group = template[template.index("component GroupAvatar("):template.index("// Live pages use")]
-        self.assertIn(".textAlign(.center).frame(width: size, height: size).offset(y: size * 0.02)", group)
+        self.assertIn(".textAlign(.center).frame(width: size, height: size).offset(y: -size * 0.032)", group)
 
     def test_lines_break_for_sense(self):
         """The recap's lines are set by hand, so they break by sense: a number keeps the word it counts on its line
@@ -1726,19 +1795,27 @@ class Recap(Base):
         import re
         template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
         stickers = template[template.index("component Stickers("):template.index("component Extras(")]
-        self.assertIn('Counted(lead: "", value: number(data.uses), tail: " " + t.times + ".", ', stickers)
+        self.assertIn('Counted(lead: "", value: number(data.uses), tail: t.times + ".", ', stickers)
         self.assertNotIn("Line(value: t.times", stickers)
         groups = template[template.index("component Publishing("):template.index("component Stickers(")]
-        self.assertIn('Counted(lead: recapText("in ", "в "), value: value, tail: " " + noun, ', groups)
+        self.assertIn('Counted(lead: recapText("in", "в"), value: value, tail: noun, ', groups)
+        # Three texts on one baseline: Telegram sized a line of spans by its small words, and the number rose out
+        # of it onto the line above (filmed).
         counted = template[template.index("component Counted("):template.index("// <plane>")]
-        self.assertIn("}.lineLimit(1).frame(width: w * s, height: h * s, alignment: .leading)", counted)
+        self.assertNotIn("Span(", counted)
+        self.assertIn("HStack(spacing: gap * s, alignment: .firstBaseline) {", counted)
+        self.assertIn("}.frame(width: w * s, height: h * s, alignment: .leading)", counted)
         russian = {"а", "в", "во", "и", "к", "ко", "о", "об", "с", "со", "у", "до", "за", "из", "на", "но", "от", "по"}
-        pairs = re.findall(r'recapText\("((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\)', template)
+        text = r'recapText\("((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\)'
+        pairs = re.findall(text, template)
+        leads = re.findall(r"lead: " + text, template)       # a lead stands on the line of what follows it
+        self.assertEqual(leads, [("in", "в")])
         self.assertGreater(len(pairs), 25)
         for en, ru in pairs:
+            if (en, ru) in leads or en.endswith(" "):
+                continue
             for words, short in ((en, lambda w: len(w) <= 2 or w == "the"), (ru, lambda w: w in russian)):
-                if not words.endswith(" "):                  # a lead goes on the same line as what follows it
-                    self.assertFalse(short(words.rstrip(" .:").split(" ")[-1].lower()), words)
+                self.assertFalse(short(words.rstrip(" .:").split(" ")[-1].lower()), words)
 
     def test_legacy_summary_including_saved_messages_cannot_be_shared(self):
         from unittest import mock

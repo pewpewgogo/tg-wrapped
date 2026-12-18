@@ -10,7 +10,12 @@ state page = 0
 state box = ["width": 360, "height": 480]
 state dir = 1
 state came = 0
-state hide = false
+state leaving = 0
+// A share button's tap goes to the recap's own handler (emit "request"); Telegram puts its answer, or its
+// error, in these two. asked: which button was tapped last.
+state response = ""
+state responseError = ""
+state asked = ""
 state reduce = false from motion.reduced()
 let ink = "#101821"
 let muted = "#596675"
@@ -37,17 +42,24 @@ func current() = data.pages[min(page, count(data.pages) - 1)]
 func facePx(sheet) = poster == "" ? (data.faces[sheet] ?? 0) : 0
 func pageOf(i) = recapText("Page \(i + 1) of \(count(data.pages))", "Страница \(i + 1) из \(count(data.pages))")
 
-// A page leaves by the side it was drawn with last, so the side is set first and the page turns a
-// moment later. The side the new page came from changes with the page, so no part on screen restarts.
-// A photo is a sprite, which a page's exit doesn't carry: it vanished at once while the rest still faded.
-// So a page with photos fades them out first and turns when they are gone.
-func photos() = (facePx("me") > 0 && (current() == "sent" || current() == "final")) || (facePx("p0") + facePx("p1") + facePx("p2") > 0 && current() == "people")
+// A page turns in two steps. The page on screen drifts off to the side it leaves by, blurring out, and when it
+// is gone the new one takes its place and comes in part by part (Enter). The drift is the page's own offset,
+// blur and opacity, not an exit transition: an exit left the photos behind (sprites: they vanished at once
+// while the rest still faded), and faded out first they blinked away before the page moved (both filmed in
+// Telegram). Its parents' offset, blur and opacity a sprite follows. A tap while a page drifts off is
+// dropped. Under Reduce motion the page fades out and the new one fades in.
 func show(to) {
-    if to != page && to >= 0 && to < count(data.pages) {
+    if to != page && to >= 0 && to < count(data.pages) && leaving == 0 {
         dir = to > page ? 1 : -1
-        let fade = photos()
-        if fade { withAnimation(0.1) { hide = true } }
-        after(fade ? 0.1 : 0.02) { withAnimation(0.42) { came = dir; page = to; hide = false } }
+        withAnimation(0.16) { leaving = dir }
+        after(0.16) {
+            if reduce {
+                withAnimation(0.2) { came = dir; page = to; leaving = 0 }
+            } else {
+                leaving = 0
+                withAnimation(0.42) { came = dir; page = to }
+            }
+        }
     }
 }
 
@@ -63,11 +75,6 @@ on key(code) {
         show(page - 1)
     }
 }
-
-// In a chat bubble Telegram plays a page's own enter and exit, not a container's content transition
-// (the page swapped at once). The old page drifts away blurring out; the new one comes in part by part
-// (Enter). Under Reduce motion the pages cross-fade.
-func turn() = reduce ? "fade/0.25|fade/0.25" : (dir > 0 ? "|slideLeftFade@24/0.16+blur6" : "|slideRightFade@24/0.16+blur6")
 
 // Telegram's Loom has no text.measure or kerning yet: Dictator refuses to send a widget that calls them, and
 // clients cannot draw it. So a line's width is summed from its characters, in em of the system font as
@@ -92,14 +99,22 @@ component Line(value, size, w, h, s, color) {
 // A count and the short words around it, on one line and one baseline: "1 305 792 раза.", "в 62 группах.". A number
 // keeps the word it counts, and a one- or two-letter preposition leans on the number after it (Milchin): no line
 // ends on one, and no short word is left alone on a line of its own. The number shrinks to leave them room.
+// Three texts on their first baseline, not spans: Telegram sized a line of spans by its small words, and the
+// number rose out of it onto the line above (filmed). The row is as tall as the number's own text, so the
+// number stands where a Headline of its size would.
 component Counted(lead, value, tail, size, unit, w, h, s, color) {
-    let words = ems(lead + tail, 0.58) * unit
+    let gap = 0.25 * unit
+    let words = ems(lead + tail, 0.58) * unit + (lead == "" ? 0 : gap) + (tail == "" ? 0 : gap)
     let f = max(17 * s, size * s * min(1, max(1, w - words) / max(1, ems(value, 0.62) * size)))
-    Text {
-        Span(lead).font(size: unit * s, weight: .medium).color(ink)
-        Span(value).font(size: f, weight: .bold).color(color)
-        Span(tail).font(size: unit * s, weight: .medium).color(ink)
-    }.lineLimit(1).frame(width: w * s, height: h * s, alignment: .leading)
+    HStack(spacing: gap * s, alignment: .firstBaseline) {
+        if lead != "" {
+            Text(lead).font(size: unit * s, weight: .medium).color(ink).lineLimit(1)
+        }
+        Text(value).font(size: f, weight: .bold).color(color).lineLimit(1)
+        if tail != "" {
+            Text(tail).font(size: unit * s, weight: .medium).color(ink).lineLimit(1)
+        }
+    }.frame(width: w * s, height: h * s, alignment: .leading)
 }
 
 // <plane> Telegram refuses a message widget that draws vector art (Svg or Path): Dictator won't send it. A path
@@ -156,20 +171,24 @@ pixels p2Art(palette: ["a": "#00000000"], size: [1, 1], data: "a")
 spritesheet p2(image: "p2Art", frame: 1, clips: ["still": ["frames": [0]]])
 
 // A photo in a circle. A sprite's scale is a constant, in points a pixel: the script writes the one that draws
-// every sheet at the points it was cut for, and a smaller circle shows the middle of the photo. Nothing scales
-// it: under a .scale its circle's clip came off, a square with one round corner (filmed in Telegram).
+// every sheet at the points it was cut for (faceSizes). Nothing scales it: under a .scale its circle's clip
+// came off, a square with one round corner. A sprite draws from the top left of its frame, so a smaller
+// circle showed the photo's top left corner (both filmed in Telegram): it moves by half the difference and
+// the circle shows the middle.
+let faceSizes = ["me": 46, "p0": 30, "p1": 30, "p2": 30]
 component Face(sheet, size) {
+    let off = (size - (faceSizes[sheet] ?? size)) / 2
     ZStack {
         if sheet == "me" {
-            Sprite("me", clip: "still", scale: 0.5)
+            Sprite("me", clip: "still", scale: 0.5).offset(x: off, y: off)
         } else if sheet == "p0" {
-            Sprite("p0", clip: "still", scale: 0.5)
+            Sprite("p0", clip: "still", scale: 0.5).offset(x: off, y: off)
         } else if sheet == "p1" {
-            Sprite("p1", clip: "still", scale: 0.5)
+            Sprite("p1", clip: "still", scale: 0.5).offset(x: off, y: off)
         } else {
-            Sprite("p2", clip: "still", scale: 0.5)
+            Sprite("p2", clip: "still", scale: 0.5).offset(x: off, y: off)
         }
-    }.frame(width: size, height: size).cornerRadius(size / 2).clip().opacity(hide ? 0 : 1)
+    }.frame(width: size, height: size).cornerRadius(size / 2).clip()
 }
 // </faces>
 
@@ -211,10 +230,10 @@ component GroupAvatar(i, name, size) {
     let palette = ["#077BD7", "#193957", "#795BD6", "#1C2A3B", "#008E83"]
     ZStack {
         Circle().fill(palette[i]).frame(width: size, height: size)
-        // Centred across the whole circle: on its own width a narrow letter sat left of the middle. And a capital's
-        // middle is above its line's, so it goes down a little.
+        // Centred across the whole circle: on its own width a narrow letter sat left of the middle. Telegram draws
+        // a capital low in its line: filmed, it sat 1.25 pt below the middle of a 24 pt circle, so it goes up.
         Text(upper(substring(name, 0, 1))).font(size: size * 0.52, weight: .bold).color("#FFFFFF").lineLimit(1).lineHeight(1)
-            .textAlign(.center).frame(width: size, height: size).offset(y: size * 0.02)
+            .textAlign(.center).frame(width: size, height: size).offset(y: -size * 0.032)
     }.frame(width: size, height: size)
 }
 
@@ -223,7 +242,7 @@ component GroupAvatar(i, name, size) {
 // blur 45 ms after the one before, a big number also grows from 0.9. The first page drawn, posters, page
 // previews and Reduce motion stand still.
 component Enter(n, pop = false) {
-    let d = 0.06 + n * 0.045
+    let d = 0.02 + n * 0.045
     let still = came == 0 || reduce
     let b = pop ? 12 : 7
     // The keyframes play on a layer of their own. On the one the call's .offset moves, the x track drew the part
@@ -329,7 +348,7 @@ component Publishing(groups, s, t) {
     ZStack(alignment: .topLeading) {
         Enter(n: 0) { Line(value: title, size: 23, w: 312, h: 30, s: s, color: ink) }.offset(y: (groups ? 3 : 18) * s)
         if groups {
-            Enter(n: 1, pop: true) { Counted(lead: recapText("in ", "в "), value: value, tail: " " + noun, size: 80, unit: 25, w: 312, h: 94, s: s, color: blue) }.offset(y: 21 * s)
+            Enter(n: 1, pop: true) { Counted(lead: recapText("in", "в"), value: value, tail: noun, size: 80, unit: 25, w: 312, h: 94, s: s, color: blue) }.offset(y: 21 * s)
         } else {
             Enter(n: 1, pop: true) { Headline(value: value, size: 88, w: 312, h: 94, s: s, color: blue) }.offset(y: 47 * s)
             Enter(n: 2) { Line(value: noun, size: 25, w: 312, h: 34, s: s, color: ink) }.offset(y: 138 * s)
@@ -347,11 +366,24 @@ component Stickers(s, t) {
         Enter(n: 0) { Line(value: recapText("Your stickers", "Ваши стикеры"), size: 25, w: 233, h: 32, s: s, color: ink) }.offset(y: 15 * s)
         Enter(n: 1) { Line(value: recapText("and emoji were sent", "и эмодзи отправили"), size: 25, w: 233, h: 32, s: s, color: ink) }.offset(y: 46 * s)
         Enter(n: 0) { Sticker(size: 65 * s) }.offset(x: 245 * s, y: 15 * s)
-        Enter(n: 2, pop: true) { Counted(lead: "", value: number(data.uses), tail: " " + t.times + ".", size: 81, unit: 25, w: 312, h: 92, s: s, color: blue) }.offset(y: 85 * s)
+        Enter(n: 2, pop: true) { Counted(lead: "", value: number(data.uses), tail: t.times + ".", size: 81, unit: 25, w: 312, h: 92, s: s, color: blue) }.offset(y: 85 * s)
         Enter(n: 3) { Rect().fill(rule).frame(width: 312 * s, height: s) }.offset(y: 200 * s)
         Enter(n: 3) { Line(value: share, size: small, w: 312, h: 26, s: s, color: muted) }.offset(y: 213 * s)
         Enter(n: 4) { Line(value: recapText("came from the pack", "пришлось на набор"), size: small, w: 312, h: 26, s: s, color: muted) }.offset(y: 238 * s)
         Enter(n: 5) { Headline(value: data.pack, size: 20, w: 312, h: 32, s: s, color: ink) }.offset(y: 264 * s)
+        // How many times people added the same top packs: in the year, or ever for all time.
+        if data.installs != "" {
+            Enter(n: 6) {
+                VStack(spacing: 0) {
+                    Rect().fill(rule).frame(width: 312 * s, height: s)
+                    HStack(spacing: 6 * s) {
+                        Text(data.year == "" ? recapText("Installs, all time", "Установок за всё время") : recapText("Installs in \(data.year)", "Установок за \(data.year)"))
+                            .font(size: 15 * s).color(ink).lineLimit(1).lineHeight(1).grow(1)
+                        Text(number(data.installs)).font(size: 15 * s, weight: .semibold).color(ink).lineLimit(1).lineHeight(1)
+                    }.frame(width: 312 * s, height: 30 * s)
+                }
+            }.offset(y: 303 * s)
+        }
     }.frame(width: 312 * s, height: 340 * s)
 }
 
@@ -407,13 +439,17 @@ component Summary(w, rh, size, s) {
     }
 }
 
+// A tap runs the recap's handler, ~/widgets/tg-recap/handler, with what to make, of which count and in which
+// language (1 to 64 bytes): no agent in between. Its answer takes the tapped button's place, its error the
+// summary's; a tap while one is at work is dropped. Through the agent the taps went astray (filmed): asked
+// in a chat without the guide, it didn't know the command and sent nothing.
 component ShareButton(story, s) {
+    let kind = story ? "story" : "chat"
+    let busy = asked != "" && response == "" && responseError == ""
+    let base = story ? recapText("Post to Story", "В сторис") : recapText("Send to chat", "В чат")
+    let label = asked != kind ? base : (responseError != "" ? recapText("Try again", "Ещё раз") : (response != "" ? response : recapText("Making it…", "Готовлю…")))
     let color = story ? "#FFFFFF" : actionBlue
-    let label = story ? recapText("Post to Story", "В сторис") : recapText("Send to chat", "В чат")
-    // The tap comes back as the user's message with the command it stands for, in the language shown
-    // (1 to 60 bytes): told only "To Story", the agent made up commands of its own.
-    let span = data.year == "" ? "all" : data.year
-    let request = (data.year == "" ? label : "\(label) \(data.year)") + ": tg-wrapped share " + (story ? "story " : "chat ") + span + (russian ? " ru" : " en")
+    let request = kind + " " + (data.year == "" ? "all" : data.year) + (russian ? " ru" : " en")
     Button {
         ZStack {
             Rect().fill(story ? actionBlue : "#E1F0FF").frame(width: 151 * s, height: 41 * s).cornerRadius(21 * s)
@@ -422,7 +458,14 @@ component ShareButton(story, s) {
                 Text(label).font(size: 14 * s, weight: .semibold).color(color).lineLimit(1).lineHeight(1)
             }
         }.frame(width: 151 * s, height: 41 * s)
-    }.onTap { emit("ask", request) }.accessibilityLabel(label)
+    }.onTap {
+        if !busy {
+            asked = kind
+            response = ""
+            responseError = ""
+            emit("request", request)
+        }
+    }.accessibilityLabel(label)
 }
 
 component Final(s, t) {
@@ -433,7 +476,12 @@ component Final(s, t) {
         Enter(n: 0) { Plane(size: 84 * s) }.offset(x: 224 * s, y: -3 * s)
         Enter(n: 1, pop: true) { Headline(value: number(data.messages), size: 76, w: 252, h: 86, s: s, color: blue) }.offset(y: 39 * s)
         Enter(n: 2) { Line(value: t.sent, size: 21, w: 312, h: 29, s: s, color: ink) }.offset(y: 125 * s)
-        Summary(w: 312, rh: 31.5, size: 15, s: s).offset(y: 160 * s)
+        if responseError != "" {
+            Text(responseError).font(size: 14 * s, weight: .medium).color(ink).lineLimit(6).lineHeight(1.2)
+                .frame(width: 312 * s, height: 130 * s, alignment: .topLeading).offset(y: 160 * s)
+        } else {
+            Summary(w: 312, rh: 31.5, size: 15, s: s).offset(y: 160 * s)
+        }
         Enter(n: 7) {
             HStack(spacing: 10 * s) {
                 ShareButton(story: true, s: s)
@@ -520,10 +568,11 @@ component Recap(s, t) {
     ZStack(alignment: .topLeading) {
         Header(s: s, t: t).offset(x: 18 * s)
         ZStack(alignment: .topLeading) {
-            for p in [page] key p {
-                Page(kind: data.pages[min(p, count(data.pages) - 1)], s: s, t: t).offset(x: 24 * s, y: 6 * s)
-                    .transition(turn())
-            }
+            ZStack(alignment: .topLeading) {
+                for p in [page] key p {
+                    Page(kind: data.pages[min(p, count(data.pages) - 1)], s: s, t: t).offset(x: 24 * s, y: 6 * s)
+                }
+            }.offset(x: reduce ? 0 : -leaving * 24 * s).blur(reduce ? 0 : abs(leaving) * 6).opacity(1 - abs(leaving))
         }.frame(width: 360 * s, height: 352 * s).clip()
             .offset(y: 62 * s)
             .onTap { if current() != "final" || y < 300 * s { show(page + (x < 180 * s ? -1 : 1)) } }

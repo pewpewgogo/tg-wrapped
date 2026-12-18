@@ -93,9 +93,10 @@ know they prefer. Reply only where this guide says to.
    where it stopped.
 2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
    widget.loom. Reply with the `say`, as is, and nothing after it: not NO_REPLY.
-3. To share: `tg-wrapped share story Y LANG` (a Story) or `tg-wrapped share chat Y LANG`, Y a year or
-   all. A share button's tap comes back with the command. Run it, its `next` (preview_widget
-   draws the poster), then its `then`: post_story the png, or ask which chat and send_file it.
+3. The recap's share buttons work by themselves: nothing to run. Only when the user asks in words,
+   or an older recap's tap comes as a message with its command: `tg-wrapped share story Y LANG`
+   (a Story) or `tg-wrapped share chat Y LANG`, Y a year or all. Run it, its `next`
+   (preview_widget draws the poster), then its `then`: post_story the png, or send_file it here.
 """
 
 RULES = """
@@ -178,6 +179,15 @@ cat > "$HOME/.local/bin/tg-wrapped" <<'TG_WRAPPED_HELPER'
 exec python3 "$HOME/.harness/plugins/tg-wrapped/scripts/wrapped.py" "$@"
 TG_WRAPPED_HELPER
 chmod +x "$HOME/.local/bin/tg-wrapped"
+# The recap's share buttons run this, not the agent: Telegram's Loom hands a widget's emit("request") to
+# ~/widgets/<name>/handler. Dictator keeps handlers as startup files and undoes one changed in a turn that read
+# others' text, so it is written here, by the install the user allowed, with this home's path in it.
+mkdir -p "$HOME/widgets/tg-recap"
+cat > "$HOME/widgets/tg-recap/handler" <<TG_WRAPPED_HANDLER
+#!/bin/sh
+exec python3 "$D/scripts/wrapped.py" tap "\\$1"
+TG_WRAPPED_HANDLER
+chmod +x "$HOME/widgets/tg-recap/handler"
 echo "tg-wrapped $("$HOME/.local/bin/tg-wrapped" --version) ready"
 """
 
