@@ -16,6 +16,8 @@ know they prefer. Reply only where this guide says to.
 
 1. Run `tg-wrapped start --fast --lang LANG`. Add `--year Y` for a specific year
    or `--all` for all time ("за всё время"). Omit `--lang` to use Telegram’s language.
+   With neither, it prints `asked`: a card asks the user which year. Reply with its `reply`
+   and stop; the tap comes back as their message ("Recap 2025").
    Run it as a plain command, not in the background: it waits up to 2.5 minutes.
    Then run the `next` it prints, as written (a command or a tool with arguments).
    Follow each `next` in the same turn until the result has none.
@@ -58,7 +60,7 @@ If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/reference
 ```bash setup
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D"
-curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/c2f070d8690e2a890ff573d49bd5bd5dec12696c/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
-echo "38964be9f266a52cf3242ebba462f3946201d5fde8a70774f2ce77d7a225c970  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
+curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/e3138ed42e3266a649749df445b9e91be01ad955/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
+echo "663be5cd60df730725cb75fc49d3e81d0e5f41eaa7a9ef9baa9970d2b63e2aaf  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
 bash "$D/install.sh"
 ```
