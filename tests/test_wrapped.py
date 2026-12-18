@@ -77,11 +77,11 @@ class Counting(Base):
     def test_hand_counted_export(self):
         s = self.stats(tiny_export())
         self.assertEqual(s["year"], 2026)
-        self.assertEqual(s["messages"], 7)
+        self.assertEqual(s["messages"], 6)
         self.assertEqual(s["received"], 2)
-        self.assertEqual(s["chats"], 3)
-        self.assertEqual(s["messages_by_kind"], {"person": 5, "group": 1, "bot": 0, "channel": 0, "saved": 1})
-        self.assertEqual((s["active_days"], s["streak"]), (5, 5))
+        self.assertEqual(s["chats"], 2)
+        self.assertEqual(s["messages_by_kind"], {"person": 5, "group": 1, "bot": 0, "channel": 0, "saved": 0})
+        self.assertEqual((s["active_days"], s["streak"]), (4, 3))
         self.assertEqual(s["busiest_day"], ["2026-03-03", 3])
         self.assertEqual(s["peak_hour"], 9)
         self.assertEqual(s["voice"], {"count": 1, "seconds": 30})
@@ -89,16 +89,16 @@ class Counting(Base):
         self.assertEqual(s["stickers"], {"count": 1, "top": [["🐸", 1]]})
         self.assertEqual({k: s["calls"][k] for k in ("count", "seconds", "longest_sec", "longest_with")},
                          {"count": 1, "seconds": 120, "longest_sec": 120, "longest_with": "Bo"})
-        self.assertEqual(s["new_chats"], 2)
+        self.assertEqual(s["new_chats"], 1)
         self.assertEqual(s["top_chats"][0]["name"], "Bo")
         self.assertEqual(s["top_chats"][0]["sent"], 5)
 
     def test_forwards_are_not_your_words(self):
         s = self.stats(tiny_export())
         self.assertEqual(s["forwards"], 1)
-        self.assertEqual(s["words"], 7)                      # hello 😀 / edited msg / note to self
+        self.assertEqual(s["words"], 4)                      # hello 😀 / edited msg
         self.assertEqual(s["edited"], 1)
-        self.assertAlmostEqual(s["edit_share"], 1 / 6, places=3)
+        self.assertAlmostEqual(s["edit_share"], 1 / 5, places=3)
         self.assertEqual(s["emoji"], [["😀", 1]])
 
     def test_reactions_split_into_received_and_given(self):
@@ -148,7 +148,32 @@ class Counting(Base):
     def test_owner_is_inferred_without_account_info(self):
         data = tiny_export()
         del data["personal_information"]
-        self.assertEqual(self.stats(data)["messages"], 7)
+        self.assertEqual(self.stats(data)["messages"], 6)
+
+    def test_saved_export_skips_owner_inference_and_message_parsing(self):
+        data = tiny_export()
+        del data["personal_information"]
+        # A different sender would misidentify the account. A missing date would fail parsing.
+        data["chats"]["list"][-1]["messages"] = [{"from_id": "user2"}]
+        data["left_chats"] = {"list": [{"is_self": True, "messages": [{"from_id": "user3"}]}]}
+        self.assertEqual(self.stats(data)["messages"], 6)
+        del data["chats"]["list"][1]                     # one ordinary chat cannot identify the owner
+        with self.assertRaisesRegex(SystemExit, "Pass --me"):
+            self.stats(data)
+
+    def test_saved_rows_are_skipped_before_tallies_and_message_parsing(self):
+        self.write({"id": 42}, "profile.json")
+        rows = [{"chat": alias, "count": 120} for alias in
+                ("me", "@me", "self", "saved", "Saved Messages", "saved_messages", "Избранное")]
+        rows += [{"chat_type": "saved"}, {"chat_type": "saved_messages"}, {"chat_id": "42"},
+                 {"chat_type": "person", "is_saved_messages": True},
+                 {"date": "2026-03-01", "chat": "Saved Messages", "chat_type": "group", "count": 3},
+                 {"date": "2026-03-01", "chat": "Bo", "id": 42, "from_me": True}]
+        path = self.dir / "messages.jsonl"
+        path.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+        for source in (path, self.write(rows, "messages.json")):
+            s = wrapped.count(wrapped.read(source)[1])[0]
+            self.assertEqual((s["messages"], s["chats"], s["messages_by_kind"]["saved"]), (4, 2, 0))
 
     def test_single_chat_export_needs_me(self):
         chat = tiny_export()["chats"]["list"][0]
@@ -181,7 +206,7 @@ class Counting(Base):
         data["left_chats"] = {"list": [{"name": "Old group", "type": "public_supergroup", "id": 13,
                                         "messages": [msg(1, "2026-03-02T15:00:00", text="bye")]}]}
         s = self.stats(data)
-        self.assertEqual((s["messages"], s["chats"]), (8, 4))
+        self.assertEqual((s["messages"], s["chats"]), (7, 3))
 
     def test_zipped_export_is_read_in_place(self):
         import zipfile
@@ -191,7 +216,7 @@ class Counting(Base):
             z.writestr("__MACOSX/DataExport_2026-12-04/._result.json", "junk")
             z.writestr("DataExport_2026-12-04/chats/chat_01/photos/p.jpg", "not needed")
         s = wrapped.count(wrapped.read(archive)[1])[0]
-        self.assertEqual(s["messages"], 7)
+        self.assertEqual(s["messages"], 6)
         self.assertFalse((self.dir / "DataExport" / "DataExport_2026-12-04" / "chats").exists())
 
     def test_day_tallies_mix_with_real_messages(self):
@@ -292,6 +317,8 @@ class Harness(unittest.TestCase):
         self.assertEqual(shapes["list_chats"]["chats"][0], {"id": "int", "title": "str[18]", "type": "group"})
         self.assertEqual(shapes["read_messages"]["messages"][0]["media"], {"type": "voice", "duration": "int"})
         self.assertTrue(shapes["recent_calls"].startswith("error"))
+        self.assertNotIn("read_messages me", shapes)
+        self.assertFalse(any(str(args.get("chat")) in ("42", "me") for _, args in self.calls))
         self.assertIn(("/harness/telegram/message_counts", {"chat": 7, "since": shapes and f"{__import__('datetime').date.today().year}-01-01", "from": 42}),
                       self.calls)
 
@@ -371,7 +398,7 @@ class Extras(Base):
         out = self.dir / "card.html"
         self.assertEqual(wrapped.main([str(export), str(extra), "--out", str(out)]), 0)
         saved = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
-        self.assertEqual((saved["messages"], saved["channels"]["read"], saved["gifts"]["received"]["count"]), (7, 9, 1))
+        self.assertEqual((saved["messages"], saved["channels"]["read"], saved["gifts"]["received"]["count"]), (6, 9, 1))
 
 
 class CardSet(Base):
@@ -451,7 +478,7 @@ class Looks(Base):
             pages += [wrapped.render_card(kind, s, "@yourname", "night", "ru", style=style) for kind in wrapped.CARDS]
             for page in pages:
                 self.assertIn(f"s-{style}\">", page)
-                self.assertIn("24,153" if "lang=\"en\"" in page and "My 2026" in page else "2026", page)
+                self.assertIn("22,925" if "lang=\"en\"" in page and "My 2026" in page else "2026", page)
                 self.assertEqual("font-family:'Martian Mono'" in page, style == "wire")
                 self.assertEqual("font-family:'Unbounded'" in page, style != "wire")
                 self.assertNotIn("PATH_", page)
@@ -520,7 +547,7 @@ class Collecting(Base):
     def truth(self, fake):
         year = [(c, m) for c in fake.chats for m in fake.history[c["id"]] if m["date"].year == 2026]
         return {
-            "sent": sum(1 for c, m in year if c["type"] != "channel" and m["from_me"] and m["text"] != "[service message]"),
+            "sent": sum(1 for c, m in year if c["type"] not in ("channel", "saved") and m["from_me"] and m["text"] != "[service message]"),
             "crew": sum(1 for c, m in year if c["id"] == -301 and m["text"] != "[service message]"),
             "mira": sum(1 for c, m in year if c["id"] == 201 and m["text"] != "[service message]"),
             "own": sum(1 for c, m in year if c["id"] == -503 and m["from_me"]),
@@ -533,6 +560,8 @@ class Collecting(Base):
             t = self.truth(fake)
             self.assertEqual(len(reports), 1, variant)
             self.assertEqual(s["messages"], t["sent"], variant)
+            self.assertFalse(any(str(args.get("chat")) == "100" for _, args in fake.calls))
+            self.assertEqual(s["messages_by_kind"]["saved"], 0)
             self.assertEqual(reports[0]["messages"], t["sent"], variant)
             self.assertGreaterEqual(s["detail_coverage"], 0.8, variant)
             self.assertEqual((s["top_group"]["name"], s["top_group"]["messages"]), ("Ship It Crew", t["crew"]), variant)
@@ -757,6 +786,71 @@ class Collecting(Base):
             for k, v in old.items():
                 os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
+    def test_saved_messages_are_excluded_across_duplicate_listings(self):
+        rows = [{"id": 42, "type": "user"}, {"id": "user42"}, {"chat_id": "100", "type": "private"},
+                {"id": 100, "type": "saved"}, {"id": 100, "type": "user"},
+                {"id": 200, "is_self": True}, {"id": "me"}, {"id": "@me"}, {"id": "SELF"},
+                {"id": 201, "type": "user"}, {"id": 202, "kind": "group", "title": "Saved Messages"}]
+        for listing in (rows, reversed(rows)):
+            self.assertEqual({c["id"] for c in wrapped._eligible_chats(listing, {"42"})}, {201, 202})
+
+    def test_saved_messages_never_requested_on_cold_or_resumed_runs(self):
+        tag = "private"
+        clean, fake = self.fast(tag, "--year", "2026")
+        cache = self.dir / tag / "tg-wrapped" / ".collect"
+        self.assertNotIn("saved", clean["by_kind"])
+        self.assertFalse(any(str(args.get("chat")) == "100" for _, args in fake.calls))
+        # Simulate upgrading with an old chat list, all-time totals and a partially read year.
+        path = cache / wrapped.CHATS
+        listing = json.loads(path.read_text())
+        self.assertNotIn("100", {str(c["id"]) for c in listing["chats"]})
+        listing["chats"].extend([{"id": 100, "kind": "saved"}, {"id": "42", "kind": "person"}])
+        path.write_text(json.dumps(listing))
+        for path in (cache / "fast.json", cache / "fast-2026.json"):
+            old = json.loads(path.read_text())
+            for key, kind in (("100", "saved"), ("42", "person")):
+                old[key] = {"title": "private", "kind": kind, "mine": 9999, "cursor": 10}
+            path.write_text(json.dumps(old))
+        again, fake = self.fast(tag, "--year", "2026")
+        self.assertEqual((again["messages"], again["by_kind"]), (clean["messages"], clean["by_kind"]))
+        self.assertEqual((again["incomplete"], again["no_answer"]), (0, 0))
+        self.assertFalse(any(str(args.get("chat")) in ("42", "100") for _, args in fake.calls))
+        for name in ("fast.json", "fast-2026.json"):
+            self.assertFalse({"100", "42"}.intersection(json.loads((cache / name).read_text())))
+
+    def test_no_account_id_stops_before_per_chat_requests(self):
+        from unittest import mock
+        with mock.patch.object(wrapped, "harness", return_value={"username": "alex"}) as calls:
+            with self.assertRaisesRegex(SystemExit, "account ID"):
+                wrapped.Collector(2026, self.dir / "out.jsonl").run()
+            self.assertEqual([call.args[0] for call in calls.call_args_list], ["my_profile"])
+
+    def test_saved_only_account_makes_no_per_chat_requests(self):
+        from unittest import mock
+        def tools(name, args=None, **kwargs):
+            if name == "my_profile":
+                return {"id": 42}
+            if name == "list_chats":
+                return {"chats": [{"id": "42", "type": "private"}, {"id": 100, "type": "saved"}]}
+            return {}
+        with mock.patch.object(wrapped, "harness", side_effect=tools) as calls:
+            out = self.dir / "messages.jsonl"
+            cache = self.dir / ".collect" / "2026"
+            cache.mkdir(parents=True)
+            (cache / "full_100.jsonl").write_text("must never be parsed")
+            result = wrapped.Collector(2026, out, say=lambda _: None).run()
+            self.assertEqual(result["messages"], 0)
+            self.assertEqual(out.read_text(), "")
+            self.assertFalse(any("chat" in (call.args[1] or {}) for call in calls.call_args_list if len(call.args) > 1))
+
+    def test_direct_call_rejects_saved_messages_before_access(self):
+        from unittest import mock
+        with mock.patch.object(wrapped, "harness", return_value={"id": 42}) as calls:
+            for ref in ("me", "@me", "self", "saved", "Saved Messages", 42, "042"):
+                with self.assertRaisesRegex(SystemExit, "Saved Messages"):
+                    wrapped.main(["call", "read_messages", json.dumps({"chat": ref})])
+            self.assertTrue(all(call.args[0] == "my_profile" for call in calls.call_args_list))
+
     def test_fast_year_waits_for_history_and_loses_no_chat(self):
         real = fake_dictator.Fake.__init__
         def init(self, *a, **k):
@@ -773,6 +867,48 @@ class Collecting(Base):
         self.assertEqual(mira["mine"], mine)
         self.assertEqual(s["incomplete"], 0)
         self.assertEqual(s["account"], "42")
+
+    def test_fast_missing_chats_cover_both_passes_and_recover(self):
+        def denied(real):
+            def harness(tool, args=None, **kw):
+                chat = (args or {}).get("chat")
+                if tool == "message_counts" and (chat in (202, 203) or (chat == -302 and "since" in args)):
+                    raise RuntimeError("permission denied")
+                if tool == "read_messages" and chat == 201 and args.get("before"):
+                    raise RuntimeError("permission denied")
+                return real(tool, args, **kw)
+            return harness
+
+        partial, _ = self.fast("denied", "--year", "2026", harness=denied)
+        root = self.dir / "denied" / "tg-wrapped"
+        first = json.loads((root / "summary-fast.json").read_text())
+        self.assertEqual((first["no_answer"], first["incomplete"]), (2, 0))       # 202 and 203
+        self.assertEqual((partial["no_answer"], partial["incomplete"]), (3, 0))  # 203 quiet since 2024
+        restored, _ = self.fast("denied", "--year", "2026")
+        clean, _ = self.fast("clean", "--year", "2026")
+        self.assertLess(partial["messages"], clean["messages"])
+        self.assertEqual((restored["messages"], restored["no_answer"], restored["incomplete"]),
+                         (clean["messages"], 0, 0))            # no duplicate messages from the partial read
+        (root / ".collect" / "fast.json").unlink()
+        kept, _ = self.fast("denied", "--year", "2026", harness=denied)
+        self.assertEqual((kept["messages"], kept["no_answer"]), (clean["messages"], 0))  # year already counted
+
+    def test_fast_year_keeps_retryable_gaps_from_the_first_pass(self):
+        from unittest import mock
+        real = wrapped.Collector.total
+
+        def timeout(c, **args):
+            if args["chat"] == 201:
+                c.failure = "later"
+                return None
+            return real(c, **args)
+
+        with mock.patch.object(wrapped.Collector, "total", timeout):
+            partial, _ = self.fast("retry", "--year", "2026")
+        self.assertEqual((partial["incomplete"], partial["no_answer"]), (1, 0))
+        restored, _ = self.fast("retry", "--year", "2026")
+        self.assertEqual((restored["incomplete"], restored["no_answer"]), (0, 0))
+        self.assertGreater(restored["messages"], partial["messages"])
 
     def test_a_kept_count_keeps_its_date(self):
         """A run that only takes up kept counts saves them with their own date: runs less than 12 hours apart
@@ -1033,7 +1169,7 @@ class Drawing(Base):
         self.assertEqual(code, 0)
         self.assertIn("<main", out.read_text(encoding="utf-8"))
         saved = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
-        self.assertEqual(saved["messages"], 7)
+        self.assertEqual(saved["messages"], 6)
         self.assertIn("name", saved["persona"])
 
 
@@ -1166,6 +1302,20 @@ class Recap(Base):
                                        "Вы опубликовали 40 постов в своих каналах.")
         self.assertEqual(said["en"], "You sent 900 messages in 2026. You wrote to 12 people. "
                                      "You posted 40 posts in your channels.")
+
+    def test_partial_recap_warns_in_both_languages_without_naming_chats(self):
+        from unittest import mock
+        root = self.home()
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness"), \
+                mock.patch.object(wrapped, "_extra_data", return_value={}):
+            for key, period in (("no_answer", []), ("incomplete", ["--year", "2026"])):
+                path = root / ("summary-fast-2026.json" if period else "summary-fast.json")
+                path.write_text(json.dumps({**self.SUMMARY, key: 1}))
+                for lang, warning in (("en", "Totals are partial"), ("ru", "Итоги неполные")):
+                    say = wrapped._widget([*period, "--lang", lang])["say"]
+                    self.assertTrue(say.startswith(warning), say)
+                    self.assertNotIn("Mira", say)
+                    self.assertNotIn("Ship It Crew", say)
 
     def test_the_recap_goes_into_the_chat_by_itself(self):
         """The widget command puts the recap in the chat itself: an agent that sent it read send_widget's
@@ -1350,6 +1500,20 @@ class Recap(Base):
                     self.assertNotIn(private, source)
             extras.assert_called_once()              # the live recap only, even without the cache
             asked.assert_not_called()
+
+    def test_legacy_summary_including_saved_messages_cannot_be_shared(self):
+        from unittest import mock
+        root = self.home()
+        old = dict(self.SUMMARY, by_kind={"saved": {"messages": 900, "chats": 1}})
+        (root / "summary-fast-2026.json").write_text(json.dumps(old))
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as calls:
+            for args in ([], ["--poster", "story"], ["--poster", "card"]):
+                with self.assertRaisesRegex(SystemExit, "start --fast --year 2026"):
+                    wrapped._widget(["--year", "2026", *args])
+            calls.assert_not_called()
+        (root / "run-fast-2026.pid").write_text("999999")
+        (root / "run-fast-2026.log").write_text(json.dumps({"finished": True, "say": "Old count"}))
+        self.assertNotIn("say", wrapped._runs(root)[0])
 
     def test_paper_blue_sparse_and_all_time(self):
         from unittest import mock

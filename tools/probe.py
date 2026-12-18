@@ -2,7 +2,7 @@
 import json, sys
 sys.path.insert(0, __import__("os").path.expanduser("~/tg-wrapped/scripts"))
 from wrapped import *  # noqa: F401,F403
-from wrapped import _shape, _records, _get, _find, _first, harness, dt  # noqa: F401
+from wrapped import _shape, _records, _get, _eligible_chats, _chat_kind, harness, dt  # noqa: F401
 
 def probe():
     """Call each tool a no-export collection needs once, and print the shape of what comes back."""
@@ -18,9 +18,11 @@ def probe():
         return result
 
     today = dt.date.today()
-    me = _find(step("my_profile", "my_profile"), ("id", "user_id", "username"))
-    chats = step("list_chats", "list_chats", limit=100)
-    chat = _find(chats, ("id", "chat_id"))
+    profile = step("my_profile", "my_profile") or {}
+    me = _get(_get(profile, "user") or profile, "id", "user_id")
+    listed = step("list_chats", "list_chats", limit=100)
+    chats = _eligible_chats(_records(listed, "chats", "items"), {str(me)}) if me else []
+    chat = _get(chats[0], "id", "chat_id") if chats else None
     if chat is not None:
         mine = {"from": me} if me is not None else {}
         step("message_counts", "message_counts", chat=chat, since=f"{today.year}-01-01", **mine)
@@ -28,12 +30,10 @@ def probe():
              by="day", **mine)
         step("message_counts by type", "message_counts", chat=chat, since=f"{today.year}-01-01", by="type", **mine)
         step("read_messages", "read_messages", chat=chat, limit=5)
-    step("read_messages me", "read_messages", chat="me", limit=5)
     step("recent_calls", "recent_calls", limit=3)
     step("profile_photo", "profile_photo")
     # the rest of Telegram: a channel the user follows, their stories, gifts and Stars spent on gifts
-    channel = _first(chats, lambda c: "channel" in str(c.get("type") or c.get("kind") or "").lower())
-    channel = _find(channel, ("id", "chat_id")) if channel else None
+    channel = next((_get(c, "id", "chat_id") for c in chats if _chat_kind(c, {str(me)}) == "channel"), None)
     if channel is not None:
         step("message_counts channel", "message_counts", chat=channel, since=f"{today.year}-01-01",
              until=f"{today.year + 1}-01-01")

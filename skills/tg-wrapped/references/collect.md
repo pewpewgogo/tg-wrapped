@@ -8,6 +8,12 @@ Goal: write `~/tg-wrapped/messages.jsonl`, one JSON object per line, then run `t
 Do the whole collection in one Python script run in the terminal. Message text goes to the file
 and never into the chat: print progress and totals only.
 
+**Always skip Saved Messages**, including during diagnostics and retries. Never ask for
+permission to access it. Before making any per-chat request, exclude the account’s own ID,
+aliases like `me` and `self`, and every chat marked as saved. Apply the exclusion across
+all lists, even if another list calls the same ID a private chat. If the account ID is
+unavailable, stop before making per-chat requests.
+
 ## Calling Telegram tools from a script
 
     POST $HARNESS_URL/telegram/<tool>     (HARNESS_URL defaults to http://127.0.0.1:8080/harness/)
@@ -15,7 +21,7 @@ and never into the chat: print progress and totals only.
     reply: {"ok": true, "result": ...} or {"ok": false, "error": "..."}
 
 This is the endpoint your own Telegram tools use, so the user's permission rules apply to every
-call. If reading messages is set to Ask, tell the user to set it to Allow first. From Python:
+call. Respect the user’s permissions. Use an eligible chat for all examples.
 
     import sys; sys.path.insert(0, "/home/hermes/.harness/plugins/tg-wrapped/scripts")
     from wrapped import harness
@@ -32,7 +38,7 @@ Y is the year the user wants; by default the current year.
 1. `my_profile` gives the user's id and username.
 2. `list_chats` with limit 100, again with archived true, and once per folder from `list_folders`.
    Drop repeats by id. Keep each chat's id, title, type and unread count. Map the type to person,
-   group, bot, channel or saved.
+   group, bot or channel. Discard Saved Messages before step 3.
 3. Exact day counts, with no text read. For every chat call `message_counts` with chat, from (the
    user's id), since Y-01-01 and until (Y+1)-01-01. Skip chats where it is 0. For the others call
    it once per month with by "day" and write one row per day that has messages:
@@ -87,7 +93,7 @@ Y is the year the user wants; by default the current year.
     Times must be the user's local time. If the tools give UTC, add the user's offset.
 11. The printed JSON has `detail_coverage`, the share of sent messages read in full. If it is
     below 1, tell the user that voice time, stickers, reactions, reply time and the 24-hour clock
-    are based on that share, while the totals, top chats and streak are exact.
+    are based on that share. Mention any gaps in chat coverage.
 
 Steps 6 to 8 only use tools that run without asking. Skip a step whose tool fails, and never call
 a tool that asks the user to confirm. If the user attached an export, do steps 6 to 8 only, write
@@ -98,7 +104,7 @@ the rows to `~/tg-wrapped/extras.jsonl` and pass both files: `tg-wrapped EXPORT 
 | field | meaning |
 |---|---|
 | `date` | local time, `2026-03-01T14:22:05` |
-| `chat`, `chat_type` | title, and person, group, bot, channel or saved |
+| `chat`, `chat_type` | title, and person, group, bot or channel |
 | `from_me` | true if the user sent it |
 | `text` | message text |
 | `media` | `voice_message`, `video_message` (round video), `sticker`, `animation` (GIF), `photo`, `video_file`, `file`, `poll` |

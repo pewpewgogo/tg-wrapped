@@ -1,7 +1,7 @@
 ---
 name: tg-wrapped
 description: Make a "Telegram Wrapped" year-in-review card from the user's own Telegram messages (messages sent, voice notes, stickers, reactions, channels read, posts, gifts, top chats, streak, peak hour, a persona). Use when the user asks for their Telegram wrapped, year in review, or yearly chat stats.
-version: 0.4.0
+version: 0.4.1
 license: MIT
 metadata:
   hermes:
@@ -12,9 +12,16 @@ metadata:
 
 # Telegram Wrapped
 
-Turns one year of the user's Telegram into a 1080x1920 card styled as a chat: the number of
-messages in a bubble, the year as a voice-message waveform, the top sticker, a 24-hour clock of
-when they write, top chats as a poll, and a persona in the pinned message.
+In Dictator, use the installed `tg-wrapped` plugin guide at
+`~/.harness/plugins/tg-wrapped/GUIDE.md` for `/wrapped` or a recap request. The interactive
+recap uses Paper Blue. Never ask for a theme. An install or update by itself does not
+request a count.
+
+Never request, count or read Saved Messages. Skip the account’s own chat ID and any
+saved or self chat before calling Telegram tools, including on retries. Ask users to leave
+Saved Messages out of exports.
+
+Use the steps below for static cards from exports or JSONL in other agents.
 
 `SKILL_DIR` below is the folder this file is in. If you don't know it:
 `find ~ -path '*tg-wrapped/scripts/wrapped.py' 2>/dev/null | head -1`
@@ -31,7 +38,7 @@ was said in a chat, and not for anyone else's account.
      the zipped export folder; the folder also carries their profile picture).
    - **You can read history from code.** If your Telegram tools can page through chat history
      inside a script or a batch call that writes to disk, dump the year to `messages.jsonl` in the
-     format below. Cover every chat the user wrote in. In private chats include the other
+     format below. Cover eligible chats only. In private chats include the other
      person's messages too: reply time and reactions need them.
    - **Neither.** Ask the user to export: Telegram Desktop (the cross-platform app from
      desktop.telegram.org, not the native macOS app) > Settings > Advanced > Export Telegram
@@ -39,13 +46,14 @@ was said in a chat, and not for anyone else's account.
      send `result.json`. A fresh Telegram Desktop login has to wait 24 hours or be confirmed from
      another device.
 
-2. **Ask once** which look they want: `day` (light) or `night` (dark). Offer `--private` if the
-   card is going anywhere public. It replaces chat names with "A friend" / "A group chat".
+2. **Use the defaults** unless the user requests a particular card theme. Offer `--private`
+   before sharing. It masks chat names on the cards. The handle, avatar and JSON can still
+   identify people.
 
 3. **Run it.**
 
    ```bash
-   python3 "$SKILL_DIR/scripts/wrapped.py" result.json --theme night --png
+   python3 "$SKILL_DIR/scripts/wrapped.py" result.json --png
    ```
 
    The script prints one line of JSON with the paths it wrote: `wrapped.html`, `wrapped.json`
@@ -77,7 +85,7 @@ One JSON object per line. Only `date`, `chat` and `from_me` are required.
 |---|---|
 | `date` | local time, `2026-03-01T14:22:05` |
 | `chat` | chat title |
-| `chat_type` | `person`, `group`, `bot`, `channel` or `saved` |
+| `chat_type` | `person`, `group`, `bot` or `channel` |
 | `from_me` | `true` if the user sent it |
 | `text` | message text |
 | `media` | `voice_message`, `video_message`, `sticker`, `animation`, `photo`, `video_file`, `file`, `poll` |

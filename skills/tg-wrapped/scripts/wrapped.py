@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -48,6 +48,26 @@ CHAT_KIND = {
     "private_channel": "channel", "public_channel": "channel",
 }
 KINDS = ("person", "group", "bot", "channel", "saved")
+
+
+def _saved_input(record, owner=None):
+    """Identify Saved Messages from chat metadata alone, before touching its messages."""
+    def key(value):
+        return str(value or "").strip().casefold().lstrip("@").replace(" ", "_")
+
+    aliases = ("me", "self", "saved", "saved_messages", "savedmessages", "self_chat", "saved_chat", "избранное")
+    kind = key(record.get("chat_type") or record.get("type") or record.get("kind"))
+    flags = ("is_self", "is_me", "is_saved", "is_saved_messages", "is_self_chat", "is_saved_chat")
+    if kind in aliases or "saved" in kind or any(record.get(flag) is True for flag in flags):
+        return True
+    ref = key(record.get("chat_id") or record.get("id"))
+    if ref in aliases or (owner and ref in (key(owner), "user" + key(owner))):
+        return True
+    # A group or channel can legitimately be called “Saved Messages”.
+    title = record.get("title") or record.get("name")
+    if not title and not record.get("chat_id"):
+        title = record.get("chat")
+    return kind in ("", "private", "personal_chat", "person", "user", "dm", "direct") and key(title) in aliases
 
 
 def _text(t):
@@ -76,7 +96,7 @@ def _export_message(raw, chat, me):
             return m
         return None
     sender = raw.get("from_id")
-    m["me"] = chat["kind"] == "saved" or sender in me or raw.get("from") in me
+    m["me"] = sender in me or raw.get("from") in me
     media = raw.get("media_type")
     if not media:
         for key, name in (("photo", "photo"), ("poll", "poll"), ("location_information", "location"),
@@ -170,7 +190,7 @@ def _row_message(row):
                 sticker = (EMOJI.findall(tag.group(1)) or [None])[0]
     links = int(row.get("links") or 0) or len(re.findall(r"https?://|(?<![\w.])t\.me/", text))
     m.update(
-        me=bool(row.get("from_me", True)) or kind == "saved", text=text,
+        me=bool(row.get("from_me", True)), text=text,
         media=media, dur=int(row.get("duration") or 0), sticker=sticker,
         fwd=bool(row.get("forwarded")), edited=bool(row.get("edited")), reply=bool(row.get("reply")),
         links=links, reactions=rx,
@@ -195,7 +215,9 @@ def _export_chats(path):
                 if prefix == "" and event == "map_key" and value in ("chats", "messages"):
                     root = value
                     break
-                if prefix in ("name", "type", "id") and event in ("string", "number", "integer", "null"):
+                if prefix in ("name", "type", "id", "title", "kind", "chat_id", "chat_type", "is_self", "is_me",
+                              "is_saved", "is_saved_messages", "is_self_chat", "is_saved_chat") and \
+                        event in ("string", "number", "integer", "boolean", "null"):
                     head[prefix] = value
         if root is None:
             raise not_export
@@ -233,11 +255,11 @@ def _guess_me(chats):
     """Without account info in the export: you are the one sender who shows up in every chat."""
     in_chats, total = collections.Counter(), 0
     for chat in chats():
+        if _saved_input(chat):
+            continue
         ids = collections.Counter(raw["from_id"] for raw in chat.get("messages") or [] if raw.get("from_id"))
         if not ids:
             continue
-        if CHAT_KIND.get(chat.get("type")) == "saved":
-            return ids.most_common(1)[0][0]
         in_chats.update(set(ids))
         total += 1
     ranked = in_chats.most_common(2)
@@ -296,15 +318,18 @@ def read(path, me_hint=None):
                     for line in f:
                         if line.strip():
                             yield json.loads(line)
-        saved = path.parent / "profile.json"
+        saved, owner = path.parent / "profile.json", None
         if saved.is_file():
             try:
                 info = json.loads(saved.read_text(encoding="utf-8"))
+                owner = info.get("id") or info.get("user_id")
                 profile.update(name=info.get("name") or None, username=info.get("username") or None,
                                avatar=info.get("avatar") or None)
             except ValueError:
                 pass
-        return profile, (_row_message(row) for row in rows())
+        # A JSONL row's id can be a message ID. Only compare chat_id with the account.
+        return profile, (_row_message(row) for row in rows()
+                         if not _saved_input(row, owner if row.get("chat_id") else None))
 
     exported, chats = _export_chats(path)
     info = exported["info"] or {}
@@ -328,10 +353,12 @@ def read(path, me_hint=None):
 
     def gen():
         for chat in chats():
+            if _saved_input(chat, info.get("user_id")):
+                continue
             kind = CHAT_KIND.get(chat.get("type"), "group")
-            name = chat.get("name") or ("Saved Messages" if kind == "saved" else "Deleted account")
+            name = chat.get("name") or "Deleted account"
             c = {"cid": chat.get("id") or name, "name": str(name), "kind": kind}
-            if not me and kind != "saved":
+            if not me:
                 senders = collections.Counter(raw["from"] for raw in chat.get("messages") or [] if raw.get("from"))
                 listing = ", ".join(f"{n} ({k})" for n, k in senders.most_common(6))
                 raise SystemExit("Can't tell which messages are yours in this export. "
@@ -2224,9 +2251,31 @@ def _local(value, tz=None):
     return when.replace(tzinfo=None)                     # an offset of its own: already local
 
 
+def _eligible_chats(rows, me):
+    """Exclude Saved Messages before any per-chat request, even across duplicate listings."""
+    allowed, excluded = {}, set()
+    for row in rows:
+        ref = _get(row, "id", "chat_id")
+        if ref is None:
+            continue
+        key = str(ref)
+        if _chat_kind(row, me) == "saved":
+            excluded.add(key)
+            allowed.pop(key, None)
+        elif key not in excluded:
+            allowed.setdefault(key, row)
+    return list(allowed.values())
+
+
+def _eligible_counts(store, eligible):
+    """Old runs can include Saved Messages, even after the chat list has been refreshed."""
+    return {key: row for key, row in _load(store).items() if key in eligible and not _saved_input(row)}
+
+
 def _chat_kind(chat, me):
     t = str(_get(chat, "type", "kind", "chat_type") or "").lower()
-    if str(_get(chat, "id", "chat_id")) in me or "saved" in t or t in ("self", "me"):
+    ref = str(_get(chat, "id", "chat_id")).strip().lstrip("@")
+    if ref in me or (ref.startswith("user") and ref[4:] in me) or _saved_input(chat):
         return "saved"
     if "channel" in t or "broadcast" in t:
         return "channel"
@@ -2456,7 +2505,7 @@ class Collector:
     # -- who and where
     def profile(self):
         got = self.load("profile.json")
-        if got:
+        if got and got.get("id"):
             return got
         mine = self.call("my_profile")
         if not isinstance(mine, dict):
@@ -2466,6 +2515,8 @@ class Collector:
         name = " ".join(str(x) for x in (_get(user, "first_name"), _get(user, "last_name")) if x) or _get(user, "name")
         got = {"id": _get(user, "id", "user_id"), "username": str(_get(user, "username") or "").lstrip("@"),
                "name": name or "", "avatar": None}
+        if not got["id"]:
+            raise SystemExit("tg-wrapped: Telegram did not return your account ID. Cannot safely exclude Saved Messages.")
         photo = self.call("profile_photo")
         path = _first_path(photo)
         if path:
@@ -2501,9 +2552,8 @@ class Collector:
         # A list Telegram cut short (a main list ending on a round hundred) is kept only briefly, so the
         # next run asks for it again.
         got = _load(shared, 6 if mark.exists() else 1 / 6)
-        if got.get("chats"):
-            return got["chats"]
-        found = {}
+        if "chats" in got:
+            return _eligible_chats(got["chats"], me)
         main = self.listing()
         shown = sum(len(_records(page, "chats", "items")) for page in main)
         lists = main + self.listing(archived=True)
@@ -2522,20 +2572,17 @@ class Collector:
         # last_active is the account's own last activity there: no outgoing message is newer.
         lists.append({"chats": [dict(c, last_message=c.get("last_active")) for c in
                                 _records(self.call("inactive_chats"), "chats", "items") if isinstance(c, dict)]})
-        for listing in lists:
-            for chat in _records(listing, "chats", "items"):
-                cid = _get(chat, "id", "chat_id")
-                if cid is None or str(cid) in found:
-                    continue
-                last = _get(chat, "last_message", "last_message_date", "last_date")
-                last = _get(last, "date", "time") if isinstance(last, dict) else last
-                found[str(cid)] = {"id": cid, "title": str(_get(chat, "title", "name") or "Unknown"),
-                                   "kind": _chat_kind(chat, me), "unread": _int(_get(chat, "unread", "unread_count")) or 0,
-                                   "last": _local(last).date().isoformat() if last and _local(last) else None}
-        if not found:
+        rows = [chat for listing in lists for chat in _records(listing, "chats", "items")]
+        if not any(_get(row, "id", "chat_id") is not None for row in rows):
             raise SystemExit("tg-wrapped: Telegram listed no chats. Follow "
                              "~/.harness/plugins/tg-wrapped/references/collect.md by hand.")
-        got = list(found.values())
+        got = []
+        for chat in _eligible_chats(rows, me):
+            last = _get(chat, "last_message", "last_message_date", "last_date")
+            last = _get(last, "date", "time") if isinstance(last, dict) else last
+            got.append({"id": _get(chat, "id", "chat_id"), "title": str(_get(chat, "title", "name") or "Unknown"),
+                        "kind": _chat_kind(chat, me), "unread": _int(_get(chat, "unread", "unread_count")) or 0,
+                        "last": _local(last).date().isoformat() if last and _local(last) else None})
         _keep(shared, {"chats": got})
         return got
 
@@ -2573,6 +2620,8 @@ class Collector:
             result, tries = None, 0
             while tries < 7:                             # Telegram loads older history from its servers: ~2 min
                 result = self.call("read_messages", **arguments)
+                if not give_up and result is None and self.failure == "never":
+                    break                               # a denied read cannot load on a retry
                 if isinstance(result, (dict, list)) and (_records(result, "messages", "items") or
                                                          not _get(result if isinstance(result, dict) else {}, "older_not_loaded")):
                     break
@@ -2893,12 +2942,12 @@ def fast(argv):
     c = Collector(dt.date.today().year, root / "fast.jsonl", minutes=600, cache="fast")
     me_info = c.profile()
     me = {str(x).lstrip("@") for x in (me_info["id"], me_info["username"], me_info["name"], "me") if x}
-    me_ref = me_info["id"] if me_info["id"] is not None else (me_info["username"] or "me")
+    me_ref = me_info["id"]
     _same_account(me_ref)                              # the profile is kept from the last run
     _keep(root / "profile.json", me_info)              # the card's header
     chats = c.chats(me)
     store = root / ".collect" / "fast.json"
-    done = _load(store)
+    done = _eligible_counts(store, {str(ch["id"]) for ch in chats})
     # Saved with the counts' own date, not the save's: a run that only took them up would make them look
     # new, and runs less than 12 hours apart would keep a count from days ago.
     at = store.stat().st_mtime if done else time.time()
@@ -2972,7 +3021,8 @@ def fast(argv):
             k["messages"] += r["mine"]
     out = {"mode": "fast", "messages": sum(v["messages"] for v in by_kind.values()), "by_kind": by_kind,
            "chats_listed": len(chats), "chats_with_mine": sum(v["chats"] for v in by_kind.values()),
-           "incomplete": len(pending), "no_answer": len(refused), "account": str(me_ref),
+           "incomplete": len(pending), "no_answer": sum(ch["kind"] != "channel" for ch in refused),
+           "account": str(me_ref),
            "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
            "own_channels": top(("channel",), 10),
            "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
@@ -2994,25 +3044,34 @@ def fast(argv):
     out.update(extra)
     _keep(root / "summary-fast.json", out, 1)
     if "--year" in argv:                                 # "finished" only once the year is done too
-        return fast_year(year, done, me, me_ref, root, extra)
+        return fast_year(year, done, me, me_ref, root, extra, pending, refused)
     report(final=True)
     print(json.dumps({"finished": True, "run": "fast", "summary": str(root / "summary-fast.json"),
                       "incomplete": len(pending)}), flush=True)
     return 0
 
 
-def fast_year(year, done, me, me_ref, root, extra=None):
+def fast_year(year, done, me, me_ref, root, extra=None, pending=(), refused=()):
     """One year on top of the all-time pass. A chat with none of the user's messages ever, or quiet since
     before the year, has none in it either. Groups and channels count by date on Telegram's side; private
     chats ignore dates in search, so the year's part of them is read, newest first, down to January 1."""
     import time
     c = Collector(year, root / f"fast-{year}.jsonl", minutes=600, cache=f"fast-{year}")
     store = root / ".collect" / f"fast-{year}.json"
-    got = _load(store)
+    eligible = set(done) | {str(ch["id"]) for ch in (*pending, *refused)}
+    got = _eligible_counts(store, eligible)
     at = store.stat().st_mtime if got else time.time()       # the counts' own date, as in fast
     began, calls0 = time.time(), c.calls_made
     todo = [k for k, r in done.items() if r.get("mine")
             and (r.get("last") or "9999") >= c.since and (k not in got or "cursor" in got[k])]
+
+    # A chat missed on the first pass never reaches todo. An existing complete count for this year
+    # still covers it. Keep denied chats separate from retryable ones so the agent won't loop.
+    def missing(chats):
+        return sum(1 for ch in chats if ch["kind"] != "channel" and (ch.get("last") or "9999") >= c.since
+                   and (str(ch["id"]) not in got or "cursor" in got[str(ch["id"])]))
+
+    incomplete, no_answer = missing(pending), missing(refused)
 
     def one(key):
         """The year in one chat. A private chat read part way keeps its counts and its place (cursor): the next
@@ -3038,8 +3097,11 @@ def fast_year(year, done, me, me_ref, root, extra=None):
             for n, key in enumerate(todo):
                 c.failure = None
                 row = one(key)
-                if row is None and c.failure == "later" or row is not None and "cursor" in row:
-                    missed.append(key)
+                if row is None or "cursor" in row:
+                    if c.failure == "later" or (row is not None and c.failure != "never"):
+                        missed.append(key)
+                    elif done[key]["kind"] != "channel":
+                        no_answer += 1
                 if row is not None:
                     got[key] = dict(row, title=done[key]["title"], kind=done[key]["kind"])
                 if n % 20 == 0:
@@ -3083,10 +3145,11 @@ def fast_year(year, done, me, me_ref, root, extra=None):
            "posts": sum(r["mine"] or 0 for r in got.values() if r["kind"] == "channel"),
            "top_people": top(("person",)), "top_groups": top(("group",)), "top_bots": top(("bot",), 5),
            "own_channels": top(("channel",)), "seconds": int(time.time() - began), "calls": c.calls_made - calls0,
-           "incomplete": len(todo), "account": str(me_ref), "views": sum(views.values()), **(extra or {})}
+           "incomplete": incomplete + len(todo), "no_answer": no_answer,
+           "account": str(me_ref), "views": sum(views.values()), **(extra or {})}
     path = root / f"summary-fast-{year}.json"
     _keep(path, out, 1)
-    print(json.dumps({"finished": True, "run": f"fast-{year}", "summary": str(path), "incomplete": len(todo)}),
+    print(json.dumps({"finished": True, "run": f"fast-{year}", "summary": str(path), "incomplete": out["incomplete"]}),
           flush=True)
     return 0
 
@@ -3101,6 +3164,9 @@ def _fast_summary(root, year, needed=True):
         if needed:
             raise SystemExit("tg-wrapped: this summary is another Telegram account's. Run tg-wrapped start for this one.")
         f = None
+    # A pre-upgrade summary can bypass chat discovery when sharing or replaying a recap.
+    if f and (f.get("by_kind") or {}).get("saved"):
+        f = None
     if f is None and needed:
         raise SystemExit(f"tg-wrapped: nothing counted to draw yet. Run tg-wrapped start --fast"
                          f"{f' --year {year}' if year else ''} and wait for finished.")
@@ -3111,6 +3177,7 @@ def _fast_summary(root, year, needed=True):
 # The live recap: the user's numbers and words go into one line of widget/recap.loom.
 RECAP = {
     "en": {"recap": "Telegram Recap", "sent": "You sent", "in": "in {year}", "in_ever": "in total",
+           "partial": "Totals are partial because some chats were unavailable.",
            "allTime": "all time", "wrote": "You wrote to", "posted": "You posted",
            "postsIn": "in your channels", "views": "views in your channels",
            "stars": "Stars on balance", "worth": "worth {n} Stars", "since": "since {d}",
@@ -3121,6 +3188,7 @@ RECAP = {
            "h": "h", "min": "min", "s": "s",
            "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]},
     "ru": {"recap": "Итоги Telegram", "sent": "Вы отправили", "in": "за {year} год", "in_ever": "за всё время",
+           "partial": "Итоги неполные. Часть чатов недоступна.",
            "allTime": "за всё время", "wrote": "Вы написали", "posted": "Вы опубликовали",
            "postsIn": "в своих каналах", "views": "просмотры в каналах", "stars": "звёзды на балансе",
            "worth": "на {n} звёзд", "since": "с {d}", "bot": "любимый бот",
@@ -3571,6 +3639,8 @@ def _widget(argv, by=None):
     people = ((f.get("by_kind") or {}).get("person") or {}).get("chats") or 0
     period = t["in"].format(year=a.year) if a.year else t["in_ever"]
     say = [f'{t["sent"]} {w.num(n)} {w.plural("message", n)} {period}.']
+    if f.get("no_answer") or f.get("incomplete"):
+        say.insert(0, t["partial"])
     if people:
         say.append(f'{t["wrote"]} {w.num(people)} {w.plural("person_to", people)}.')
     if posts:
@@ -3874,6 +3944,10 @@ def _runs(root):
                     incomplete = row.get("incomplete", incomplete) if row.get("finished") else incomplete
                     if "done" in row:
                         last = row
+        if finished and told and name.startswith("fast"):
+            # Never replay a pre-upgrade total containing Saved Messages.
+            if _fast_summary(root, name[5:] or None, needed=False)[0] is None:
+                told = {}
         cur = (last or {}).get("current") or last or {}
         # How far it got, until it is done: then the last progress line is stale (posts in, chats it had left),
         # and an agent quoted it next to the recap's own count.
@@ -3909,8 +3983,14 @@ def main(argv=None):
     if argv[:1] == ["--version"]:
         print(__version__)
         return 0
-    if argv[:1] == ["call"]:                             # tg-wrapped call message_counts '{"chat": "me"}'
-        print(json.dumps(harness(argv[1], json.loads(argv[2]) if len(argv) > 2 else {}), ensure_ascii=False))
+    if argv[:1] == ["call"]:
+        args = json.loads(argv[2]) if len(argv) > 2 else {}
+        if "chat" in args:
+            owner = _my_id()
+            target = str(args["chat"]).strip()
+            if not owner or not re.fullmatch(r"-?[0-9]+", target) or str(int(target)) == owner:
+                raise SystemExit("tg-wrapped: use a numeric chat ID other than Saved Messages.")
+        print(json.dumps(harness(argv[1], args), ensure_ascii=False))
         return 0
     if "export_cards" not in globals():
         raise SystemExit("tg-wrapped: this copy counts in Dictator only. Cards from a Telegram export: the full "
