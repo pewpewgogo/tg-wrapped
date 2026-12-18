@@ -25,7 +25,10 @@ func owner() = data.head == "" ? recapText("My recap", "Мои итоги") : da
 // Telegram can lay the card out at width 0 before it knows the bubble. Scaled by that, the card stayed a
 // blank strip, so until a width arrives it is drawn at its design width.
 func wide() = box.width > 0 ? box.width : 360
-func liveScale() = min(1.15, wide() / 360)
+// In the chat the card keeps its design width and only shrinks in a narrower bubble: stretched to a desktop
+// bubble it was 600 pt of mostly empty paper. The rest of the bubble stays clear. Posters fill their canvas.
+func liveScale() = min(1, wide() / 360)
+func across() = poster == "" ? round(360 * liveScale()) : wide()
 func tall() = poster == "story" ? round(wide() * 16 / 9) : (poster == "card" ? round(wide() * 9 / 16) : round(480 * liveScale()))
 func current() = data.pages[min(page, count(data.pages) - 1)]
 func pageOf(i) = recapText("Page \(i + 1) of \(count(data.pages))", "Страница \(i + 1) из \(count(data.pages))")
@@ -417,16 +420,19 @@ component Card(s, t) {
     }.frame(width: 648 * s, height: 309 * s)
 }
 
-ZStack {
-    Rect().fill(paper).fillWidth().fillHeight()
-    if poster == "story" {
-        Story(s: wide() / 360, t: labels())
-    } else if poster == "card" {
-        Card(s: wide() / 720, t: labels())
-    } else {
-        Recap(s: liveScale(), t: labels())
-    }
+HStack(spacing: 0) {
+    ZStack {
+        Rect().fill(paper).fillWidth().fillHeight()
+        if poster == "story" {
+            Story(s: wide() / 360, t: labels())
+        } else if poster == "card" {
+            Card(s: wide() / 720, t: labels())
+        } else {
+            Recap(s: liveScale(), t: labels())
+        }
+    }.frame(width: across(), height: tall()).cornerRadius(poster == "" ? 16 : 0).clip()
+    Spacer()
 }
-.frame(height: tall()).fillWidth().clip()
+.frame(height: tall()).fillWidth()
 .geometry($box)
 .id("recap")
