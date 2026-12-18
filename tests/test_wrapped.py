@@ -1,5 +1,6 @@
 """Run from the repo root:  python3 -m unittest discover -s tests -v"""
 import json
+import math
 import os
 import re
 import sys
@@ -1648,14 +1649,17 @@ class Recap(Base):
 
     def test_sprites_have_a_constant_scale(self):
         """send_widget refuses a sprite whose scale is worked out: "Sprite scale: is a constant number of points
-        per pixel, 0…64". The photos draw at a fixed scale, and a .scale on their stack fits them."""
+        per pixel, 0…64". The script writes the one that draws each sheet at its size; nothing scales a photo,
+        since under a .scale its circle's clip came off (a square with one round corner, filmed in Telegram)."""
         import re
         template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
         sprites = re.findall(r"Sprite\((.*)\)", template)
         self.assertEqual(len(sprites), 4)
         for args in sprites:
             self.assertRegex(args, r'^"p?\w+", clip: "still", scale: 0\.5$')
-        self.assertIn(".anchor(x: 0.5, y: 0.5).scale(size / half)", template)
+        face = template[template.index("component Face("):template.index("// </faces>")]
+        self.assertNotIn(".scale(", face)
+        self.assertIn("}.frame(width: size, height: size).cornerRadius(size / 2).clip()", face)
         # A widget with sprites is a game to Telegram, sent only with keys that do what its buttons do: "this
         # game has no keyboard controls: add on key(code, down) { … } that maps the arrows, WASD and space".
         keys = re.search(r"^on key\(code\) \{\n(.*?)^\}", template, flags=re.M | re.S)
@@ -1694,6 +1698,11 @@ class Recap(Base):
             self.assertIn(kind, photos)
         enter = template[template.index("component Enter("):template.index("component Messages(")]
         self.assertIn("let still = came == 0 || reduce", enter)
+        # The keyframes move a layer of their own. On the layer the call's .offset moved, the x track drew a part
+        # without its offset while it played, and the part jumped into place at the end (filmed in Telegram).
+        self.assertIn("    ZStack(alignment: .topLeading) {\n        ZStack(alignment: .topLeading) { content }"
+                      ".anchor(.leading)\n            .keyframes(", enter)
+        self.assertEqual(template.count(".keyframes("), 2)          # Enter's, and a flight line drawing itself
         self.assertIn("still ? [1, 1, 1] : [0, 0, 1]", enter)
         # Every part of every page comes in: no bare view is left to pop in at once.
         pages = template[template.index("component Messages("):template.index("component ShareButton(")]
@@ -1702,6 +1711,34 @@ class Recap(Base):
             if re.match(r"^ {8}(Line|Headline|Avatar|Plane|Trail|Loop|Sticker|Gift|Image|Rect)\(", line):
                 self.fail("not in Enter: " + line.strip())
         self.assertGreaterEqual(pages.count("Enter(n: "), 30)
+
+    def test_group_letters_sit_in_the_middle(self):
+        """A group's letter filmed in Telegram sat left of its circle's middle (by the glyph's own width, so the
+        narrow ones most) and half a point high. It is centred across the whole circle and goes down a little."""
+        template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+        group = template[template.index("component GroupAvatar("):template.index("// Live pages use")]
+        self.assertIn(".textAlign(.center).frame(width: size, height: size).offset(y: size * 0.02)", group)
+
+    def test_lines_break_for_sense(self):
+        """The recap's lines are set by hand, so they break by sense: a number keeps the word it counts on its line
+        ("раз." alone under its count was a broken line), and a one- or two-letter preposition or conjunction leans
+        on the word after it (Milchin; for English, any word of one or two letters): no line ends on one."""
+        import re
+        template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+        stickers = template[template.index("component Stickers("):template.index("component Extras(")]
+        self.assertIn('Counted(lead: "", value: number(data.uses), tail: " " + t.times + ".", ', stickers)
+        self.assertNotIn("Line(value: t.times", stickers)
+        groups = template[template.index("component Publishing("):template.index("component Stickers(")]
+        self.assertIn('Counted(lead: recapText("in ", "в "), value: value, tail: " " + noun, ', groups)
+        counted = template[template.index("component Counted("):template.index("// <plane>")]
+        self.assertIn("}.lineLimit(1).frame(width: w * s, height: h * s, alignment: .leading)", counted)
+        russian = {"а", "в", "во", "и", "к", "ко", "о", "об", "с", "со", "у", "до", "за", "из", "на", "но", "от", "по"}
+        pairs = re.findall(r'recapText\("((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\)', template)
+        self.assertGreater(len(pairs), 25)
+        for en, ru in pairs:
+            for words, short in ((en, lambda w: len(w) <= 2 or w == "the"), (ru, lambda w: w in russian)):
+                if not words.endswith(" "):                  # a lead goes on the same line as what follows it
+                    self.assertFalse(short(words.rstrip(" .:").split(" ")[-1].lower()), words)
 
     def test_legacy_summary_including_saved_messages_cannot_be_shared(self):
         from unittest import mock
@@ -1780,6 +1817,9 @@ class Recap(Base):
             self.assertIn(f'spritesheet {sheet}(image: "{sheet}Art", frame: {px}, ', source)
         self.assertIn('"faces": ["me": 92, "p0": 60, "p1": 60, "p2": 60]', source)
         self.assertIn("mask(path: planeOutline)", source)                 # Telegram's own plane
+        self.assertIn('mask(path: d, stroke: thick, cap: "round", join: "round")', source)   # the flight lines
+        self.assertIn("keyframes(strokeEnd: reduce ? [1, 1, 1] : [0, 0, 1]", source)       # draw themselves
+        self.assertNotIn("trailBars", source)
         # Dictator refuses a palette of more colours: "pixels palette: has 1…60 colours".
         import random
         rng = random.Random(7)
@@ -1803,9 +1843,10 @@ class Recap(Base):
         self.assertEqual((len(sent), got["shown"], got["plain"], got.get("next")), (2, True, refused, None))
         self.assertIn("Sprite(", sent[0])
         self.assertEqual(sent[1], source)
-        for art in ("Sprite(", "pixels ", "spritesheet ", "mask(path:", "planeOutline"):
+        for art in ("Sprite(", "pixels ", "spritesheet ", "mask(path:", "planeOutline", "trailPath", "strokeEnd"):
             self.assertNotIn(art, source)
         self.assertIn('Image("paperplane.fill")', source)
+        self.assertIn("let trailBars = [[", source)
         self.assertIn('"faces": ["me": 0, "p0": 0, "p1": 0, "p2": 0]', source)
 
         # Posters and page previews draw the same: shared, they show no one's photo.
@@ -1832,6 +1873,8 @@ class Recap(Base):
             if px:
                 self.assertLessEqual(len(out.encode()), 65536)
                 self.assertIn(f'"faces": ["me": {px}, "p0": 0, "p1": 0, "p2": 0]', out)
+                scale = {92: "0.5", 69: "0.6667", 46: "1"}[px]                  # each sheet at 46 and 30 points
+                self.assertEqual(set(re.findall(r'Sprite\("\w+", clip: "still", scale: ([\d.]+)\)', out)), {scale})
             else:
                 self.assertIsNone(out)
 
@@ -1852,14 +1895,16 @@ class Recap(Base):
         self.assertLessEqual(len(source.encode()), 65536)
         self.assertIn(r'\"\\(page)', source)
         # Dictator refuses to send a message widget that draws vector art (Svg, Path) or calls what the shipped
-        # Loom lacks (text.measure, kerning). The dashed lines are rows of bars instead.
+        # Loom lacks (text.measure, kerning). A page preview lays its flight lines in bars along the same curves.
         for refused in ("Svg(", "Path(", "text.measure(", ".kerning("):
             self.assertNotIn(refused, source)
-        for name in ("trailDashes", "loopDashes"):
+        for name, count in (("trailBars", 79), ("loopBars", 47)):
             rows = json.loads(re.search(rf"let {name} = (\[.*\])", source).group(1))
-            self.assertGreater(len(rows), 10)
-            self.assertLessEqual(len(rows), 29)        # Dashes draws slice(list, 0, 29)
+            self.assertEqual(len(rows), count)
+            self.assertLessEqual(len(rows), 96)        # Bars draws slice(list, 0, 96)
             self.assertTrue(all(len(row) == 4 for row in rows))
+            centres = [(x + length / 2, y) for x, y, length, _ in rows]     # 4 units apart: they meet
+            self.assertTrue(all(math.dist(a, b) <= 4.3 for a, b in zip(centres, centres[1:])))
         # Dictator won't send a widget whose loop has no compile-time bound ("builds every row at once"):
         # check_widget passes it, send_widget refuses it. A list literal's length is known; send_widget took
         # the [page] loop in a probe Telegram drew.

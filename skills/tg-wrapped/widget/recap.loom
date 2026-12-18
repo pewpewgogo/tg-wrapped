@@ -71,11 +71,12 @@ func turn() = reduce ? "fade/0.25|fade/0.25" : (dir > 0 ? "|slideLeftFade@24/0.1
 
 // Telegram's Loom has no text.measure or kerning yet: Dictator refuses to send a widget that calls them, and
 // clients cannot draw it. So a line's width is summed from its characters, in em of the system font as
-// measured: spaces and marks, Latin letters (i, l, j, f, t narrower), digits, capitals, everything else
-// (Cyrillic, symbols) at base, and emoji by their extra UTF-16 units. A little wide, never short: a big
-// number shrinks a step early rather than lose a digit. Long titles can truncate.
+// measured: spaces (the narrow one between a Russian number's thousands too) and marks, Latin letters (i, l,
+// j, f, t narrower), digits, capitals, everything else (Cyrillic, symbols) at base, and emoji by their extra
+// UTF-16 units. A little wide, never short: a big number shrinks a step early rather than lose a digit. Long
+// titles can truncate.
 func hits(v, p) = count(regexFindAll(v, p))
-func ems(v, base) = base * count(v) + (0.25 - base) * hits(v, "[ .,:;'!]") + (0.52 - base) * hits(v, "[a-z]") - 0.2 * hits(v, "[ijlft]") + (0.64 - base) * hits(v, "[0-9]") + (0.68 - base) * hits(v, "[A-Z]") + 0.6 * (utf16(v) - count(v))
+func ems(v, base) = base * count(v) + (0.25 - base) * hits(v, "[  .,:;'!]") + (0.52 - base) * hits(v, "[a-z]") - 0.2 * hits(v, "[ijlft]") + (0.64 - base) * hits(v, "[0-9]") + (0.68 - base) * hits(v, "[A-Z]") + 0.6 * (utf16(v) - count(v))
 
 component Headline(value, size, w, h, s, color) {
     let f = max(17 * s, size * s * min(1, w / max(1, ems(value, 0.62) * size)))
@@ -88,25 +89,24 @@ component Line(value, size, w, h, s, color) {
     Text(value).font(size: f, weight: .medium).color(color).lineLimit(1)
         .frame(width: w * s, height: h * s, alignment: .leading)
 }
-
-// Telegram refuses a message widget that draws vector art (Svg or Path): Dictator won't send it. So the art is
-// SF Symbols, circles and path masks in the same blues, and the dashed flight lines are rounded bars laid along
-// the old curves: [left, top, length, degrees] in the line's own units.
-let trailDashes = [[-1.2, 68.6, 6.8, -85.6], [1.1, 57.9, 6.8, -70.7], [5.7, 47.9, 6.8, -60.5], [11.8, 38.8, 6.8, -52.4], [19, 30.5, 6.8, -45], [27.3, 23.3, 6.8, -37.6], [36.4, 17.2, 6.8, -29.4], [46.4, 12.7, 6.8, -19.3], [57.1, 10.2, 6.8, -6.5], [68, 10.5, 6.8, 10.7], [78, 14.8, 6.8, 37.3], [84.6, 23.3, 6.8, 66.8], [86.4, 34, 6.8, 93.2], [83.5, 44.4, 6.8, 118.7], [76.2, 52.5, 6.8, 145.6], [66.1, 56.5, 6.8, 170.1], [55.3, 56.4, 6.8, -166.8], [46.2, 50.7, 6.8, -127], [43.1, 40.5, 6.8, -89.3], [45.9, 30.1, 6.8, -60.3], [53.5, 22.4, 6.8, -30.5], [63.9, 19.5, 6.8, -1], [74.8, 21, 6.8, 11.8], [85.6, 22.9, 6.8, 7.6], [96.5, 23.8, 6.8, 2.2], [107.5, 23.6, 6.8, -4.5], [118.4, 22, 6.8, -12], [129, 19, 6.8, -19.4], [139.2, 15, 5.9, -25.5]]
-let loopDashes = [[1.1, 31, 6.5, 18.4], [10.8, 33.4, 6.5, 8.1], [20.8, 33.7, 6.5, -4.4], [30.5, 31.7, 6.5, -18.9], [39.4, 27.2, 6.5, -34.7], [46.6, 20.4, 6.5, -52.6], [50.8, 11.5, 6.5, -79.7], [47.8, 3, 6.4, -146.5], [38.4, 1.9, 6.5, 163.8], [33.3, 9, 6.4, 86.1], [37.2, 17.9, 6.5, 51.4], [44.5, 24.6, 6.5, 34.2], [53.4, 29.2, 6.5, 20.7], [63, 31.7, 6.5, 8.8], [73, 32.3, 6.5, -1.9], [82.9, 31.2, 6.5, -11.2], [92.5, 28.5, 6.5, -19.1], [101.8, 24.7, 6.5, -25.8], [110.5, 19.9, 6.5, -31.4]]
-
-component Dashes(list, unit, thick, w, h) {
-    ZStack(alignment: .topLeading) {
-        for d, i in slice(list, 0, 29) key i {
-            Rect().fill(blue).frame(width: d[2] * unit, height: thick * unit).cornerRadius(thick * unit / 2)
-                .rotation(d[3]).offset(x: d[0] * unit, y: d[1] * unit)
-        }
-    }.frame(width: w * unit, height: h * unit)
+// A count and the short words around it, on one line and one baseline: "1 305 792 раза.", "в 62 группах.". A number
+// keeps the word it counts, and a one- or two-letter preposition leans on the number after it (Milchin): no line
+// ends on one, and no short word is left alone on a line of its own. The number shrinks to leave them room.
+component Counted(lead, value, tail, size, unit, w, h, s, color) {
+    let words = ems(lead + tail, 0.58) * unit
+    let f = max(17 * s, size * s * min(1, max(1, w - words) / max(1, ems(value, 0.62) * size)))
+    Text {
+        Span(lead).font(size: unit * s, weight: .medium).color(ink)
+        Span(value).font(size: f, weight: .bold).color(color)
+        Span(tail).font(size: unit * s, weight: .medium).color(ink)
+    }.lineLimit(1).frame(width: w * s, height: h * s, alignment: .leading)
 }
 
-// <plane> The plane of Telegram's app icon, from the icon's own vector layer, in a 200 × 166 box: a gradient cut
-// to its outline by a path mask, sharp at any size. Posters, and a recap Telegram refuses it in, get the
-// paperplane.fill symbol instead: the script cuts this block, from <plane> to </plane>.
+// <plane> Telegram refuses a message widget that draws vector art (Svg or Path): Dictator won't send it. A path
+// mask it draws. So the plane of Telegram's app icon, from the icon's own vector layer, in a 200 × 166 box, is a
+// gradient cut to its outline by a path mask, sharp at any size, and the flight lines are strokes of path masks.
+// Posters, and a recap Telegram refuses them in, get the paperplane.fill symbol and the lines laid in bars
+// instead: the script cuts this block, from <plane> to </plane>, and lays the bars along trailPath and loopPath.
 let planeOutline = "M13.7 71.4C67.4 48 103.2 32.5 121.1 25.1C172.3 3.8 182.9 0.1 189.8 0C191.4 0 194.8 0.4 197 2.1C198.8 3.7 199.4 5.7 199.6 7.1C199.8 8.6 200.2 11.8 199.9 14.4C197.1 43.5 185.1 114.2 179 146.8C176.5 160.6 171.4 165.2 166.5 165.7C155.8 166.7 147.6 158.6 137.3 151.8C121.1 141.2 111.9 134.6 96.2 124.2C78 112.2 89.8 105.6 100.2 94.9C102.9 92.1 150 49.2 150.9 45.3C151 44.8 151.1 43 150 42C149 41.1 147.4 41.4 146.2 41.7C144.6 42 118.7 59.2 68.5 93C61.2 98.1 54.5 100.5 48.6 100.4C42 100.3 29.4 96.7 19.9 93.6C8.4 89.9 -0.8 87.9 0 81.5C0.5 78.2 5 74.8 13.7 71.4Z"
 
 component Plane(size) {
@@ -114,6 +114,24 @@ component Plane(size) {
         Rect().gradient(colors: ["#2AABEE", "#229ED9"], angle: 90).frame(width: 200, height: 166)
             .mask(path: planeOutline).scale(size / 200).anchor(.topLeading)
     }.frame(width: size, height: size * 166 / 200, alignment: .topLeading)
+}
+
+// A flight line: one stroke along the curve, see-through, that draws itself from its start to the plane as the page
+// comes in (the stroke tracks drive a stroked path mask). Its path is in a box of w × h units, drawn size wide.
+let trailPath = "M2 72C2 45 38 7 70 11C99 15 96 58 64 58C35 58 44 14 74 21C104 28 124 25 144 15"
+let loopPath = "M2 31C47 48 69 0 44 2C19 4 57 59 118 18"
+component Flight(d, w, h, thick, size) {
+    ZStack(alignment: .topLeading) {
+        Rect().fill(blue).frame(width: w, height: h).mask(path: d, stroke: thick, cap: "round", join: "round")
+            .keyframes(strokeEnd: reduce ? [1, 1, 1] : [0, 0, 1], times: [0, 0.1, 1], duration: 1.1, curves: ["linear", "easeInOut"])
+            .scale(size / w).anchor(.topLeading)
+    }.frame(width: size, height: size * h / w, alignment: .topLeading).opacity(0.45)
+}
+component Trail(size) {
+    Flight(d: trailPath, w: 146, h: 74, thick: 2.2, size: size)
+}
+component Loop(size) {
+    Flight(d: loopPath, w: 120, h: 42, thick: 1.9, size: size)
 }
 // </plane>
 
@@ -125,9 +143,9 @@ component Person(back, front, size) {
 }
 
 // <faces> Profile photos. A message widget draws no image files, but it draws pixel art declared in its own
-// source: the script fills these sheets with the photos (one clear pixel until then) and data.faces with
-// their sizes in pixels, 0 for a silhouette. Without photos, and if Telegram refuses them, it cuts this
-// block, from <faces> to </faces>, down to a Face that draws nothing.
+// source: the script fills these sheets with the photos (one clear pixel until then), data.faces with their
+// sizes in pixels, 0 for a silhouette, and the sprites' scale. Without photos, and if Telegram refuses them,
+// it cuts this block, from <faces> to </faces>, down to a Face that draws nothing.
 pixels meArt(palette: ["a": "#00000000"], size: [1, 1], data: "a")
 spritesheet me(image: "meArt", frame: 1, clips: ["still": ["frames": [0]]])
 pixels p0Art(palette: ["a": "#00000000"], size: [1, 1], data: "a")
@@ -137,23 +155,20 @@ spritesheet p1(image: "p1Art", frame: 1, clips: ["still": ["frames": [0]]])
 pixels p2Art(palette: ["a": "#00000000"], size: [1, 1], data: "a")
 spritesheet p2(image: "p2Art", frame: 1, clips: ["still": ["frames": [0]]])
 
-// A photo in a circle. A sprite's scale must be a constant, in points a pixel, so a sheet draws at half a
-// point a pixel, the size it was cut for, and .scale, which takes any value and leaves the layout alone,
-// fits it to the circle.
+// A photo in a circle. A sprite's scale is a constant, in points a pixel: the script writes the one that draws
+// every sheet at the points it was cut for, and a smaller circle shows the middle of the photo. Nothing scales
+// it: under a .scale its circle's clip came off, a square with one round corner (filmed in Telegram).
 component Face(sheet, size) {
-    let half = max(1, facePx(sheet)) / 2
     ZStack {
-        ZStack {
-            if sheet == "me" {
-                Sprite("me", clip: "still", scale: 0.5)
-            } else if sheet == "p0" {
-                Sprite("p0", clip: "still", scale: 0.5)
-            } else if sheet == "p1" {
-                Sprite("p1", clip: "still", scale: 0.5)
-            } else {
-                Sprite("p2", clip: "still", scale: 0.5)
-            }
-        }.frame(width: half, height: half).anchor(x: 0.5, y: 0.5).scale(size / half)
+        if sheet == "me" {
+            Sprite("me", clip: "still", scale: 0.5)
+        } else if sheet == "p0" {
+            Sprite("p0", clip: "still", scale: 0.5)
+        } else if sheet == "p1" {
+            Sprite("p1", clip: "still", scale: 0.5)
+        } else {
+            Sprite("p2", clip: "still", scale: 0.5)
+        }
     }.frame(width: size, height: size).cornerRadius(size / 2).clip().opacity(hide ? 0 : 1)
 }
 // </faces>
@@ -192,19 +207,14 @@ component Portrait(i, size) {
     }.frame(width: size, height: size)
 }
 
-component Trail(size) {
-    Dashes(list: trailDashes, unit: size / 146, thick: 1.8, w: 146, h: 74)
-}
-
-component Loop(size) {
-    Dashes(list: loopDashes, unit: size / 120, thick: 1.5, w: 120, h: 42)
-}
-
 component GroupAvatar(i, name, size) {
     let palette = ["#077BD7", "#193957", "#795BD6", "#1C2A3B", "#008E83"]
     ZStack {
         Circle().fill(palette[i]).frame(width: size, height: size)
+        // Centred across the whole circle: on its own width a narrow letter sat left of the middle. And a capital's
+        // middle is above its line's, so it goes down a little.
         Text(upper(substring(name, 0, 1))).font(size: size * 0.52, weight: .bold).color("#FFFFFF").lineLimit(1).lineHeight(1)
+            .textAlign(.center).frame(width: size, height: size).offset(y: size * 0.02)
     }.frame(width: size, height: size)
 }
 
@@ -216,8 +226,12 @@ component Enter(n, pop = false) {
     let d = 0.06 + n * 0.045
     let still = came == 0 || reduce
     let b = pop ? 12 : 7
-    ZStack(alignment: .topLeading) { content }.anchor(.leading)
-        .keyframes(opacity: still ? [1, 1, 1] : [0, 0, 1], x: still ? [0, 0, 0] : [came * 24, came * 24, 0], scale: pop && !still ? [0.9, 0.9, 1] : [1, 1, 1], blur: still ? [0, 0, 0] : [b, b, 0], times: [0, d / (d + 0.4), 1], duration: d + 0.4, curves: ["linear", cubicBezier(0.2, 0, 0, 1)])
+    // The keyframes play on a layer of their own. On the one the call's .offset moves, the x track drew the part
+    // without its offset while it played, and the part jumped into place when it ended (filmed in Telegram).
+    ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) { content }.anchor(.leading)
+            .keyframes(opacity: still ? [1, 1, 1] : [0, 0, 1], x: still ? [0, 0, 0] : [came * 24, came * 24, 0], scale: pop && !still ? [0.9, 0.9, 1] : [1, 1, 1], blur: still ? [0, 0, 0] : [b, b, 0], times: [0, d / (d + 0.4), 1], duration: d + 0.4, curves: ["linear", cubicBezier(0.2, 0, 0, 1)])
+    }
 }
 
 component Messages(s, t) {
@@ -267,7 +281,7 @@ component Breakdown(s) {
 }
 
 component Ranking(rows, kind, s) {
-    let rh = kind == "groups" ? 33 : 40
+    let rh = kind == "groups" ? 37 : 40
     VStack(spacing: 0) {
         for row, i in slice(rows, 0, 5) key i {
             Enter(n: 4 + i) {
@@ -308,29 +322,36 @@ component People(s, t) {
 
 component Publishing(groups, s, t) {
     let value = number(groups ? data.stats[1].v : data.stats[3].v)
-    let title = groups ? recapText("You wrote in", "Вы писали в") : recapText("You published", "Вы опубликовали")
+    // Groups: "Вы писали / в 62 группах." The preposition leans on the number, which keeps the word it counts.
+    let title = groups ? recapText("You wrote", "Вы писали") : recapText("You published", "Вы опубликовали")
     let noun = groups ? recapText(value == "1" ? "group chat." : "group chats.", t.group + ".") : recapText("channel " + t.post + ".", t.post + " в каналах.")
     let caption = groups ? recapText("Most messages sent", "Больше всего сообщений") : recapText("Channels by post count", "Каналы по числу постов")
     ZStack(alignment: .topLeading) {
         Enter(n: 0) { Line(value: title, size: 23, w: 312, h: 30, s: s, color: ink) }.offset(y: (groups ? 3 : 18) * s)
-        Enter(n: 1, pop: true) { Headline(value: value, size: groups ? 80 : 88, w: 312, h: 94, s: s, color: blue) }.offset(y: (groups ? 21 : 47) * s)
-        Enter(n: 2) { Line(value: noun, size: 25, w: 312, h: 34, s: s, color: ink) }.offset(y: (groups ? 104 : 138) * s)
-        Enter(n: 3) { Line(value: caption, size: 14, w: 312, h: 25, s: s, color: muted) }.offset(y: (groups ? 140 : 182) * s)
-        Ranking(rows: groups ? data.groups : data.channels, kind: groups ? "groups" : "channels", s: s).offset(y: (groups ? 171 : 213) * s)
+        if groups {
+            Enter(n: 1, pop: true) { Counted(lead: recapText("in ", "в "), value: value, tail: " " + noun, size: 80, unit: 25, w: 312, h: 94, s: s, color: blue) }.offset(y: 21 * s)
+        } else {
+            Enter(n: 1, pop: true) { Headline(value: value, size: 88, w: 312, h: 94, s: s, color: blue) }.offset(y: 47 * s)
+            Enter(n: 2) { Line(value: noun, size: 25, w: 312, h: 34, s: s, color: ink) }.offset(y: 138 * s)
+        }
+        Enter(n: 3) { Line(value: caption, size: 14, w: 312, h: 25, s: s, color: muted) }.offset(y: (groups ? 120 : 182) * s)
+        Ranking(rows: groups ? data.groups : data.channels, kind: groups ? "groups" : "channels", s: s).offset(y: (groups ? 151 : 213) * s)
     }.frame(width: 312 * s, height: 340 * s)
 }
 
 component Stickers(s, t) {
+    // The share is one line ("of your / top packs" split a phrase), and the line under it takes the same size.
+    let share = recapText("\(data.share)% of uses across your top packs", "\(data.share)% отправок из ваших топ-наборов")
+    let small = min(19, 312 / max(1, ems(share, 0.58)))
     ZStack(alignment: .topLeading) {
-        Enter(n: 0) { Line(value: recapText("People used your", "Ваши стикеры"), size: 25, w: 233, h: 32, s: s, color: ink) }.offset(y: 15 * s)
-        Enter(n: 1) { Line(value: recapText("stickers and emoji", "и эмодзи отправили"), size: 25, w: 233, h: 32, s: s, color: ink) }.offset(y: 46 * s)
+        Enter(n: 0) { Line(value: recapText("Your stickers", "Ваши стикеры"), size: 25, w: 233, h: 32, s: s, color: ink) }.offset(y: 15 * s)
+        Enter(n: 1) { Line(value: recapText("and emoji were sent", "и эмодзи отправили"), size: 25, w: 233, h: 32, s: s, color: ink) }.offset(y: 46 * s)
         Enter(n: 0) { Sticker(size: 65 * s) }.offset(x: 245 * s, y: 15 * s)
-        Enter(n: 2, pop: true) { Headline(value: number(data.uses), size: 81, w: 312, h: 92, s: s, color: blue) }.offset(y: 85 * s)
-        Enter(n: 3) { Line(value: t.times + ".", size: 25, w: 312, h: 34, s: s, color: ink) }.offset(y: 166 * s)
-        Enter(n: 4) { Rect().fill(rule).frame(width: 312 * s, height: s) }.offset(y: 228 * s)
-        Enter(n: 4) { Line(value: recapText("\(data.share)% of uses across your", "\(data.share)% отправок из ваших"), size: 19, w: 312, h: 26, s: s, color: muted) }.offset(y: 241 * s)
-        Enter(n: 5) { Line(value: recapText("top packs came from", "топ-наборов пришлось на"), size: 19, w: 312, h: 26, s: s, color: muted) }.offset(y: 266 * s)
-        Enter(n: 6) { Headline(value: data.pack, size: 20, w: 312, h: 32, s: s, color: ink) }.offset(y: 292 * s)
+        Enter(n: 2, pop: true) { Counted(lead: "", value: number(data.uses), tail: " " + t.times + ".", size: 81, unit: 25, w: 312, h: 92, s: s, color: blue) }.offset(y: 85 * s)
+        Enter(n: 3) { Rect().fill(rule).frame(width: 312 * s, height: s) }.offset(y: 200 * s)
+        Enter(n: 3) { Line(value: share, size: small, w: 312, h: 26, s: s, color: muted) }.offset(y: 213 * s)
+        Enter(n: 4) { Line(value: recapText("came from the pack", "пришлось на набор"), size: small, w: 312, h: 26, s: s, color: muted) }.offset(y: 238 * s)
+        Enter(n: 5) { Headline(value: data.pack, size: 20, w: 312, h: 32, s: s, color: ink) }.offset(y: 264 * s)
     }.frame(width: 312 * s, height: 340 * s)
 }
 

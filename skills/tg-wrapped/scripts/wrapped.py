@@ -3602,21 +3602,80 @@ def _paper_data(root, me, f, year, poster):
 # art declared in its own source (Loom's game art), so the photos go in as that: cut square, shrunk to twice the
 # points they are drawn at (sharp on a Retina screen), in at most 60 colours, one character a pixel. recap.loom
 # keeps a one-pixel sheet for each and draws a silhouette where data.faces has 0.
-FACES = {"me": 46, "p0": 30, "p1": 30, "p2": 30}         # sheet: the points it is drawn at, at most
+FACES = {"me": 46, "p0": 30, "p1": 30, "p2": 30}         # sheet: the points it is drawn at
 FACE_KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 FACE_COLOURS = 60          # Dictator refuses a palette of more: "pixels palette: has 1…60 colours"
 FACE_TIME = 10      # seconds the photos may take, all of them: the send that follows needs the rest
+# The flight lines without vector art, for posters and a recap Telegram refused its vector art in: bars with
+# round ends laid along the template's own curves, 4 units apiece and as long again as the line is thick, so
+# they meet, in the colour the see-through line has over the paper (blue at 0.45 on #FCFDFF).
+PLAIN_PLANE = """component Plane(size) {
+    Image("paperplane.fill").color("#2FA6F7").frame(width: size, height: size * 166 / 200)
+}
+component Bars(list, unit, thick, w, h) {
+    ZStack(alignment: .topLeading) {
+        for d, i in slice(list, 0, 96) key i {
+            Rect().fill("#8EC2ED").frame(width: d[2] * unit, height: thick * unit).cornerRadius(thick * unit / 2)
+                .rotation(d[3]).offset(x: d[0] * unit, y: d[1] * unit)
+        }
+    }.frame(width: w * unit, height: h * unit)
+}
+let trailBars = TRAIL_BARS
+let loopBars = LOOP_BARS
+component Trail(size) {
+    Bars(list: trailBars, unit: size / 146, thick: 2.2, w: 146, h: 74)
+}
+component Loop(size) {
+    Bars(list: loopBars, unit: size / 120, thick: 1.9, w: 120, h: 42)
+}"""
+
+
+def _bars(d, thick, step=4.0):
+    """[left, top, length, degrees] of bars along an SVG path of M and C commands, in its own units."""
+    n = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", d)]
+    line = [(n[0], n[1])]
+    for i in range(2, len(n) - 5, 6):
+        (x0, y0), (x1, y1, x2, y2, x3, y3) = line[-1], n[i:i + 6]
+        for k in range(1, 201):
+            t, u = k / 200, 1 - k / 200
+            line.append((u ** 3 * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t ** 3 * x3,
+                         u ** 3 * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t ** 3 * y3))
+    marks, walked, due = [line[0]], 0.0, step
+    for a, b in zip(line, line[1:]):
+        gap = math.dist(a, b)
+        while walked + gap >= due:
+            f = (due - walked) / gap
+            marks.append((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f))
+            due += step
+        walked += gap
+    if math.dist(marks[-1], line[-1]) > 0.05:
+        marks.append(line[-1])
+    rows = []
+    for (ax, ay), (bx, by) in zip(marks, marks[1:]):
+        length = math.dist((ax, ay), (bx, by)) + thick
+        rows.append([round((ax + bx - length) / 2, 1), round((ay + by - thick) / 2, 1), round(length, 1),
+                     round(math.degrees(math.atan2(by - ay, bx - ax)), 1)])
+    return rows
+
+
+def _plain_plane(block):
+    paths = dict(re.findall(r'^let (trail|loop)Path = "([^"]+)"$', block, flags=re.M))
+    return (PLAIN_PLANE.replace("TRAIL_BARS", _loom(_bars(paths["trail"], 2.2)))
+            .replace("LOOP_BARS", _loom(_bars(paths["loop"], 1.9))))
+
+
 # What the script cuts the template's blocks down to: a recap without photos, a poster (shared, so no one's
 # photo and nothing Telegram might draw only in the chat) and a recap Telegram refused them in.
 CUT = {"faces": "component Face(sheet, size) {\n    Rect().fill(paper).frame(width: size, height: size)\n}",
-       "plane": "component Plane(size) {\n    Image(\"paperplane.fill\").color(\"#2FA6F7\").frame(width: size, "
-                "height: size * 166 / 200)\n}"}
+       "plane": _plain_plane}
 
 
 def _cut(source, *blocks):
     """The source with each block, from its // <block> line to its // </block> line, cut to the plain part."""
     for block in blocks:
-        source, hits = re.subn(rf"^// <{block}>.*?^// </{block}>$", lambda m: CUT[block], source, count=1,
+        plain = CUT[block]
+        source, hits = re.subn(rf"^// <{block}>.*?^// </{block}>$",
+                               lambda m: plain(m.group(0)) if callable(plain) else plain, source, count=1,
                                flags=re.M | re.S)
         if hits != 1:
             raise SystemExit("tg-wrapped: the widget template is damaged; install the plugin again.")
@@ -3686,10 +3745,12 @@ def _faces(root, f, year, until):
 
 def _with_faces(source, pictures, data):
     """The live recap's source with the photos in, as sharp as fits Loom's 64 KiB: two pixels a point, else one
-    and a half, else one. None when even that does not fit."""
+    and a half, else one. None when even that does not fit. A sprite's scale is a constant, so the sheets'
+    density is written into them: each draws at the points it was cut for, and nothing scales it after."""
     for density in (2, 1.5, 1):
         sized = {sheet: max(8, round(FACES[sheet] * density)) for sheet in pictures}
-        out = source
+        out = re.sub(r'(Sprite\("\w+", clip: "still", scale: )[\d.]+\)', lambda m: f"{m.group(1)}{1 / density:.4g})",
+                     source)
         for sheet, px in sized.items():
             art, sheetline = _pixels(sheet, pictures[sheet], px)
             out = re.sub(rf"^pixels {sheet}Art\(.*$", lambda m: art, out, count=1, flags=re.M)
