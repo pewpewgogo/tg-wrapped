@@ -60,7 +60,7 @@ FRONT = """\
 ---
 id: tg-wrapped
 name: Telegram Wrapped
-summary: Your Telegram year or all-time recap in one interactive Paper Blue widget. Share the summary as a Story or in a chat.
+summary: Your Telegram year or all-time recap in one interactive Paper Blue widget. Pictures of the summary for a Story or a chat.
 commands:
   wrapped: Make my Telegram Recap. Read ~/.harness/plugins/tg-wrapped/GUIDE.md first and follow it. {args}
 ---
@@ -79,6 +79,9 @@ know they prefer. Reply only where this guide says to.
 
 1. Run `tg-wrapped start --lang LANG`. Add `--year Y` for a specific year
    or `--all` for all time ("за всё время"). Omit `--lang` to use Telegram’s language.
+   With neither, it prints `asked`: a card asks the user which year. Reply with its `reply`
+   and stop; a tap comes back as their message with the command to run
+   ("Recap 2025: tg-wrapped recap 2025").
    Run it as a plain command, not in the background: it waits up to 2.5 minutes.
    Then run the `next` it prints, as written (a command or a tool with arguments).
    Follow each `next` in the same turn until the result has none.
@@ -90,10 +93,11 @@ know they prefer. Reply only where this guide says to.
    where it stopped.
 2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
    widget.loom. Reply with the `say`, as is, and nothing after it: not NO_REPLY.
-3. To share, use the requested LANG (RU means ru). Stories: `tg-wrapped widget --poster story --lang LANG`, with
-   `--year Y` for a year's count (its `run` is fast-Y), then preview_widget
-   {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then the same with
-   `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.
+3. The recap's share buttons work by themselves: nothing to run. Only when the user asks in words,
+   or an older recap's tap comes as a message with its command: `tg-wrapped share story Y LANG`
+   (a Story) or `tg-wrapped share chat Y LANG`, Y a year or all. Run it, its `next`
+   (preview_widget draws the poster), then its `then`: send_file the png here. The user posts
+   Stories in Telegram's own editor.
 """
 
 RULES = """
@@ -176,6 +180,15 @@ cat > "$HOME/.local/bin/tg-wrapped" <<'TG_WRAPPED_HELPER'
 exec python3 "$HOME/.harness/plugins/tg-wrapped/scripts/wrapped.py" "$@"
 TG_WRAPPED_HELPER
 chmod +x "$HOME/.local/bin/tg-wrapped"
+# The recap's share buttons run this, not the agent: Telegram's Loom hands a widget's emit("request") to
+# ~/widgets/<name>/handler. Dictator keeps handlers as startup files and undoes one changed in a turn that read
+# others' text, so it is written here, by the install the user allowed, with this home's path in it.
+mkdir -p "$HOME/widgets/tg-recap"
+cat > "$HOME/widgets/tg-recap/handler" <<TG_WRAPPED_HANDLER
+#!/bin/sh
+exec python3 "$D/scripts/wrapped.py" tap "\\$1"
+TG_WRAPPED_HANDLER
+chmod +x "$HOME/widgets/tg-recap/handler"
 echo "tg-wrapped $("$HOME/.local/bin/tg-wrapped" --version) ready"
 """
 
@@ -280,9 +293,14 @@ def slim(text):
 
 def slim_loom(text):
     """The widget template without // comments and without its sample data (`tg-wrapped widget` writes
-    that line anyway): bytes the 64 KB plugin file needs. Comments only stand alone or after code."""
+    that line anyway): bytes the 64 KB plugin file needs. Comments only stand alone or after code. The
+    markers of the blocks `tg-wrapped widget` cuts (// <faces> … // </faces>) stay, without their words."""
     out = []
     for line in text.splitlines():
+        marker = re.match(r"^// </?\w+>", line)
+        if marker:
+            out.append(marker[0])
+            continue
         if line.lstrip().startswith("//"):
             continue
         code = re.match(r'^((?:[^"/]|"[^"]*"|/(?!/))*?)\s+//.*$', line)

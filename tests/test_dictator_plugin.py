@@ -364,8 +364,9 @@ class PlugAndPlay(unittest.TestCase):
                     self.assertEqual((shown["shown"], shown.get("next"), sent[-1]["name"], len(sent)),
                                      (True, None, "tg-recap", 1 + (name == "fast")))   # one recap a count
                     self.assertIn('"head": "Alex', sent[-1]["loom"])
-                    story = re.search(r"`(tg-wrapped widget --poster story --lang LANG)`, with", guide)[1]
-                    still = run(story + year)                         # step 3: Stories, of that count
+                    story = re.search(r"`(tg-wrapped share story Y LANG)`", guide)[1]
+                    still = run(story.replace(" Y ", year.replace(" --year", "") + " " if year else " all "))
+                    self.assertEqual(still["then"], "send_file its png here")   # step 3: a Story's picture, here
                     self.assertEqual(still["widget"], "tg-recap-story")
                     data = lambda text: re.search(r"^state data = .*$", text, re.M)[0]
                     public = data(Path(still["file"]).read_text(encoding="utf-8"))
@@ -375,6 +376,31 @@ class PlugAndPlay(unittest.TestCase):
                     self.assertIn('state russian = true', page)
                     self.assertNotIn("phone.fill", public)
                     self.assertNotIn('"people": [', public)
+                    # The share buttons: Telegram runs the handler setup wrote with what a button emits, and the
+                    # poster goes out with no agent in between: into this chat, a Story's too (no post).
+                    handler = vm.home / "widgets" / "tg-recap" / "handler"
+                    for kind, answer, tool in (("chat", "В чате ✓", "send_file"), ("story", "В чате ✓", "send_file")):
+                        before = len(fake.calls)
+                        done = subprocess.run([str(handler), f"{kind} {'2026' if year else 'all'} ru"],
+                                              env=dict(env, no_proxy="*"), cwd=handler.parent, capture_output=True,
+                                              text=True, timeout=60, stdin=subprocess.DEVNULL)
+                        self.assertEqual((done.returncode, done.stdout.strip()), (0, answer), done.stderr)
+                        tools = [t for t, _ in fake.calls[before:]]
+                        # The user's own photo for the poster, its picture and the send; no my_profile: no account
+                        # check.
+                        self.assertEqual(tools, ["profile_photo", "preview_widget", tool], tools)
+                        photo, drawn, sent = (b for _, b in fake.calls[before:])
+                        self.assertNotIn("chat", photo or {})                      # the user's own, no one else's
+                        self.assertEqual(drawn["name"], "tg-recap-" + ("story" if kind == "story" else "card"))
+                        self.assertNotIn("phone.fill", drawn["loom"])              # the public poster, not the recap
+                        self.assertTrue(base64.b64decode(sent["data"]).startswith(b"\x89PNG"))
+                        self.assertEqual(Path(sent["path"]).read_bytes(), base64.b64decode(sent["data"]))
+                    taps = [json.loads(line) for line in (root / "share.log").read_text(encoding="utf-8").splitlines()]
+                    self.assertEqual([t["sent"] for t in taps[-2:]], [True, True])
+                    self.assertNotIn("post_story", [t for t, _ in fake.calls])     # nothing posts a Story
+                    bad = subprocess.run([str(handler), "story 2026 ru; rm -rf ~"], env=env, capture_output=True,
+                                         text=True, timeout=60, stdin=subprocess.DEVNULL)
+                    self.assertNotEqual(bad.returncode, 0)                          # only the button's words
                     if not card:
                         continue
                     drawn = run(card.group(1).replace(" --year Y", year))

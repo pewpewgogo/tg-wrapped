@@ -16,15 +16,22 @@ Connect Dictator to Telegram for macOS and send this message to **AI Assistant**
 Install this plugin: https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md
 ```
 
+Already installed? Dictator may reinstall the copy it keeps instead of the new one. To update, send this.
+
+```text
+Update this plugin: download https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md with curl, save its text with create_plugin, then install it.
+```
+
 Then choose a period. All three commands open the same **Paper Blue** recap.
 
 | Send | Period |
 | --- | --- |
-| `/wrapped` | This year, or the year that just ended if it’s January |
+| `/wrapped` | A card asks which year: this one, the last one or all time |
 | `/wrapped 2025` | Calendar year 2025, or any year you specify |
 | `/wrapped all time` | All available history |
 
-The first count can take several minutes. If it stops, send the same command to resume.
+A year counts only the chats with messages in it, so it takes a few minutes. All time asks
+every chat and takes longer on a big account. If a count stops, send the same command to resume.
 Tap or swipe through up to eight pages. Switch between **EN** and **RU** without recounting.
 
 ## What the numbers mean
@@ -55,11 +62,13 @@ names to `@Stickers` for usage statistics.
 **Version 0.4.1 skips Saved Messages** before requesting chat counts or history. If an older
 installation asks to read Saved Messages, choose **Cancel** and update the plugin.
 
-The interactive recap shows chat names and uses illustrated portraits and group initials.
-On the last page, choose **Post to Story** (9:16) or **Send to chat** (16:9) to ask the
-assistant to share a summary. Both images include your first name if available, the period,
-messages sent and totals for people, groups, bots and channel posts. They omit chat names,
-rankings and profile photos.
+The interactive recap shows chat names, profile photos (yours and your top three people's, or
+silhouettes when Telegram gives none) and group initials.
+On the last page, **For a Story** puts a 9:16 picture of the summary into the assistant chat,
+and **Send to chat** a 16:9 one. Nothing is posted for you: post the 9:16 picture as a Story
+in Telegram's own editor, or forward either. Both pictures show your profile photo and first
+name if available, the period, messages sent and totals for people, groups, bots and channel
+posts. They omit chat names, rankings and other people's photos.
 
 [Other ways to run Telegram Wrapped](docs/usage.md) · [Plugin source](dictator/tg-wrapped.md) · [Development](docs/usage.md#development)
 

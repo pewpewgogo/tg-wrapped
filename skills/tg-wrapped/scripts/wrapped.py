@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -2375,6 +2375,7 @@ class Collector:
         self.clock, self.deadline = time.monotonic, time.monotonic() + minutes * 60
         self.warnings, self.shapes, self.calls_made = [], {}, 0
         self.outage, self.failure = 0, None              # calls in a row Telegram did not answer; why the last failed
+        self.titles = {}                                 # chat id -> title, to read Telegram's answers without them
         self.say = say or (lambda text: print(text, file=sys.stderr, flush=True))
         today = dt.date.today()
         self.last_day = min(today, dt.date(year, 12, 31)).isoformat()
@@ -2398,6 +2399,12 @@ class Collector:
                 break
             except Exception as error:
                 text = str(error)
+                # Telegram's answer can name the chat ("Couldn't load recent actions of “Busy Bees”. Only its
+                # admins see them"), and a word in a name is not Telegram saying it is busy: a "no" about a
+                # channel called "… Network" was waited on for four minutes, three times, and then stopped
+                # the whole count as a network outage. The names come out before the answer is read.
+                name = self.titles.get(str(arguments.get("chat")), "")
+                text = re.sub(r"“[^”]*”|«[^»]*»", "“”", text.replace(name, "“”") if len(name) > 2 else text)
                 flood = re.search(r"FLOOD_WAIT_(\d+)|retry after (\d+)", text, re.I)
                 gone = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
                 passing = flood or (isinstance(error, OSError) and not gone) or re.search(
@@ -2553,7 +2560,7 @@ class Collector:
         # next run asks for it again.
         got = _load(shared, 6 if mark.exists() else 1 / 6)
         if "chats" in got:
-            return _eligible_chats(got["chats"], me)
+            return self.named(_eligible_chats(got["chats"], me))
         main = self.listing()
         shown = sum(len(_records(page, "chats", "items")) for page in main)
         lists = main + self.listing(archived=True)
@@ -2584,7 +2591,11 @@ class Collector:
                         "kind": _chat_kind(chat, me), "unread": _int(_get(chat, "unread", "unread_count")) or 0,
                         "last": _local(last).date().isoformat() if last and _local(last) else None})
         _keep(shared, {"chats": got})
-        return got
+        return self.named(got)
+
+    def named(self, chats):
+        self.titles = {str(ch.get("id")): str(ch.get("title") or "") for ch in chats}
+        return chats
 
     def in_year(self, chats):
         """Chats that can hold a message from this year: a chat whose last message is older cannot."""
@@ -2927,7 +2938,8 @@ def _run_name(args):
 
 
 def fast(argv):
-    """tg-wrapped _fast: the whole history in one pass, counts only, one call per chat.
+    """tg-wrapped _fast [--year Y]: the whole history in one pass, counts only, one call per chat. With --year,
+    the pass asks only the chats that can hold a message from Y, and fast_year then counts Y in them.
 
     Telegram's search counts the user's messages in a chat on the server without sending them, and in private
     chats it ignores dates anyway, so one count per chat is the all-time total. No reading, so no hours, words
@@ -2946,11 +2958,20 @@ def fast(argv):
     _same_account(me_ref)                              # the profile is kept from the last run
     _keep(root / "profile.json", me_info)              # the card's header
     chats = c.chats(me)
+    year = int(argv[argv.index("--year") + 1]) if "--year" in argv else None
+    if year is not None:
+        # A year's count asks only the chats that can hold a message from it: one whose last message is older
+        # than the year's January 1 has none of it. Undated ones (contacts, most of them) are asked. The whole
+        # account is all time's (--all): a year's count used to ask every chat first, half an hour on a big account.
+        chats = [ch for ch in chats if not ch.get("last") or ch["last"] >= f"{year}-01-01"]
     store = root / ".collect" / "fast.json"
     done = _eligible_counts(store, {str(ch["id"]) for ch in chats})
+    # The all-time counts a year's count did not ask stay for the next count of all time.
+    others = {k: r for k, r in _load(store).items()
+              if k not in done and _chat_kind(dict(r, id=k), me) != "saved"} if year else {}
     # Saved with the counts' own date, not the save's: a run that only took them up would make them look
     # new, and runs less than 12 hours apart would keep a count from days ago.
-    at = store.stat().st_mtime if done else time.time()
+    at = store.stat().st_mtime if done or others else time.time()
     order = sorted(chats, key=lambda ch: ch.get("last") or "", reverse=True)   # recent chats first, channels last
     order.sort(key=lambda ch: ch["kind"] == "channel")
     began, calls0, asked = time.time(), c.calls_made, 0
@@ -2996,22 +3017,22 @@ def fast(argv):
                 done[str(chat["id"])] = got
                 asked += 1
                 if asked % 50 == 0:
-                    _keep(store, done, at=at)
+                    _keep(store, {**others, **done}, at=at)
                     _same_account(me_ref)
                     report()
             pending = missed
             if not missed or attempt == 3:
                 break
-            _keep(store, done, at=at)
+            _keep(store, {**others, **done}, at=at)
             _pause(30 * (attempt + 1))
     finally:                                             # stopped for any reason: what was counted stays
-        _keep(store, done, at=at)
+        _keep(store, {**others, **done}, at=at)
 
     def top(kind, n=10, by="mine"):
-        rows = [r for r in done.values() if r["kind"] in kind and (r.get(by) or 0) > 0]
-        rows.sort(key=lambda r: -(r.get(by) or 0))
-        return [{"title": r["title"], "mine": r.get("mine"), "posts": r.get("posts"),
-                 "last": r.get("last")} for r in rows[:n]]
+        rows = [(key, r) for key, r in done.items() if r["kind"] in kind and (r.get(by) or 0) > 0]
+        rows.sort(key=lambda kr: -(kr[1].get(by) or 0))
+        return [{"id": key, "title": r["title"], "mine": r.get("mine"), "posts": r.get("posts"),
+                 "last": r.get("last")} for key, r in rows[:n]]
 
     by_kind = {}
     for r in done.values():
@@ -3027,9 +3048,9 @@ def fast(argv):
            "own_channels": top(("channel",), 10),
            "seconds": int(time.time() - began), "calls": c.calls_made - calls0}
     out["posts"] = sum(r.get("mine") or 0 for r in done.values() if r["kind"] == "channel")
-    year = int(argv[argv.index("--year") + 1]) if "--year" in argv else dt.date.today().year
+    packs = year or dt.date.today().year
     extra = {}
-    for key, get in (("made", lambda: _made(c, me)), (f"packs-{year}", lambda: _packs(c, year))):
+    for key, get in (("made", lambda: _made(c, me)), (f"packs-{packs}", lambda: _packs(c, packs))):
         path = root / ".collect" / f"{key}.json"         # once a day: @Stickers is asked by message
         kept = _load(path, hours=24)
         if key == "made" and kept and "owned" not in kept:         # kept before the owned bots were asked
@@ -3042,9 +3063,11 @@ def fast(argv):
                          or extra[key[:5]].get("refused")):
             _keep(path, extra[key[:5]])
     out.update(extra)
-    _keep(root / "summary-fast.json", out, 1)
-    if "--year" in argv:                                 # "finished" only once the year is done too
+    # A year's count is "finished" only once the year is done too. It asked the year's chats only, so it
+    # leaves the all-time summary as it was.
+    if year is not None:
         return fast_year(year, done, me, me_ref, root, extra, pending, refused)
+    _keep(root / "summary-fast.json", out, 1)
     report(final=True)
     print(json.dumps({"finished": True, "run": "fast", "summary": str(root / "summary-fast.json"),
                       "incomplete": len(pending)}), flush=True)
@@ -3052,7 +3075,7 @@ def fast(argv):
 
 
 def fast_year(year, done, me, me_ref, root, extra=None, pending=(), refused=()):
-    """One year on top of the all-time pass. A chat with none of the user's messages ever, or quiet since
+    """One year on top of fast's pass over the year's chats. A chat with none of the user's messages ever, or quiet since
     before the year, has none in it either. Groups and channels count by date on Telegram's side; private
     chats ignore dates in search, so the year's part of them is read, newest first, down to January 1."""
     import time
@@ -3134,8 +3157,9 @@ def fast_year(year, done, me, me_ref, root, extra=None, pending=(), refused=()):
         _keep(seen, views)
 
     def top(kinds, n=10):
-        rows = sorted((r for r in got.values() if r["kind"] in kinds and r.get("mine")), key=lambda r: -r["mine"])
-        return [{k: r.get(k) for k in ("title", "mine", "theirs")} for r in rows[:n]]
+        rows = sorted(((key, r) for key, r in got.items() if r["kind"] in kinds and r.get("mine")),
+                      key=lambda kr: -kr[1]["mine"])
+        return [{"id": key, **{k: r.get(k) for k in ("title", "mine", "theirs")}} for key, r in rows[:n]]
     by_kind = {}
     for r in got.values():
         if r.get("mine") and r["kind"] != "channel":
@@ -3555,6 +3579,7 @@ def _paper_data(root, me, f, year, poster):
     key = "uses" if year else "ever"
     sets = sorted((r for r in (f.get("packs") or {}).get("rows") or [] if r.get(key)), key=lambda r: -r[key])[:5]
     uses = sum(r[key] for r in sets)
+    installs = sum(int(r.get("installs" if year else "ever_installs") or 0) for r in sets)   # of the same packs
     raw = _extra_data(root, f, year)
     for lang, t in RECAP.items():
         w = Words(lang)
@@ -3569,9 +3594,184 @@ def _paper_data(root, me, f, year, poster):
     data.update(thisYear=year == dt.date.today().year, pages=[p for p, keep in pages if keep],
                 split=split, largest=largest["kind"],
                 percent=round(100 * largest["n"] / n) if n else 0, people=people, groups=groups, channels=channels,
-                uses=fmt(uses), pack=_short(sets[0]["name"]) if sets else "",
+                uses=fmt(uses), installs=fmt(installs) if installs else "", pack=_short(sets[0]["name"]) if sets else "",
                 share=round(100 * sets[0][key] / uses) if uses else 0)
     return data
+
+
+# Profile photos in the live recap. A message widget draws no image files and no vector art, but it draws pixel
+# art declared in its own source (Loom's game art), so the photos go in as that: cut square, shrunk to twice the
+# points they are drawn at (sharp on a Retina screen), in at most 60 colours, one character a pixel. recap.loom
+# keeps a one-pixel sheet for each and draws a silhouette where data.faces has 0.
+FACES = {"me": 46, "p0": 30, "p1": 30, "p2": 30}         # sheet: the points it is drawn at
+FACE_KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+FACE_COLOURS = 60          # Dictator refuses a palette of more: "pixels palette: has 1…60 colours"
+FACE_TIME = 10      # seconds the photos may take, all of them: the send that follows needs the rest
+# A poster is the user's own picture, so it has their photo (and no one else's) and Telegram's plane, as the chat
+# has: preview_widget draws both as Telegram does (seen in Telegram), and a silhouette in the photo's place read as
+# a stand-in. The photo is cut to the points its circle has on preview_widget's 360 pt canvas: a Story's 60, and
+# a chat card's 66 at half its design size.
+POSTER_FACE = {"story": 60, "card": 33}
+POSTER_FACE_TIME = 5   # seconds the photo may take: drawing the picture and sending it need the rest of the tap's
+# The flight lines without vector art, for page previews and a recap Telegram refused its vector art in: bars with
+# round ends laid along the template's own curves, 4 units apiece and as long again as the line is thick, so
+# they meet, in the colour the see-through line has over the paper (blue at 0.45 on #FCFDFF).
+PLAIN_PLANE = """component Plane(size) {
+    Image("paperplane.fill").color("#2FA6F7").frame(width: size, height: size * 166 / 200)
+}
+component Bars(list, unit, thick, w, h) {
+    ZStack(alignment: .topLeading) {
+        for d, i in slice(list, 0, 96) key i {
+            Rect().fill("#8EC2ED").frame(width: d[2] * unit, height: thick * unit).cornerRadius(thick * unit / 2)
+                .rotation(d[3]).offset(x: d[0] * unit, y: d[1] * unit)
+        }
+    }.frame(width: w * unit, height: h * unit)
+}
+let trailBars = TRAIL_BARS
+let loopBars = LOOP_BARS
+component Trail(size) {
+    Bars(list: trailBars, unit: size / 146, thick: 2.2, w: 146, h: 74)
+}
+component Loop(size) {
+    Bars(list: loopBars, unit: size / 120, thick: 1.9, w: 120, h: 42)
+}"""
+
+
+def _bars(d, thick, step=4.0):
+    """[left, top, length, degrees] of bars along an SVG path of M and C commands, in its own units."""
+    n = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", d)]
+    line = [(n[0], n[1])]
+    for i in range(2, len(n) - 5, 6):
+        (x0, y0), (x1, y1, x2, y2, x3, y3) = line[-1], n[i:i + 6]
+        for k in range(1, 201):
+            t, u = k / 200, 1 - k / 200
+            line.append((u ** 3 * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t ** 3 * x3,
+                         u ** 3 * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t ** 3 * y3))
+    marks, walked, due = [line[0]], 0.0, step
+    for a, b in zip(line, line[1:]):
+        gap = math.dist(a, b)
+        while walked + gap >= due:
+            f = (due - walked) / gap
+            marks.append((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f))
+            due += step
+        walked += gap
+    if math.dist(marks[-1], line[-1]) > 0.05:
+        marks.append(line[-1])
+    rows = []
+    for (ax, ay), (bx, by) in zip(marks, marks[1:]):
+        length = math.dist((ax, ay), (bx, by)) + thick
+        rows.append([round((ax + bx - length) / 2, 1), round((ay + by - thick) / 2, 1), round(length, 1),
+                     round(math.degrees(math.atan2(by - ay, bx - ax)), 1)])
+    return rows
+
+
+def _plain_plane(block):
+    paths = dict(re.findall(r'^let (trail|loop)Path = "([^"]+)"$', block, flags=re.M))
+    return (PLAIN_PLANE.replace("TRAIL_BARS", _loom(_bars(paths["trail"], 2.2)))
+            .replace("LOOP_BARS", _loom(_bars(paths["loop"], 1.9))))
+
+
+# What the script cuts the template's blocks down to: a recap without photos, a page preview (shared, so no one's
+# photo and nothing Telegram might draw only in the chat) and a recap Telegram refused them in.
+CUT = {"faces": "component Face(sheet, size) {\n    Rect().fill(paper).frame(width: size, height: size)\n}",
+       "plane": _plain_plane}
+
+
+def _cut(source, *blocks):
+    """The source with each block, from its // <block> line to its // </block> line, cut to the plain part."""
+    for block in blocks:
+        plain = CUT[block]
+        source, hits = re.subn(rf"^// <{block}>.*?^// </{block}>$",
+                               lambda m: plain(m.group(0)) if callable(plain) else plain, source, count=1,
+                               flags=re.M | re.S)
+        if hits != 1:
+            raise SystemExit("tg-wrapped: the widget template is damaged; install the plugin again.")
+    return source
+
+
+def _photo(ref=None, timeout=10):
+    """A profile photo as an RGB picture: the user's own without ref, else that chat's. None without one,
+    without Pillow, or when Telegram says no: the recap keeps its silhouette."""
+    import base64
+    import io
+    try:
+        from PIL import Image
+        got = harness("profile_photo", {"chat": ref} if ref else {}, timeout=timeout)
+        return Image.open(io.BytesIO(base64.b64decode(got["data"]))).convert("RGB")
+    except Exception:
+        return None
+
+
+def _pixels(sheet, picture, px):
+    """A photo as Loom pixel art px × px and the sheet that shows it, each on one line (pixel data ignores
+    whitespace, so the rows need no breaks)."""
+    from PIL import Image
+    w, h = picture.size
+    side = min(w, h)
+    square = picture.crop(((w - side) // 2, (h - side) // 2, (w - side) // 2 + side, (h - side) // 2 + side))
+    small = square.resize((px, px), getattr(Image, "Resampling", Image).LANCZOS)
+    indexed = small.quantize(colors=FACE_COLOURS, method=0)          # median cut, Floyd–Steinberg dithering
+    pixels, rgb = indexed.tobytes(), indexed.getpalette()
+    keys = {i: FACE_KEYS[n] for n, i in enumerate(sorted(set(pixels)))}
+    palette = ", ".join(f'"{keys[i]}": "#{rgb[3 * i]:02X}{rgb[3 * i + 1]:02X}{rgb[3 * i + 2]:02X}"' for i in keys)
+    data = "".join(keys[i] for i in pixels)
+    return (f'pixels {sheet}Art(palette: [{palette}], size: [{px}, {px}], data: "{data}")',
+            f'spritesheet {sheet}(image: "{sheet}Art", frame: {px}, clips: ["still": ["frames": [0]]])')
+
+
+def _people_ids(root, f, year):
+    """The chat ids of the recap's people, in its order. A summary from before ids were kept finds them by name
+    in the count's chat lists, and only where one chat has that name: a photo of someone else is worse than none."""
+    rows = [r for r in f.get("top_people") or [] if r.get("mine")][:3]
+    named = {}
+    if not all(r.get("id") for r in rows):
+        for store in {f"fast-{year}.json" if year else "fast.json", "fast.json"}:
+            for key, r in _load(root / ".collect" / store, hours=24 * 366).items():
+                if r.get("kind") == "person":
+                    named.setdefault(r.get("title"), set()).add(key)
+    ids = []
+    for r in rows:
+        same = named.get(r.get("title")) or set()
+        ids.append(r.get("id") or (next(iter(same)) if len(same) == 1 else None))
+    return ids
+
+
+def _faces(root, f, year, until):
+    """{sheet: picture}: the user's own photo and the top people's, asked until the time.time() given; a sheet
+    without a photo is left out."""
+    import time
+    pictures = {}
+    for sheet, ref in [("me", None), *((f"p{i}", ref) for i, ref in enumerate(_people_ids(root, f, year)))]:
+        left = until - time.time()
+        if left < 1:
+            break
+        if sheet == "me" or ref:
+            pictures[sheet] = _photo(ref, timeout=left)
+    return {sheet: picture for sheet, picture in pictures.items() if picture is not None}
+
+
+def _with_faces(source, pictures, data, points=None):
+    """The recap's source with the photos in, as sharp as fits Loom's 64 KiB: two pixels a point, else one and
+    a half, else one. None when even that does not fit. A sprite's scale is a constant, so the sheets' density is
+    written into them: each draws at the points it was cut for (points, else FACES; faceSizes says so to Face),
+    and nothing scales it after."""
+    points = {**FACES, **(points or {})}
+    source = re.sub(r"^let faceSizes = .*$", lambda m: f"let faceSizes = {_loom(points)}", source, count=1,
+                    flags=re.M)
+    for density in (2, 1.5, 1):
+        sized = {sheet: max(8, round(points[sheet] * density)) for sheet in pictures}
+        out = re.sub(r'(Sprite\("\w+", clip: "still", scale: )[\d.]+\)', lambda m: f"{m.group(1)}{1 / density:.4g})",
+                     source)
+        for sheet, px in sized.items():
+            art, sheetline = _pixels(sheet, pictures[sheet], px)
+            out = re.sub(rf"^pixels {sheet}Art\(.*$", lambda m: art, out, count=1, flags=re.M)
+            out = re.sub(rf"^spritesheet {sheet}\(.*$", lambda m: sheetline, out, count=1, flags=re.M)
+        faces = {sheet: sized.get(sheet, 0) for sheet in FACES}
+        out = re.sub(r"^state data = .*$", lambda m: f"state data = {_loom({**data, 'faces': faces})}", out,
+                     count=1, flags=re.M)
+        if len(out.encode()) <= 65536 - 256:
+            return out
+    return None
 
 
 def widget(argv):
@@ -3584,6 +3784,119 @@ def widget(argv):
     if "say" in got:                                     # shown: status says it again, and sends no second one
         _note(Path("~/tg-wrapped").expanduser(), run, got)
     print(json.dumps(got, ensure_ascii=False))
+    return 0
+
+
+def share(argv):
+    """tg-wrapped share story|chat YEAR|all [ru|en]: what the recap's share buttons ask for, in the language the
+    recap showed. The poster of that count, written for preview_widget to draw (a Story's 9:16 or a chat's 16:9),
+    and what to do with its png (then): both go into this chat, and a Story's the user posts in Telegram's own
+    editor. The tap carries the command: told only "To Story", the agent made up commands of its own and an
+    older tg-wrapped's."""
+    if len(argv) < 2 or argv[0] not in ("story", "chat") or \
+            not (argv[1] == "all" or re.fullmatch(r"(19|20)[0-9]{2}", argv[1])):
+        raise SystemExit("usage: tg-wrapped share story|chat YEAR|all [ru|en]")
+    story = argv[0] == "story"
+    lang = argv[2] if len(argv) > 2 and argv[2] in RECAP else _lang(Path("~/tg-wrapped").expanduser())
+    got = _widget(["--poster", "story" if story else "card", *([] if argv[1] == "all" else ["--year", argv[1]]),
+                   "--lang", lang])
+    got.pop("run")
+    got["then"] = "send_file its png here"
+    print(json.dumps(got, ensure_ascii=False))
+    return 0
+
+
+# A share button's tap, as the recap's handler gets it from emit("request") (1 to 64 bytes): what to make, of
+# which count (a year or all), in the language the recap shows.
+TAP = re.compile(r"(story|chat) ((?:19|20)[0-9]{2}|all) (ru|en)")
+TAP_TIME = 24          # Dictator gives a handler 30 s; the rest is python starting and the answer's way back
+TAPPED = {"ru": {"sent": "В чате ✓", "wait": "Отправляю…", "no": "Не вышло: "},
+          "en": {"sent": "In the chat ✓", "wait": "Sending…", "no": "Couldn't share: "}}
+
+
+def tap(argv):
+    """tg-wrapped tap "story|chat YEAR|all ru|en": a share button's tap, with no agent in between. Telegram's
+    Loom runs ~/widgets/tg-recap/handler (setup writes it) with what the button emits, and the handler runs
+    this. The count's poster is drawn by Dictator's own renderer (preview_widget) and sent through the same
+    bridge the recap came by, into this chat: «В чат» the 16:9 picture, which forwards like any photo, and
+    «Для сторис» the 9:16 one, which the user posts in Telegram's own editor. Nothing is posted for them: the
+    user asked for the picture. Dictator can't open that editor with one (post_story posts once allowed, and
+    tg://addstory opens nothing). Prints the button's new words (the handler's answer); a failure goes to
+    stderr, which the recap shows. Each tap is noted in share.log."""
+    import base64
+    import select
+    import time
+    begun = time.time()
+    got = TAP.fullmatch(" ".join(argv).strip())
+    if not got:
+        raise SystemExit("tg-wrapped: usage: tg-wrapped tap \"story|chat YEAR|all ru|en\"")
+    kind, span, lang = got.groups()
+    words, story = TAPPED[lang], kind == "story"
+    root = Path("~/tg-wrapped").expanduser()
+
+    def note(**fields):
+        try:
+            with open(root / "share.log", "a", encoding="utf-8") as out:
+                out.write(json.dumps({"at": round(time.time()), "tap": " ".join(got.groups()), **fields},
+                                     ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+    def fail(why):
+        note(error=why, seconds=round(time.time() - begun, 1))
+        raise SystemExit(words["no"] + why)
+
+    try:
+        poster = _widget(["--poster", kind if story else "card", *([] if span == "all" else ["--year", span]),
+                          "--lang", lang])
+        drawn = harness("preview_widget", {"name": poster["widget"], "loom": Path(poster["file"]).read_text(
+            encoding="utf-8")}, service="widgets", timeout=max(5.0, TAP_TIME - 6 - (time.time() - begun)))
+    except SystemExit as error:                               # no count yet, a damaged template
+        fail(str(error.code).removeprefix("tg-wrapped: "))
+    except Exception as error:
+        fail((str(error) or type(error).__name__)[:200])
+    picture = base64.b64decode((drawn or {}).get("data") or "") if isinstance(drawn, dict) else b""
+    if picture[:8] != b"\x89PNG\r\n\x1a\n":
+        fail("Dictator drew no picture")
+    size = int.from_bytes(picture[16:20], "big"), int.from_bytes(picture[20:24], "big")
+    png = root / "share" / f"{poster['widget']}-{span}.png"
+    png.parent.mkdir(parents=True, exist_ok=True)
+    tmp = png.with_name(f"{png.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(picture)
+    os.replace(tmp, png)
+    # The send goes on in a process of its own, so a slow one outlives the handler's 30 s; the handler answers
+    # with what it knows by then. Its own session: Dictator stops the handler's.
+    # Nothing of it may hold the handler's output open, or Dictator waits for it to the end.
+    r, w = os.pipe()
+    child = os.fork()
+    if child == 0:
+        try:
+            os.close(r)
+            os.setsid()
+            null = os.open(os.devnull, os.O_RDWR)
+            for fd in (0, 1, 2):
+                os.dup2(null, fd)
+            args = {"path": str(png), "name": png.name, "data": base64.b64encode(picture).decode()}
+            try:
+                harness("send_file", args, service="widgets", timeout=120)
+                outcome = "ok"
+            except Exception as error:
+                outcome = "no " + ((str(error) or type(error).__name__)[:200])
+            note(sent=outcome == "ok", error=None if outcome == "ok" else outcome[3:], png=list(size),
+                 seconds=round(time.time() - begun, 1))
+            try:
+                os.write(w, outcome.encode()[:1000])
+            except OSError:                                   # the handler is gone: share.log has it
+                pass
+        finally:
+            os._exit(0)
+    os.close(w)
+    ready, _, _ = select.select([r], [], [], max(1.0, TAP_TIME - (time.time() - begun)))
+    outcome = os.read(r, 1024).decode(errors="replace") if ready else ""
+    os.close(r)
+    if outcome.startswith("no "):
+        raise SystemExit(words["no"] + outcome[3:])
+    print(words["sent"] if outcome == "ok" else words["wait"])
     return 0
 
 
@@ -3609,6 +3922,7 @@ def _widget(argv, by=None):
     a.lang = a.lang or _lang(root)
     f, me = _fast_summary(root, a.year)
     data = _paper_data(root, me, f, a.year, a.poster)
+    data["faces"] = {sheet: 0 for sheet in FACES}          # the silhouettes, until the photos are in
     name = "tg-recap" + (f"-{a.poster}" if a.poster else "") + (f"-{a.page}" if a.page else "")
     lines = {"state data": data, "state poster": a.poster or "", "state russian": a.lang == "ru"}
     if a.page:
@@ -3624,6 +3938,25 @@ def _widget(argv, by=None):
         source, hits = re.subn(rf"^{slot} = .*$", lambda m: f"{slot} = {_loom(value)}", source, flags=re.M)
         if hits != 1:
             raise SystemExit("tg-wrapped: the widget template is damaged; install the plugin again.")
+    import time
+    now = time.time()
+    deadline = by or (_BEGUN or now) + SEND
+    # The recap as it was before the photos and Telegram's own plane: what page previews draw (preview_widget
+    # makes their pictures), and what is sent again if Telegram refuses the photos or the plane.
+    plain = _cut(source, "faces", "plane")
+    if not (a.poster or a.page):
+        # The photos take at most FACE_TIME, and none are asked when the send would be left less than the
+        # least time start gives a send of its own.
+        room = min(FACE_TIME, deadline - now - SEND_LEAST)
+        pictures = _faces(root, f, a.year, now + room) if room >= 1 else {}
+        source = (pictures and _with_faces(source, pictures, data)) or _cut(source, "faces")
+    elif a.poster:
+        room = min(POSTER_FACE_TIME, deadline - now - SEND_LEAST)
+        me = _photo(timeout=room) if room >= 1 else None
+        source = (me and _with_faces(source, {"me": me}, data, {"me": POSTER_FACE[a.poster]})) or \
+            _cut(source, "faces")
+    else:
+        source = plain
     if len(source.encode()) > 65536:
         raise SystemExit("tg-wrapped: the widget exceeds Loom's 64 KiB limit.")
     out = Path(f"~/widgets/{name}/widget.loom").expanduser()
@@ -3654,17 +3987,34 @@ def _widget(argv, by=None):
     # chat, with two at work at once), the agent is told to: next. Any answer but an error means it is there.
     # No answer in time (a Telegram reconnecting) is not a no: the recap may still come, and a second send
     # would put two in the chat. shown is null then, with no next.
+    # Dictator's own words come with a no (unsent): a widget it refused to compile says which line, so the agent
+    # and whoever reads the log see why, not only that it is missing (0.4.1's recap: "unknown function").
     import socket
-    import time
-    now = time.time()
-    try:
-        got = harness("send_widget", {"name": name, "loom": source}, service="widgets",
-                      timeout=max(10.0, (by or (_BEGUN or now) + SEND) - now))
-        shown = not (isinstance(got, dict) and got.get("shown") is False)
-    except Exception as error:
-        shown = None if isinstance(getattr(error, "reason", error), (TimeoutError, socket.timeout)) else False
+
+    def send(loom):
+        try:
+            # width: the message as wide as the card. Without it (0, "fits the bubble") it is ~600 pt on a Mac,
+            # and the ring Telegram draws around a focused widget went round that, not the 360 pt card.
+            got = harness("send_widget", {"name": name, "loom": loom, "width": 360}, service="widgets",
+                          timeout=max(10.0, deadline - time.time()))
+            shown = not (isinstance(got, dict) and got.get("shown") is False)
+            return shown, None if shown else str(got.get("error") or got.get("message") or "")[:400] or None
+        except Exception as error:
+            shown = None if isinstance(getattr(error, "reason", error), (TimeoutError, socket.timeout)) else False
+            return shown, (str(error) or type(error).__name__)[:400] if shown is False else None
+
+    shown, unsent = send(source)
+    plainly = {}
+    if shown is False and source != plain and deadline - time.time() >= 15:
+        # Refused with the photos or Telegram's plane (a Dictator or Telegram that won't draw them): the recap
+        # goes as it did before them, and stays so on disk for a send by name. Dictator's words are kept.
+        _keep(out, text=plain)
+        plainly = {"plain": unsent or "refused"}
+        shown, unsent = send(plain)
     after = {"next": f'send_widget {{"name": "{name}"}}'} if shown is False else {}
-    return {"widget": name, "file": str(out), "shown": shown, **after, "say": " ".join(say), "run": run}
+    why = {"unsent": unsent} if unsent else {}
+    return {"widget": name, "file": str(out), "shown": shown, **why, **after, **plainly, "say": " ".join(say),
+            "run": run}
 
 
 def fast_card(argv):
@@ -3791,13 +4141,13 @@ def _recap_now(root, row):
     except (Exception, SystemExit):
         return {}                                        # the agent runs widget, and it says what is wrong
     _note(root, got.pop("run"), got)
-    return {k: got[k] for k in (*TOLD, "next") if k in got}
+    return {k: got[k] for k in (*TOLD, "unsent", "next") if k in got}
 
 
 def start(argv):
     """tg-wrapped start [--year Y | --all] [--lang ru] [collect options]: collect in the background until
-    done, then write the summary. Without a year it counts this one (in January the one just over);
-    --all counts all time, which only the fast count can. It waits for the count up to WAIT seconds and
+    done, then write the summary. Without a year or --all it counts nothing yet: the user picks the year on a
+    card (_ask_year). --all counts all time, which only the fast count can. It waits for the count up to WAIT seconds and
     says how it went; a fast count done by then has its recap sent to the chat (shown, say), else it
     says the next command. The count goes on by itself after. The language is the one
     asked for, else Telegram's."""
@@ -3816,8 +4166,9 @@ def start(argv):
             argv = argv[:i] + argv[i + 2:]
         argv = [x for x in argv if x != "--all"]
         argv = argv if "--fast" in argv else ["--fast", *argv]
-    elif "--year" not in argv:                                 # the agent need not work the year out
-        argv = [*argv, "--year", str(_recap_year())]
+    elif "--year" not in argv:                                 # no year named: the user picks one
+        print(json.dumps(_ask_year(_app_lang(root, asked)), ensure_ascii=False))
+        return 0
     name, lang = _run_name(argv), _app_lang(root, asked)
     if "--fast" not in argv:                                   # the full mode words its summary in it
         argv = [*argv, "--lang", lang]
@@ -3839,6 +4190,118 @@ def start(argv):
     _wait_for(root, name, proc)
     print(_told(root, name, started=True, pid=proc.pid, log=str(log), lang=lang))
     return 0
+
+
+# The year card's words: the question, the count button, the agent's line under the card, the question in
+# words when there is no card, a year's answer and all time's button and answer.
+ASK_YEAR = {
+    "en": ("Which year should I count?", "Count", "Pick the year on the card.",
+           "Which year should I count: {a}, {b} or all time?", "Recap {year}: tg-wrapped recap {year}", "All time",
+           "All time: tg-wrapped recap all"),
+    "ru": ("За какой год считаем?", "Посчитать", "Выберите год на карточке.",
+           "За какой год считаем: {a}, {b} или за всё время?", "Итоги {year}: tg-wrapped recap {year}",
+           "За всё время", "За всё время: tg-wrapped recap all"),
+}
+FIRST_YEAR = 2013                                        # Telegram's first: no chat holds a message from before
+
+
+# The year card: Dictator's own review card (MIT, Telegram Messenger LLP), drawn as a widget of our own.
+# show_review sends that card's state beside its source, with no name, and Telegram for macOS showed nothing
+# in the chat (18.12). The same card with its state written into the source, sent by name like the recap, it
+# draws. A tap comes back as the user's message, through emit("ask"), with the command it stands for:
+# "Recap 2026: tg-wrapped recap 2026". A bare "Recap 2026" reached the agent with no word of the plugin, and
+# Haiku ran a command Dictator's lessons kept from an older tg-wrapped. A message can't be /wrapped itself:
+# emit("ask") takes no text that starts with /, and 60 bytes at most.
+# One year at a time between two arrows, newest first: ‹ goes back a year, down to Telegram's first, › comes
+# forward again, and the button under them counts the year shown. 220 pt wide and the rest of the row left
+# clear: a message widget is as wide as the chat, and the card stretched to it was three times wider than
+# its buttons needed. Of the arrows, a grid of every year and a drop-down list, the owner chose the arrows
+# (18.12); the drop-down opened empty inside the message and covered the buttons.
+YEAR_CARD = r"""title "Year"
+state head = ""
+state question = ""
+state years = []
+state asks = []
+state go = ""
+state every = ""
+state askAll = ""
+state at = 0
+state chosen = 0
+
+func shown() = years[at]
+func oldest() = count(years) - 1
+
+HStack(spacing: 0) {
+    VStack(spacing: 10, alignment: .leading) {
+        HStack(spacing: 8) {
+            ZStack {
+                Rect().frame(width: 28, height: 28).background(.accent).cornerRadius(8)
+                Image("calendar").frame(width: 14, height: 14).color(.accentText)
+            }
+            Text(head).font(size: 14, weight: .semibold).lineLimit(1)
+        }
+        Text(question).font(size: 13).color(.secondary)
+        HStack(spacing: 0) {
+            ZStack {
+                Image("chevron.left").frame(width: 14, height: 14).color(at < oldest() ? .accent : .secondary)
+            }.frame(width: 40, height: 40).onTap { if chosen == 0 && at < oldest() { at = at + 1 } }.id("older")
+            Text("\(shown())").font(size: 22, weight: .semibold).textAlign(.center).fillWidth()
+            ZStack {
+                Image("chevron.right").frame(width: 14, height: 14).color(at > 0 ? .accent : .secondary)
+            }.frame(width: 40, height: 40).onTap { if chosen == 0 && at > 0 { at = at - 1 } }.id("newer")
+        }.fillWidth().background(.card).cornerRadius(10)
+        Button(go) {
+            if chosen == 0 {
+                chosen = 1
+                emit("ask", asks[at])
+            }
+        }.fillWidth().opacity(chosen >= 0 ? 1 : 0.45).id("go")
+        Button(every) {
+            if chosen == 0 {
+                chosen = -1
+                emit("ask", askAll)
+            }
+        }.fillWidth().background(.clear).color(.accent).opacity(chosen <= 0 ? 1 : 0.45).id("all")
+    }.padding(12).frame(width: 220).background(.surface).cornerRadius(16)
+    Spacer()
+}.fillWidth()
+"""
+
+
+def _ask_year(lang):
+    """/wrapped with no year: which one, on a card in the chat, a year between two arrows (newest first, back
+    to Telegram's first) and all time. A tap comes back as the user's message, "Recap 2025: tg-wrapped recap
+    2025", and the agent runs it. Asked, not guessed: a year counts its own chats only, so a wrong guess is a
+    second count. With no card (an older Dictator, two chats at work at once) the agent asks in words."""
+    year = _recap_year()
+    question, go, pick, plain, said, every, said_all = ASK_YEAR[lang if lang in ASK_YEAR else "en"]
+    years = list(range(year, FIRST_YEAR - 1, -1))
+    slots = {"state head": RECAP[lang if lang in RECAP else "en"]["recap"], "state question": question,
+             "state years": years, "state asks": [said.format(year=y) for y in years], "state go": go,
+             "state every": every, "state askAll": said_all}
+    source = YEAR_CARD
+    for slot, value in slots.items():
+        source = re.sub(rf"^{slot} = .*$", lambda m: f"{slot} = {_loom(value)}", source, count=1, flags=re.M)
+    try:
+        got = harness("send_widget", {"name": "tg-recap-year", "loom": source, "width": 220},   # the card's own,
+                      service="widgets", timeout=60)                                         # as the recap's
+        if isinstance(got, dict) and got.get("shown") is False:
+            raise RuntimeError(str(got.get("error") or got.get("message") or "not shown"))
+        return {"asked": "year", "reply": pick}
+    except Exception as error:
+        return {"asked": "year", "reply": plain.format(a=year, b=year - 1), "card": str(error)[:200] or "no card"}
+
+
+def recap(argv):
+    """tg-wrapped recap YEAR|all [--lang ru|en]: what a tap on the year card asks for. The fast count of that
+    year, or of all time, in the language the card was asked in (start keeps it), as start would."""
+    pick = argv[0] if argv else ""
+    if pick != "all" and not re.fullmatch(r"(19|20)[0-9]{2}", pick):
+        raise SystemExit("usage: tg-wrapped recap YEAR|all [--lang ru|en]")
+    rest = list(argv[1:])
+    if "--lang" not in rest[:-1]:
+        rest += ["--lang", _lang(Path("~/tg-wrapped").expanduser())]
+    return start(["--fast", *(["--all"] if pick == "all" else ["--year", pick]), *rest])
 
 
 def _fast_run(argv):
@@ -3974,10 +4437,12 @@ def main(argv=None):
     import time
     _BEGUN = time.time()
     names = {"collect": "collect", "summary": "summary", "start": "start", "card": "fast_card", "widget": "widget",
-             "_fast": "_fast_run", "_loop": "_loop", "status": "status"}
+             "_fast": "_fast_run", "_loop": "_loop", "status": "status", "recap": "recap", "share": "share",
+             "tap": "tap"}
     commands = {k: globals()[f] for k, f in names.items() if f in globals()}   # the plugin's copy has fewer
     if argv[:1] and argv[0] in commands:
-        if argv[0] != "_loop":                           # the run's own steps: start already did this
+        # The run's own steps: start already did this. A tap draws the count on screen, quickly, outside a turn.
+        if argv[0] not in ("_loop", "tap"):
             account()
         return commands[argv[0]](argv[1:])
     if argv[:1] == ["--version"]:

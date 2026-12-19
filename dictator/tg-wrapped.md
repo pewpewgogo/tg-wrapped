@@ -1,7 +1,7 @@
 ---
 id: tg-wrapped
 name: Telegram Wrapped
-summary: Your Telegram year or all-time recap in one interactive Paper Blue widget. Share the summary as a Story or in a chat.
+summary: Your Telegram year or all-time recap in one interactive Paper Blue widget. Pictures of the summary for a Story or a chat.
 commands:
   wrapped: Make my Telegram Recap. Read ~/.harness/plugins/tg-wrapped/GUIDE.md first and follow it. {args}
 ---
@@ -16,6 +16,9 @@ know they prefer. Reply only where this guide says to.
 
 1. Run `tg-wrapped start --fast --lang LANG`. Add `--year Y` for a specific year
    or `--all` for all time ("за всё время"). Omit `--lang` to use Telegram’s language.
+   With neither, it prints `asked`: a card asks the user which year. Reply with its `reply`
+   and stop; a tap comes back as their message with the command to run
+   ("Recap 2025: tg-wrapped recap 2025").
    Run it as a plain command, not in the background: it waits up to 2.5 minutes.
    Then run the `next` it prints, as written (a command or a tool with arguments).
    Follow each `next` in the same turn until the result has none.
@@ -27,10 +30,11 @@ know they prefer. Reply only where this guide says to.
    where it stopped.
 2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
    widget.loom. Reply with the `say`, as is, and nothing after it: not NO_REPLY.
-3. To share, use the requested LANG (RU means ru). Stories: `tg-wrapped widget --poster story --lang LANG`, with
-   `--year Y` for a year's count (its `run` is fast-Y), then preview_widget
-   {"name": "tg-recap-story"} and post_story its png. A chat: ask which, then the same with
-   `--poster card`, preview_widget {"name": "tg-recap-card"} and send_file it there.
+3. The recap's share buttons work by themselves: nothing to run. Only when the user asks in words,
+   or an older recap's tap comes as a message with its command: `tg-wrapped share story Y LANG`
+   (a Story) or `tg-wrapped share chat Y LANG`, Y a year or all. Run it, its `next`
+   (preview_widget draws the poster), then its `then`: send_file the png here. The user posts
+   Stories in Telegram's own editor.
 
 ## Only when the user asks
 
@@ -58,7 +62,7 @@ If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/reference
 ```bash setup
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D"
-curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/c2f070d8690e2a890ff573d49bd5bd5dec12696c/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
-echo "38964be9f266a52cf3242ebba462f3946201d5fde8a70774f2ce77d7a225c970  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
+curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/e856780869cf60cb8f17a45e6450bb2a792b021a/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
+echo "b35089c5a8777c096772dec268b8e5ef0a9db087486677988f86cf6ca5dfb5fe  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
 bash "$D/install.sh"
 ```
