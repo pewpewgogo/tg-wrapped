@@ -62,11 +62,13 @@ names to `@Stickers` for usage statistics.
 **Version 0.4.1 skips Saved Messages** before requesting chat counts or history. If an older
 installation asks to read Saved Messages, choose **Cancel** and update the plugin.
 
-The interactive recap shows chat names and uses illustrated portraits and group initials.
-On the last page, choose **Post to Story** (9:16) or **Send to chat** (16:9) to ask the
-assistant to share a summary. Both images include your first name if available, the period,
-messages sent and totals for people, groups, bots and channel posts. They omit chat names,
-rankings and profile photos.
+The interactive recap shows chat names, profile photos (yours and your top three people's, or
+silhouettes when Telegram gives none) and group initials.
+On the last page, **For a Story** puts a 9:16 picture of the summary into the assistant chat,
+and **Send to chat** a 16:9 one. Nothing is posted for you: post the 9:16 picture as a Story
+in Telegram's own editor, or forward either. Both pictures show your profile photo and first
+name if available, the period, messages sent and totals for people, groups, bots and channel
+posts. They omit chat names, rankings and other people's photos.
 
 [Other ways to run Telegram Wrapped](docs/usage.md) · [Plugin source](dictator/tg-wrapped.md) · [Development](docs/usage.md#development)
 

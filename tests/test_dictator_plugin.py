@@ -366,7 +366,7 @@ class PlugAndPlay(unittest.TestCase):
                     self.assertIn('"head": "Alex', sent[-1]["loom"])
                     story = re.search(r"`(tg-wrapped share story Y LANG)`", guide)[1]
                     still = run(story.replace(" Y ", year.replace(" --year", "") + " " if year else " all "))
-                    self.assertEqual(still["then"], "post_story its png")   # step 3: Stories, of that count
+                    self.assertEqual(still["then"], "send_file its png here")   # step 3: a Story's picture, here
                     self.assertEqual(still["widget"], "tg-recap-story")
                     data = lambda text: re.search(r"^state data = .*$", text, re.M)[0]
                     public = data(Path(still["file"]).read_text(encoding="utf-8"))
@@ -377,9 +377,9 @@ class PlugAndPlay(unittest.TestCase):
                     self.assertNotIn("phone.fill", public)
                     self.assertNotIn('"people": [', public)
                     # The share buttons: Telegram runs the handler setup wrote with what a button emits, and the
-                    # poster goes out with no agent in between: the picture into this chat, or a Story.
+                    # poster goes out with no agent in between: into this chat, a Story's too (no post).
                     handler = vm.home / "widgets" / "tg-recap" / "handler"
-                    for kind, answer, tool in (("chat", "В чате ✓", "send_file"), ("story", "Выложено ✓", "post_story")):
+                    for kind, answer, tool in (("chat", "В чате ✓", "send_file"), ("story", "В чате ✓", "send_file")):
                         before = len(fake.calls)
                         done = subprocess.run([str(handler), f"{kind} {'2026' if year else 'all'} ru"],
                                               env=dict(env, no_proxy="*"), cwd=handler.parent, capture_output=True,
@@ -397,6 +397,7 @@ class PlugAndPlay(unittest.TestCase):
                         self.assertEqual(Path(sent["path"]).read_bytes(), base64.b64decode(sent["data"]))
                     taps = [json.loads(line) for line in (root / "share.log").read_text(encoding="utf-8").splitlines()]
                     self.assertEqual([t["sent"] for t in taps[-2:]], [True, True])
+                    self.assertNotIn("post_story", [t for t, _ in fake.calls])     # nothing posts a Story
                     bad = subprocess.run([str(handler), "story 2026 ru; rm -rf ~"], env=env, capture_output=True,
                                          text=True, timeout=60, stdin=subprocess.DEVNULL)
                     self.assertNotEqual(bad.returncode, 0)                          # only the button's words

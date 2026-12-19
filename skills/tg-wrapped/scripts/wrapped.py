@@ -3790,8 +3790,9 @@ def widget(argv):
 def share(argv):
     """tg-wrapped share story|chat YEAR|all [ru|en]: what the recap's share buttons ask for, in the language the
     recap showed. The poster of that count, written for preview_widget to draw (a Story's 9:16 or a chat's 16:9),
-    and what to do with its png (then). The tap carries the command: told only "To Story", the agent made up
-    commands of its own and an older tg-wrapped's."""
+    and what to do with its png (then): both go into this chat, and a Story's the user posts in Telegram's own
+    editor. The tap carries the command: told only "To Story", the agent made up commands of its own and an
+    older tg-wrapped's."""
     if len(argv) < 2 or argv[0] not in ("story", "chat") or \
             not (argv[1] == "all" or re.fullmatch(r"(19|20)[0-9]{2}", argv[1])):
         raise SystemExit("usage: tg-wrapped share story|chat YEAR|all [ru|en]")
@@ -3800,7 +3801,7 @@ def share(argv):
     got = _widget(["--poster", "story" if story else "card", *([] if argv[1] == "all" else ["--year", argv[1]]),
                    "--lang", lang])
     got.pop("run")
-    got["then"] = "post_story its png" if story else "send_file its png here"
+    got["then"] = "send_file its png here"
     print(json.dumps(got, ensure_ascii=False))
     return 0
 
@@ -3809,19 +3810,19 @@ def share(argv):
 # which count (a year or all), in the language the recap shows.
 TAP = re.compile(r"(story|chat) ((?:19|20)[0-9]{2}|all) (ru|en)")
 TAP_TIME = 24          # Dictator gives a handler 30 s; the rest is python starting and the answer's way back
-TAPPED = {"ru": {"chat": "В чате ✓", "story": "Выложено ✓", "chat_wait": "Отправляю…", "story_wait": "Подтвердите",
-                 "no": "Не вышло: "},
-          "en": {"chat": "In the chat ✓", "story": "Posted ✓", "chat_wait": "Sending…", "story_wait": "Confirm it",
-                 "no": "Couldn't share: "}}
+TAPPED = {"ru": {"sent": "В чате ✓", "wait": "Отправляю…", "no": "Не вышло: "},
+          "en": {"sent": "In the chat ✓", "wait": "Sending…", "no": "Couldn't share: "}}
 
 
 def tap(argv):
     """tg-wrapped tap "story|chat YEAR|all ru|en": a share button's tap, with no agent in between. Telegram's
     Loom runs ~/widgets/tg-recap/handler (setup writes it) with what the button emits, and the handler runs
     this. The count's poster is drawn by Dictator's own renderer (preview_widget) and sent through the same
-    bridge the recap came by: «В чат» puts the picture into this chat, where it forwards like any photo;
-    «В сторис» posts it as a Story, which Dictator asks the user to allow. Prints the button's new words (the
-    handler's answer); a failure goes to stderr, which the recap shows. Each tap is noted in share.log."""
+    bridge the recap came by, into this chat: «В чат» the 16:9 picture, which forwards like any photo, and
+    «Для сторис» the 9:16 one, which the user posts in Telegram's own editor. Nothing is posted for them: the
+    user asked for the picture. Dictator can't open that editor with one (post_story posts once allowed, and
+    tg://addstory opens nothing). Prints the button's new words (the handler's answer); a failure goes to
+    stderr, which the recap shows. Each tap is noted in share.log."""
     import base64
     import select
     import time
@@ -3863,8 +3864,8 @@ def tap(argv):
     tmp = png.with_name(f"{png.name}.{os.getpid()}.tmp")
     tmp.write_bytes(picture)
     os.replace(tmp, png)
-    # The send goes on in a process of its own, so a Story waiting for the user's Allow outlives the handler's
-    # 30 s; the handler answers with what it knows by then. Its own session: Dictator stops the handler's.
+    # The send goes on in a process of its own, so a slow one outlives the handler's 30 s; the handler answers
+    # with what it knows by then. Its own session: Dictator stops the handler's.
     # Nothing of it may hold the handler's output open, or Dictator waits for it to the end.
     r, w = os.pipe()
     child = os.fork()
@@ -3877,10 +3878,7 @@ def tap(argv):
                 os.dup2(null, fd)
             args = {"path": str(png), "name": png.name, "data": base64.b64encode(picture).decode()}
             try:
-                if story:
-                    harness("post_story", args, service="telegram", timeout=600)
-                else:
-                    harness("send_file", args, service="widgets", timeout=120)
+                harness("send_file", args, service="widgets", timeout=120)
                 outcome = "ok"
             except Exception as error:
                 outcome = "no " + ((str(error) or type(error).__name__)[:200])
@@ -3898,7 +3896,7 @@ def tap(argv):
     os.close(r)
     if outcome.startswith("no "):
         raise SystemExit(words["no"] + outcome[3:])
-    print(words[kind] if outcome == "ok" else words[kind + "_wait"])
+    print(words["sent"] if outcome == "ok" else words["wait"])
     return 0
 
 

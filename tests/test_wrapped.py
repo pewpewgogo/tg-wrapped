@@ -1655,7 +1655,7 @@ class Recap(Base):
             got = json.loads(out.getvalue())
             poster = "tg-recap-" + ("story" if kind == "story" else "card")
             self.assertEqual((got["widget"], got["next"]), (poster, f'preview_widget {{"name": "{poster}"}}'))
-            self.assertEqual(got["then"], "post_story its png" if kind == "story" else "send_file its png here")
+            self.assertEqual(got["then"], "send_file its png here")             # a Story's picture too
             source = Path(got["file"]).read_text(encoding="utf-8")
             self.assertIn("state russian = true", source)
             self.assertIn('"year": "2026"', source)
@@ -1663,9 +1663,10 @@ class Recap(Base):
             wrapped.share(["story"])
 
     def test_a_tap_shares_without_the_agent(self):
-        """tap draws the count's poster with Dictator's renderer and sends it from a process of its own, so a
-        Story waiting for the user's Allow outlives the handler's 30 s; the button says what is known by then.
-        A failure goes to stderr, which the recap shows in its summary's place, and every tap to share.log."""
+        """tap draws the count's poster with Dictator's renderer and sends it into the assistant chat from a
+        process of its own, so a slow send outlives the handler's 30 s; the button says what is known by then.
+        A Story's picture goes there too: nothing posts a Story, the user does in Telegram's own editor. A
+        failure goes to stderr, which the recap shows in its summary's place, and every tap to share.log."""
         import base64
         import contextlib
         import io
@@ -1673,17 +1674,20 @@ class Recap(Base):
         from unittest import mock
         self.home()
         picture = base64.b64encode(fake_dictator.png()).decode()
+        called = self.dir / "called.txt"                      # the send runs in a child: its calls, in a file
 
         def dictator(tool, args=None, service="telegram", timeout=180):
+            with open(called, "a", encoding="utf-8") as out:
+                out.write(f"{service} {tool}\n")
             if tool == "preview_widget":
                 return {"data": picture}
-            if tool == "post_story" and slow:
+            if tool == "send_file" and slow:
                 import time
                 time.sleep(3)
             return {"sent": True}
 
         log = self.dir / "tg-wrapped" / "share.log"
-        for kind, slow, said in (("chat", False, "В чате ✓"), ("story", False, "Выложено ✓"), ("story", True, "Подтвердите")):
+        for kind, slow, said in (("chat", False, "В чате ✓"), ("story", False, "В чате ✓"), ("story", True, "Отправляю…")):
             with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "TAP_TIME", 1.5), \
                     mock.patch.object(wrapped, "harness", side_effect=dictator), warnings.catch_warnings(), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
@@ -1691,7 +1695,7 @@ class Recap(Base):
                 self.assertEqual(wrapped.tap([f"{kind} 2026 ru"]), 0)
             self.assertEqual(out.getvalue().strip(), said)
         import time
-        for _ in range(50):                                   # the slow Story is still out when its tap answered
+        for _ in range(50):                                   # the slow send is still out when its tap answered
             if len(log.read_text(encoding="utf-8").splitlines()) == 3:
                 break
             time.sleep(0.1)
@@ -1699,10 +1703,13 @@ class Recap(Base):
         self.assertEqual([(t["tap"], t["sent"]) for t in taps], [("chat 2026 ru", True), ("story 2026 ru", True),
                                                                  ("story 2026 ru", True)])
         self.assertTrue((self.dir / "tg-wrapped" / "share" / "tg-recap-story-2026.png").read_bytes().startswith(b"\x89PNG"))
+        tools = called.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(tools.count("widgets send_file"), 3, tools)          # each picture into the chat
+        self.assertFalse([t for t in tools if t.endswith("post_story")], tools)
         # No picture, or Dictator says no: the reason, in the recap's language, and nothing sent.
         for drawn, sent, why in (({"data": ""}, None, "Не вышло: Dictator drew no picture"),
-                                 ({"data": picture}, RuntimeError("The user didn't allow post_story"),
-                                  "Не вышло: The user didn't allow post_story")):
+                                 ({"data": picture}, RuntimeError("The file is too big"),
+                                  "Не вышло: The file is too big")):
             def refusing(tool, args=None, service="telegram", timeout=180):
                 if tool == "preview_widget":
                     return drawn
@@ -1714,6 +1721,16 @@ class Recap(Base):
                 with self.assertRaises(SystemExit) as stop:
                     wrapped.tap(["story 2026 ru"])
             self.assertEqual(stop.exception.code, why)
+
+    def test_nothing_posts_a_story(self):
+        """The user asked for the picture, not a post: a Story's goes into the assistant chat like the chat's, and
+        the user posts it in Telegram's own editor. Nothing calls post_story or tells the agent to."""
+        root = Path(__file__).resolve().parent.parent
+        self.assertNotIn('"post_story"', Path(wrapped.__file__).read_text(encoding="utf-8"))
+        self.assertNotIn("post_story", (root / "tools" / "build_dictator_plugin.py").read_text(encoding="utf-8"))
+        loom = (root / "skills" / "tg-wrapped" / "widget" / "recap.loom").read_text(encoding="utf-8")
+        self.assertIn('recapText("For a Story", "Для сторис")', loom)                # a picture, not a post
+        self.assertNotIn("В сторис", loom)
 
     def test_no_component_has_an_if_for_a_body(self):
         """A component whose body is an if has no layer: a modifier on it is dropped with a warning, and send_widget

@@ -463,7 +463,7 @@ func waiting() = asked != "" && response == "" && responseError == ""
 component ShareButton(story, s) {
     let kind = story ? "story" : "chat"
     let busy = waiting()
-    let base = story ? recapText("Post to Story", "В сторис") : recapText("Send to chat", "В чат")
+    let base = story ? recapText("For a Story", "Для сторис") : recapText("Send to chat", "В чат")
     let label = asked != kind ? base : (failure() != "" ? recapText("Try again", "Ещё раз") : (said() != "" ? said() : (busy ? recapText("Making it…", "Готовлю…") : base)))
     let color = story ? "#FFFFFF" : actionBlue
     let request = kind + " " + (data.year == "" ? "all" : data.year) + (russian ? " ru" : " en")
