@@ -1,7 +1,7 @@
 ---
 id: tg-wrapped
 name: Telegram Wrapped
-summary: Your Telegram year or all-time recap in one interactive Paper Blue widget. Share the summary as a Story or in a chat.
+summary: Your Telegram year or all-time recap in one interactive Paper Blue widget. Get the summary as a picture for a Story or a chat.
 commands:
   wrapped: Make my Telegram Recap. Read ~/.harness/plugins/tg-wrapped/GUIDE.md first and follow it. {args}
 ---
@@ -33,7 +33,8 @@ know they prefer. Reply only where this guide says to.
 3. The recap's share buttons work by themselves: nothing to run. Only when the user asks in words,
    or an older recap's tap comes as a message with its command: `tg-wrapped share story Y LANG`
    (a Story) or `tg-wrapped share chat Y LANG`, Y a year or all. Run it, its `next`
-   (preview_widget draws the poster), then its `then`: post_story the png, or send_file it here.
+   (preview_widget draws the poster), then its `then`: send_file the png here. A Story's picture
+   comes here too: the user posts it in Telegram's own editor.
 
 ## Only when the user asks
 
@@ -61,7 +62,7 @@ If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/reference
 ```bash setup
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D"
-curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/61442157a6ac420dd162ce52b28e72d0aa13771e/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
-echo "b882fad35c126fbaf3bd73ca1221eed2d239c0e07eeb7960909904c948cd2212  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
+curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/e856780869cf60cb8f17a45e6450bb2a792b021a/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
+echo "b35089c5a8777c096772dec268b8e5ef0a9db087486677988f86cf6ca5dfb5fe  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
 bash "$D/install.sh"
 ```
