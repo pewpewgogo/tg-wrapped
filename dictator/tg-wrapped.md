@@ -1,7 +1,7 @@
 ---
 id: tg-wrapped
 name: Telegram Wrapped
-summary: Your Telegram year or all-time recap in one interactive Paper Blue widget. Get the summary as a picture for a Story or a chat.
+summary: Your Telegram year or all-time recap in one interactive Paper Blue widget. Pictures of the summary for a Story or a chat.
 commands:
   wrapped: Make my Telegram Recap. Read ~/.harness/plugins/tg-wrapped/GUIDE.md first and follow it. {args}
 ---
@@ -33,8 +33,8 @@ know they prefer. Reply only where this guide says to.
 3. The recap's share buttons work by themselves: nothing to run. Only when the user asks in words,
    or an older recap's tap comes as a message with its command: `tg-wrapped share story Y LANG`
    (a Story) or `tg-wrapped share chat Y LANG`, Y a year or all. Run it, its `next`
-   (preview_widget draws the poster), then its `then`: send_file the png here. A Story's picture
-   comes here too: the user posts it in Telegram's own editor.
+   (preview_widget draws the poster), then its `then`: send_file the png here. The user posts
+   Stories in Telegram's own editor.
 
 ## Only when the user asks
 
