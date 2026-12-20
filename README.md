@@ -75,6 +75,6 @@ in Telegram's own editor, or forward either. Both pictures show your profile pho
 name if available, the period, messages sent and totals for people, groups, bots and channel
 posts. They omit chat names, rankings and other people's photos.
 
-[Other ways to run Telegram Wrapped](docs/usage.md) · [Plugin source](dictator/tg-wrapped.md) · [Development](docs/usage.md#development)
+[Other ways to run Telegram Wrapped](docs/usage.md) · [Plugin source](dictator/tg-wrapped.md) · [Development](docs/usage.md#development) · [What a clean-Mac test taught us](docs/clean-mac-test.md)
 
 Unofficial project, unaffiliated with Telegram. [MIT license](LICENSE) · [Font licenses](skills/tg-wrapped/assets/fonts)
