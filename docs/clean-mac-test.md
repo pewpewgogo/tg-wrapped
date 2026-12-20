@@ -13,6 +13,8 @@ Setup: macOS 27 on Apple silicon, Dictator 1.0 (5055), Telegram for macOS 13.5, 
   installs in 25 s, a year already counted opens in 8 s, and the whole path costs about 3 cents.
 - **The costliest mistake was the model.** GPT Chat Latest, picked in Telegram's model menu, refused to install
   for five messages and spent $1–3 on nothing. Telegram's menu has no cheap models: choose one in Dictator.
+- **Telegram sets the speed, not the model.** The model takes 2–3% of a count. A fresh year was about
+  14 minutes of Telegram calls on the test account.
 - **A count must not outlive the agent's turn.** Dictator pauses a program that a finished turn leaves running,
   and Telegram's approval cards wait where nobody may look. Most of the bugs we fixed sat here.
 
@@ -37,7 +39,8 @@ Setup: macOS 27 on Apple silicon, Dictator 1.0 (5055), Telegram for macOS 13.5, 
    and the agent was ready four minutes after that stopped. We can't tell how much of the wait the load caused.
 6. **Install the plugin.** The README's install line in **AI Assistant**: 25 s with Muse Ember, no cards.
 7. **Count.** `/wrapped` shows the year card in 4–7 s, and a year already counted opens in 4–8 s. A fresh year
-   took under half an hour on the test account. Telegram's cards come during the count, so keep the AI
+   took about 14 minutes of collecting on the test account, and 0.5.0 stood another 15 on the sticker cards:
+   see [Where the time goes](#where-the-time-goes). Telegram's cards come during the count, so keep the AI
    Assistant chat in sight.
 8. **Share.** Two buttons on the last page put a picture into the chat in 0.3 s. Nothing is posted: see
    [The Story picture](#the-story-picture).
@@ -75,6 +78,29 @@ We took tokens as bytes ÷ 4 and priced them by the model. The real bill is on
   up to 176 KB for Qwen. A cheap output price doesn't help a model that reads a lot.
 - **A refusal costs as much as a success.** GPT Chat Latest's five refusals took 25 requests and about
   230,000 input tokens: 30 to 100 times the whole Muse path.
+
+## Where the time goes
+
+Dictator's journal times every model request and every Telegram call. The model is a small part of any run,
+and a count spends its time in Telegram.
+
+| Run | Total | Model | The rest |
+| --- | --- | --- | --- |
+| A fresh year's count (Haiku, 0.5.0) | 28.9 min | 0.7 min (2.5%) | 14 min collecting from Telegram, 15 min standing on the sticker cards |
+| A year's count resumed from saved progress (Muse, 0.5.1) | 9.9 min | 0.2 min (2%) | 8.5 min of Telegram calls, 1.3 min of the plugin's own pauses |
+| Plugin install (Muse) | 26 s | 8 s | Downloading, checking and installing in the virtual machine, and Dictator's snapshots |
+| `/wrapped` to the year card | 4.5 s | 1.7 s | The profile and sending the card |
+| A counted year to the recap | 8.5 s | 1.4 s | 4.6 s checking in Telegram that the counts are fresh |
+
+- **The model's time overlaps the count.** The count runs in the background: the agent starts it and asks for
+  its status every minute or two, so the model's minute or less runs alongside the collecting.
+- **Telegram's time is counting and reading.** The plugin counts each chat's messages and reads history page
+  by page, thousands of calls for a year. Telegram's search sometimes answers "try again in a minute", and the
+  plugin waits.
+- **0.5.0 lost half its time on cards.** The count stood still for 15 minutes while the sticker card was asked
+  again and again. In 0.5.1 a card holds the count only until the person taps it.
+- **A faster model won't make the count faster.** The model sets the cost and whether the recap arrives. The
+  account's size and Telegram set the speed.
 
 ## Bugs we fixed in 0.5.1
 
