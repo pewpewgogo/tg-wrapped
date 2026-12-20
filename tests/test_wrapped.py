@@ -1869,13 +1869,14 @@ class Recap(Base):
         sums = re.search(r"^func ems\(v, base\) = (.*)$", template, re.M).group(1)
         space, lower, narrow, digit, capital = re.findall(r'hits\(v, "(\[[^"]+\])"\)', sums)
         self.assertEqual(sums, f'base * count(v) + (0.25 - base) * hits(v, "{space}") + (0.52 - base) * '
-                               f'hits(v, "{lower}") - 0.2 * hits(v, "{narrow}") + (0.64 - base) * hits(v, "{digit}") '
-                               f'+ (0.68 - base) * hits(v, "{capital}") + 0.6 * (utf16(v) - count(v))')
+                               f'hits(v, "{lower}") - 0.2 * hits(v, "{narrow}") + (0.68 - base) * hits(v, "{digit}") '
+                               f'+ (0.9 - base) * hits(v, "%") + (0.68 - base) * hits(v, "{capital}") '
+                               f'+ 0.6 * (utf16(v) - count(v))')
 
         def ems(v, base):
             hits = lambda c: len(re.findall(c, v))
             return (base * len(v) + (0.25 - base) * hits(space) + (0.52 - base) * hits(lower) - 0.2 * hits(narrow)
-                    + (0.64 - base) * hits(digit) + (0.68 - base) * hits(capital)
+                    + (0.68 - base) * hits(digit) + (0.9 - base) * hits("%") + (0.68 - base) * hits(capital)
                     + 0.6 * (len(v.encode("utf-16-le")) // 2 - len(v)))
 
         sent = {11: 12.01, 13: 11.78, 14: 11.63, 17: 11.39, 20: 11.19, 21: 11.14, 26: 11.07, 29: 11.07}
@@ -1891,6 +1892,13 @@ class Recap(Base):
         # Without wider(), the card's line was cut (as seen): the test can tell.
         f = 29 * 0.5 * min(1, 294 / (ems("сообщений отправлено", 0.58) * 29))
         self.assertGreater(measured(sent, f) * f, 294 * 0.5)
+        # A big count is bold (Headline, base 0.62): never short of its glyphs in SF Pro Bold, as measured on a Mac
+        # at 45 pt (each narrower at 90), summed without kerning. Digits at 0.64 left a five-digit count 0.4 pt over
+        # its 312, and Telegram cut it to "…" on the card and both share pictures (20.12).
+        bold = {"0": .664, "1": .488, "2": .611, "3": .637, "4": .655, "5": .633, "6": .660, "7": .580, "8": .657,
+                "9": .660, ",": .249, "\u202f": .107, "%": .898}
+        for value in ("88,888", "808,080", "1,000,000", "99,999,999", "88\u202f888", "888\u202f888", "100%", "70%"):
+            self.assertGreaterEqual(ems(value, 0.62), sum(bold[c] for c in value), value)
 
     def test_group_letters_sit_in_the_middle(self):
         """A group's letter filmed in Telegram sat left of its circle's middle (by the glyph's own width, so the
@@ -2231,27 +2239,6 @@ class AccountSwitch(unittest.TestCase):
                 os.environ["HOME"] = home
         finally:
             wrapped.harness = real
-
-
-class Fit(unittest.TestCase):
-    """Loom cannot measure text, so the recap sizes a big number from its characters (ems in recap.loom). The
-    estimate may be wide, never short: a count it measured 0.4 pt short Telegram cut to "…" on the card and on
-    both share pictures (20.12). Glyphs of SF Pro Bold as measured on a Mac at 45 pt (at 90 every one is
-    narrower), summed without kerning: never less than the text drawn."""
-    BOLD = {"0": .664, "1": .488, "2": .611, "3": .637, "4": .655, "5": .633, "6": .660, "7": .580, "8": .657,
-            "9": .660, ",": .249, "\u202f": .107, "%": .898}
-
-    def ems(self):
-        loom = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
-        body = re.search(r"^func ems\(v, base\) = (.+)$", loom, re.M).group(1)
-        body = re.sub(r'hits\(v, "([^"]+)"\)', lambda m: f"len(re.findall({m.group(1)!r}, v))", body)
-        body = body.replace("count(v)", "len(v)").replace("utf16(v)", "len(v.encode('utf-16-le')) // 2")
-        return eval("lambda v, base: " + body, {"re": re})
-
-    def test_a_count_is_never_measured_short(self):
-        ems = self.ems()
-        for v in ("88,888", "808,080", "1,000,000", "99,999,999", "88\u202f888", "888\u202f888", "100%", "70%"):
-            self.assertGreaterEqual(ems(v, 0.62), sum(self.BOLD[c] for c in v), v)
 
 if __name__ == "__main__":
     unittest.main()
