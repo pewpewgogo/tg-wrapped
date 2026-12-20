@@ -1,7 +1,7 @@
 ---
 name: tg-wrapped
 description: Make a "Telegram Wrapped" year-in-review card from the user's own Telegram messages (messages sent, voice notes, stickers, reactions, channels read, posts, gifts, top chats, streak, peak hour, a persona). Use when the user asks for their Telegram wrapped, year in review, or yearly chat stats.
-version: 0.5.0
+version: 0.5.1
 license: MIT
 metadata:
   hermes:

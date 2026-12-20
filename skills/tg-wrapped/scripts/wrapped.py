@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -2360,6 +2360,28 @@ def _who(record):
 
 CHAT_PAGE = 10           # list_chats page size: 100 stops at the loaded part (100 chats); 10 reaches all
 CHATS = "chats-3.json"   # the chat list, shared by every run for a few hours
+# Tools Telegram asks the user about first, with a card that waits three minutes for Allow. A call given up
+# sooner and made again put a new card under the old one: on 20.12 one list of sticker packs left eight
+# cards, and an Allow on an old one went to a call already given up. These get one call, waited out.
+ASKS_USER = {"my_sticker_sets", "my_bots", "send_message"}
+CARD_WAIT = 200          # seconds: the card's three minutes, then Telegram's own answer
+# What the agent tells the user while such a card waits (status's asking). The agent cannot see the card,
+# and without a word from it the user did not see it either: the count looked stalled for 19 minutes.
+ASKING = {
+    "en": {"my_sticker_sets": "Telegram is asking you here to let me see the sticker and emoji sets you made: "
+                              "Allow adds your packs to the recap, Cancel skips them.",
+           "my_bots": "Telegram is asking you here to let me list your bots: Allow adds them to the recap, "
+                      "Cancel skips them.",
+           "send_message": "Telegram is asking you here to let me message @Stickers for your packs' statistics, "
+                           "one card per message: Allow adds them to the recap, Cancel skips them."},
+    "ru": {"my_sticker_sets": "Telegram спрашивает здесь, можно ли посмотреть ваши наборы стикеров и эмодзи: "
+                              "разрешите, и паки попадут в итоги, откажите, и посчитаю без них.",
+           "my_bots": "Telegram спрашивает здесь, можно ли посмотреть список ваших ботов: разрешите, и они "
+                      "попадут в итоги, откажите, и посчитаю без них.",
+           "send_message": "Telegram спрашивает здесь, можно ли написать @Stickers за статистикой ваших паков, "
+                           "по карточке на сообщение: разрешите, и она попадёт в итоги, откажите, и посчитаю "
+                           "без неё."},
+}
 
 
 class Collector:
@@ -2386,19 +2408,36 @@ class Collector:
         return self.clock() < self.deadline
 
     def call(self, tool, **arguments):
+        """One tool call (_call). For one Telegram asks the user about, the run's log says so while its card
+        waits: status shows it as asking, and the agent tells the user what to press (_asking)."""
+        if tool not in ASKS_USER:
+            return self._call(tool, arguments)
+        import time
+        print(json.dumps({"asking": tool, "at": round(time.time(), 1)}), flush=True)
+        try:
+            return self._call(tool, arguments)
+        finally:
+            print(json.dumps({"asked": tool}), flush=True)
+
+    def _call(self, tool, arguments):
         """One tool call. A slow network, a flood wait or a busy Telegram is waited out (up to ~4 min a call);
-        an answer that will not change (no such chat, not allowed) comes back as None at once."""
+        an answer that will not change (no such chat, not allowed) comes back as None at once. A tool that asks
+        the user first (ASKS_USER) is not asked again when its card went unanswered: that is a no."""
         import time
         import urllib.error
         self.calls_made += 1
-        wait = 2
+        wait, asks = 2, tool in ASKS_USER
         while True:
             try:
-                result = harness(tool, arguments, timeout=75)
+                result = harness(tool, arguments, timeout=CARD_WAIT if asks else 75)
                 self.outage = 0
                 break
             except Exception as error:
                 text = str(error)
+                if asks and re.search(r"time ?out|timed out", text, re.I):
+                    self.shapes.setdefault(tool + " error", text[:160])
+                    self.failure = "never"
+                    return None
                 # Telegram's answer can name the chat ("Couldn't load recent actions of “Busy Bees”. Only its
                 # admins see them"), and a word in a name is not Telegram saying it is busy: a "no" about a
                 # channel called "… Network" was waited on for four minutes, three times, and then stopped
@@ -4066,10 +4105,38 @@ def _wait_for(root, name=None, proc=None):
     import time
     end = (_BEGUN or time.time()) + WAIT * float(os.environ.get("TG_WRAPPED_WAIT") or 1)
     pids = [root / f"run-{name}.pid"] if name else sorted(root.glob("run-*.pid"))
+    told = root / ".asking-told"
     while time.time() < end:
         if (proc.poll() is not None) if proc else not any(_alive(p) for p in pids):
             return
+        # A card Telegram shows the user: said at once, while it still waits, and once a kind a run. Its three
+        # minutes used to pass in a wait, with nobody told, and the agent took the count for stalled (20.12).
+        card = _asking(root / f"run-{name}.log") if name else None
+        said = told.read_text(encoding="utf-8").split() if told.exists() else []
+        if card and card not in said:
+            _keep(told, text=" ".join([*said, card]))
+            return
         time.sleep(1)
+
+
+def _asking(log):
+    """The tool whose card a run waits on now, or None. Collector.call writes "asking" before a tool
+    Telegram asks the user about, and "asked" once it has its answer."""
+    try:
+        with open(log, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 16384))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if line.startswith(('{"asking"', '{"asked"', '{"started"')):
+            try:
+                row = json.loads(line)
+            except ValueError:
+                return None
+            return row.get("asking")
+    return None
 
 
 def _lang(root):
@@ -4180,6 +4247,7 @@ def start(argv):
         print(_told(root, name, started=False, lang=lang))
         return 0
     pid_file, log = root / f"run-{name}.pid", root / f"run-{name}.log"
+    (root / ".asking-told").unlink(missing_ok=True)            # a new run's cards are said again (_wait_for)
     with open(log, "a", encoding="utf-8") as out:
         out.write(json.dumps({"started": True}) + "\n")         # status reads from here: the last run's end is not this one's
         out.flush()
@@ -4417,9 +4485,11 @@ def _runs(root):
         # A year's count first counts all time: until its own pass, the messages so far are all time's.
         # And how long it has run: through a long flood wait two answers a wait apart were the same, and Hermes
         # showed the second as a note that nothing had changed.
+        card = _asking(log) if alive else None
         progress = {} if finished else {"messages": cur.get("messages") if cur.get("run") in (None, name) else None,
                                          "left": cur.get("left"),
-                                         **({"seconds": round(time.time() - pid_file.stat().st_mtime)} if alive else {})}
+                                         **({"seconds": round(time.time() - pid_file.stat().st_mtime)} if alive else {}),
+                                         **({"asking": ASKING.get(_lang(root), ASKING["en"]).get(card, card)} if card else {})}
         runs.append({"run": name, "running": alive, "finished": finished,
                      "summary": str(root / f"summary-{name}.json") if finished else None,
                      **progress, "incomplete": incomplete, "error": None if alive or finished else error or tail,

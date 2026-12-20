@@ -777,6 +777,34 @@ class Collecting(Base):
         self.assertEqual(next(r for r in wrapped._runs(root) if r["run"] == "fast")["messages"], 48760)   # all time's own
         self.assertEqual(wrapped._next(root, {"run": "2026", "running": True}), None)   # a full run: hours, no wait in a turn
 
+    def test_a_card_waiting_for_the_user_is_said_at_once_and_once(self):
+        """A card Telegram shows the user (sticker sets, bots, a message to @Stickers) waits three minutes. The
+        agent cannot see it: status says it, and status --wait returns as it comes. On 20.12 nobody was told,
+        and the agent called the count stalled."""
+        import time
+        from unittest import mock
+        root = self.dir / "asking"
+        root.mkdir()
+        (root / "run-fast-2026.pid").write_text(str(os.getpid()))
+        (root / "lang").write_text("ru")
+        log = root / "run-fast-2026.log"
+        lines = [{"started": True}, {"done": False, "current": {"run": "fast", "messages": 5, "left": {"chats": 12}}},
+                 {"asking": "my_sticker_sets", "at": 1.0}]
+        log.write_text("".join(json.dumps(x) + "\n" for x in lines))
+        self.assertIn("наборы стикеров", wrapped._runs(root)[0]["asking"])
+        real = wrapped._BEGUN
+        self.addCleanup(lambda: setattr(wrapped, "_BEGUN", real))
+        with mock.patch.dict(os.environ, {"TG_WRAPPED_WAIT": "0.02"}):        # status --wait: two seconds
+            wrapped._BEGUN = began = time.time()
+            wrapped._wait_for(root, "fast-2026")
+            self.assertLess(time.time() - began, 1)                          # said at once
+            wrapped._BEGUN = began = time.time()
+            wrapped._wait_for(root, "fast-2026")
+            self.assertGreater(time.time() - began, 1.5)                     # and once: the next wait waits
+        with open(log, "a") as out:
+            out.write(json.dumps({"asked": "my_sticker_sets"}) + "\n")
+        self.assertNotIn("asking", wrapped._runs(root)[0])
+
     def test_stars_count_every_kind_spent(self):
         _r, s, _fake, _out = self.collect("a", tag="stars")
         self.assertEqual(s["stars"]["spent"], 265)
@@ -2129,6 +2157,26 @@ class Patience(unittest.TestCase):
         self.assertIsNone(c.call("admin_log", chat=1, limit=1))
         self.assertEqual(c.failure, "later")
         self.assertGreater(len(self.calls), 3)
+
+    def test_a_card_left_unanswered_is_asked_once(self):
+        # Telegram held the card three minutes; a second call would put a second card under it.
+        for fail in (RuntimeError("my_sticker_sets timed out"), TimeoutError("timed out")):
+            c = self.collector(fail)
+            self.assertIsNone(c.call("my_sticker_sets", action="list"))
+            self.assertEqual((len(self.calls), c.failure, c.outage), (1, "never", 0))
+        import urllib.error                                  # Dictator restarting: no card was shown, asked again
+        c = self.collector(urllib.error.URLError(ConnectionRefusedError(61, "Connection refused")))
+        self.assertIsNone(c.call("my_bots"))
+        self.assertGreater(len(self.calls), 3)
+        seen = []
+        real = wrapped.harness
+        wrapped.harness = lambda tool, args=None, timeout=0, **k: seen.append(timeout) or {"sets": []}
+        try:
+            c.call("send_message", chat="@Stickers", text="/packtop 5")
+            c.call("message_counts", chat=1)
+        finally:
+            wrapped.harness = real
+        self.assertEqual(seen, [wrapped.CARD_WAIT, 75])     # waited past the card's three minutes, the rest not
 
     def test_dictator_restarting_is_waited_out_not_taken_as_a_no(self):
         import urllib.error
