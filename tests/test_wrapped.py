@@ -1477,7 +1477,8 @@ class Recap(Base):
             self.assertEqual(wrapped.widget(["--year", "2026", "--poster", "story"]), 0)
         # A poster is drawn for its png, not sent; it asks only for the user's own photo.
         self.assertEqual([c.args for c in asked.call_args_list if c.args], [("profile_photo", {})])
-        self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["next"], 'preview_widget {"name": "tg-recap-story"}')
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["next"],
+                         'preview_widget {"name": "tg-recap-story", "width": 540}')      # 1080 × 1920
 
     def test_start_shows_a_done_count_s_recap_once(self):
         """start and status --wait send a finished count's recap themselves (one command and one line less for
@@ -1617,11 +1618,18 @@ class Recap(Base):
         (root / ".collect/extras-2026.json").unlink()
         with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness") as asked, \
                 mock.patch.object(wrapped, "_extra_data", return_value=self.EXTRAS) as extras:
-            summary = wrapped._paper_data(root, {"name": "Alex Doe"}, self.SUMMARY, 2026, None)
+            me = {"name": "Alex Doe", "username": "alex"}                    # the home's profile.json
+            summary = wrapped._paper_data(root, me, self.SUMMARY, 2026, None)
+            # The username, as Telegram shows it, for the posters' head; none without one.
+            for username, handle in (("alex_ships", "@alex_ships"), ("@alex_ships", "@alex_ships"), ("", ""), (None, "")):
+                who = {"name": "Alex Doe", "username": username}
+                self.assertEqual(wrapped._paper_data(root, who, self.SUMMARY, 2026, "story")["handle"], handle)
             for poster in ("story", "card"):
-                data = wrapped._paper_data(root, {"name": "Alex Doe"}, self.SUMMARY, 2026, poster)
-                self.assertEqual(set(data), {"head", "messages", "year", "stats", "en", "ru"})
+                data = wrapped._paper_data(root, me, self.SUMMARY, 2026, poster)
+                self.assertEqual(set(data), {"head", "handle", "messages", "year", "stats", "en", "ru"})
+                self.assertEqual(data["handle"], "@alex")
                 self.assertEqual([r["en"] for r in data["stats"]], ["People", "Groups", "Bots", "Channel posts"])
+                self.assertEqual([r["e"] for r in data["stats"]], ["👤", "👥", "🤖", "📢"])    # Telegram's folders
                 self.assertEqual([r["v"] for r in data["stats"]], ["12", "5", "3", "40"])
                 for key in ("head", "year", "messages", "stats"):
                     self.assertEqual(data[key], summary[key])
@@ -1682,7 +1690,9 @@ class Recap(Base):
             self.assertEqual([c.args for c in asked.call_args_list if c.args], [("profile_photo", {})])
             got = json.loads(out.getvalue())
             poster = "tg-recap-" + ("story" if kind == "story" else "card")
-            self.assertEqual((got["widget"], got["next"]), (poster, f'preview_widget {{"name": "{poster}"}}'))
+            width = 540 if kind == "story" else 600                         # 1080 × 1920 and 1200 × 676
+            self.assertEqual((got["widget"], got["next"]),
+                             (poster, f'preview_widget {{"name": "{poster}", "width": {width}}}'))
             self.assertEqual(got["then"], "send_file its png here")             # a Story's picture too
             source = Path(got["file"]).read_text(encoding="utf-8")
             self.assertIn("state russian = true", source)
@@ -1706,7 +1716,7 @@ class Recap(Base):
 
         def dictator(tool, args=None, service="telegram", timeout=180):
             with open(called, "a", encoding="utf-8") as out:
-                out.write(f"{service} {tool}\n")
+                out.write(f"{service} {tool}" + (f" {args.get('width')}" if tool == "preview_widget" else "") + "\n")
             if tool == "preview_widget":
                 return {"data": picture}
             if tool == "send_file" and slow:
@@ -1733,6 +1743,9 @@ class Recap(Base):
         self.assertTrue((self.dir / "tg-wrapped" / "share" / "tg-recap-story-2026.png").read_bytes().startswith(b"\x89PNG"))
         tools = called.read_text(encoding="utf-8").splitlines()
         self.assertEqual(tools.count("widgets send_file"), 3, tools)          # each picture into the chat
+        # Laid out wider than preview_widget's 360, for a picture as sharp as the screen it is seen on.
+        self.assertEqual([t for t in tools if "preview_widget" in t],
+                         ["widgets preview_widget 600", "widgets preview_widget 540", "widgets preview_widget 540"])
         self.assertFalse([t for t in tools if t.endswith("post_story")], tools)
         # No picture, or Dictator says no: the reason, in the recap's language, and nothing sent.
         for drawn, sent, why in (({"data": ""}, None, "Не вышло: Dictator drew no picture"),
@@ -1749,6 +1762,22 @@ class Recap(Base):
                 with self.assertRaises(SystemExit) as stop:
                     wrapped.tap(["story 2026 ru"])
             self.assertEqual(stop.exception.code, why)
+        # A Dictator that knows no width: the picture as it draws it, not a failure.
+        drawn = []
+
+        def narrow(tool, args=None, service="telegram", timeout=180):
+            if tool == "preview_widget":
+                drawn.append(sorted(args))
+                if "width" in args:
+                    raise RuntimeError("unknown argument: width")
+                return {"data": picture}
+            return {"sent": True}
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness", side_effect=narrow), \
+                warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()) as out:
+            warnings.simplefilter("ignore", DeprecationWarning)
+            self.assertEqual(wrapped.tap(["chat 2026 ru"]), 0)
+        self.assertEqual(drawn, [["loom", "name", "width"], ["loom", "name"]])
+        self.assertTrue(out.getvalue().strip())
 
     def test_nothing_posts_a_story(self):
         """The user asked for the picture, not a post: a Story's goes into the assistant chat like the chat's, and
@@ -1759,6 +1788,36 @@ class Recap(Base):
         loom = (root / "skills" / "tg-wrapped" / "widget" / "recap.loom").read_text(encoding="utf-8")
         self.assertIn('recapText("For a Story", "Для сторис")', loom)                # a picture, not a post
         self.assertNotIn("В сторис", loom)
+
+    def test_posters_carry_the_user_the_title_and_the_credit(self):
+        """The shared pictures (asked for on them, 20.12): the user's photo as tall as their name and username, the
+        recap's title in a pill (not a grey line), each row with its folder's emoji, and "by @gramnews" in the
+        bottom right corner. The live recap draws neither the credit nor the emoji."""
+        template = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+        root = template[template.index("HStack(spacing: 0) {\n    ZStack {"):]
+        story = root[root.index('if poster == "story" {'):root.index('} else if poster == "card" {')]
+        card = root[root.index('} else if poster == "card" {'):root.index("} else {")]
+        live = root[root.index("} else {"):root.index("}.frame(width: across()")]
+        self.assertIn("Credit(", story)
+        self.assertIn("Credit(", card)
+        self.assertNotIn("Credit(", live)
+        self.assertIn('Text("by @gramnews")', template)
+        # Loom's frame places no Text: the Text is as wide as the frame, its words placed by textAlign, halfway down
+        # (alignment: .bottomTrailing drew the credit at the left, over the count, on both pictures: 20.12).
+        credit = template[template.index("component Credit("):]
+        credit = credit[:credit.index("\n}\n")]
+        self.assertIn("textAlign(.trailing)", credit)
+        self.assertNotRegex(template, r"\.frame\([^)\n]*alignment: \.bottom")
+        for name in ("Story", "Card"):
+            body = template[template.index(f"component {name}(s, t) {{"):]
+            body = body[:body.index("\n}\n")]
+            for part in ("Profile(", "Pill(", "Summary("):
+                self.assertIn(part, body)
+            self.assertNotIn("muted", body)
+        self.assertIn('if poster != "" && (row.e ?? "") != "" {', template)
+        profile = template[template.index("component Profile("):template.index("component Handle(")]
+        self.assertIn("Avatar(size: av * s)", profile)                  # as tall as the two lines beside it
+        self.assertIn("Handle(value: handle()", profile)
 
     def test_no_component_has_an_if_for_a_body(self):
         """A component whose body is an if has no layer: a modifier on it is dropped with a warning, and send_widget
@@ -2048,7 +2107,7 @@ class Recap(Base):
 
         # A poster is the user's own picture: their photo alone, cut to the circle it has on preview_widget's
         # canvas, and Telegram's plane, both as the chat draws them. A page preview shows no one's photo.
-        for poster, points in (("story", 60), ("card", 33)):
+        for poster, points in (("story", 102), ("card", 60)):
             asked = []
             got, source = recap("--poster", poster)
             self.assertEqual(asked, [("profile_photo", {})])

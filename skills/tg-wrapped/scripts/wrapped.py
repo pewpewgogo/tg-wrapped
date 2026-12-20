@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -3591,10 +3591,13 @@ def _paper_data(root, me, f, year, poster):
     chats = {k: int((kinds.get(k) or {}).get("chats") or 0) for k in ("person", "group", "bot")}
     n, posts = int(f.get("messages") or 0), int(f.get("posts") or 0)
     first = (me.get("name") or "").split()
-    data = {"head": _short(first[0], 24) if first else "", "year": str(year or ""), "messages": fmt(n),
-            "stats": [{"en": en, "ru": ru, "v": fmt(value)} for en, ru, value in (
-                ("People", "Собеседники", chats["person"]), ("Groups", "Группы", chats["group"]),
-                ("Bots", "Боты", chats["bot"]), ("Channel posts", "Посты в каналах", posts))]}
+    handle = str(me.get("username") or "").strip().lstrip("@")
+    data = {"head": _short(first[0], 24) if first else "", "handle": "@" + handle if handle else "",
+            "year": str(year or ""), "messages": fmt(n),
+            # each row with the emoji of Telegram's own folder for it, which the posters put before it
+            "stats": [{"e": e, "en": en, "ru": ru, "v": fmt(value)} for e, en, ru, value in (
+                ("👤", "People", "Собеседники", chats["person"]), ("👥", "Groups", "Группы", chats["group"]),
+                ("🤖", "Bots", "Боты", chats["bot"]), ("📢", "Channel posts", "Посты в каналах", posts))]}
     for lang, t in RECAP.items():
         data[lang] = {"recap": t["recap"], "sent": Words(lang).plural("sentmsg", n)}
     if poster:
@@ -3648,9 +3651,19 @@ FACE_COLOURS = 60          # Dictator refuses a palette of more: "pixels palette
 FACE_TIME = 10      # seconds the photos may take, all of them: the send that follows needs the rest
 # A poster is the user's own picture, so it has their photo (and no one else's) and Telegram's plane, as the chat
 # has: preview_widget draws both as Telegram does (seen in Telegram), and a silhouette in the photo's place read as
-# a stand-in. The photo is cut to the points its circle has on preview_widget's 360 pt canvas: a Story's 60, and
-# a chat card's 66 at half its design size.
-POSTER_FACE = {"story": 60, "card": 33}
+# a stand-in. preview_widget lays a widget out as wide as it is asked (200 to 600 pt) and draws two pixels a
+# point: at its default 360 a Story was 720 × 1280 and looked soft full screen, so a Story is laid out 540 wide
+# (1080 × 1920) and a chat's picture 600 (1200 × 676). The photo is cut to the points its circle has there: a
+# Story's 68 at one and a half times its design size, a chat card's 72 at 600/720 of its own.
+POSTER_WIDTH = {"story": 540, "card": 600}
+POSTER_FACE = {"story": 102, "card": 60}
+
+
+def _bare(source):
+    """A poster's source without its comment lines, the blocks' markers kept: the room lets the photo in at two
+    pixels a point. The template keeps them; they are for whoever reads it, not for the renderer."""
+    return "".join(line for line in source.splitlines(keepends=True)
+                   if not line.lstrip().startswith("//") or re.match(r"// </?\w+>", line))
 POSTER_FACE_TIME = 5   # seconds the photo may take: drawing the picture and sending it need the rest of the tap's
 # The flight lines without vector art, for page previews and a recap Telegram refused its vector art in: bars with
 # round ends laid along the template's own curves, 4 units apiece and as long again as the line is thick, so
@@ -3711,9 +3724,11 @@ def _plain_plane(block):
 
 
 # What the script cuts the template's blocks down to: a recap without photos, a page preview (shared, so no one's
-# photo and nothing Telegram might draw only in the chat) and a recap Telegram refused them in.
+# photo and nothing Telegram might draw only in the chat) and a recap Telegram refused them in; and for a poster,
+# the live pages it never draws.
 CUT = {"faces": "component Face(sheet, size) {\n    Rect().fill(paper).frame(width: size, height: size)\n}",
-       "plane": _plain_plane}
+       "plane": _plain_plane,
+       "live": "component Recap(s, t) {\n    Rect().fill(paper).frame(width: 1, height: 1)\n}"}
 
 
 def _cut(source, *blocks):
@@ -3888,8 +3903,14 @@ def tap(argv):
     try:
         poster = _widget(["--poster", kind if story else "card", *([] if span == "all" else ["--year", span]),
                           "--lang", lang])
-        drawn = harness("preview_widget", {"name": poster["widget"], "loom": Path(poster["file"]).read_text(
-            encoding="utf-8")}, service="widgets", timeout=max(5.0, TAP_TIME - 6 - (time.time() - begun)))
+        asked = {"name": poster["widget"], "loom": Path(poster["file"]).read_text(encoding="utf-8"),
+                 "width": POSTER_WIDTH["story" if story else "card"]}
+        try:
+            drawn = harness("preview_widget", asked, service="widgets",
+                            timeout=max(5.0, TAP_TIME - 6 - (time.time() - begun)))
+        except RuntimeError:                                  # a Dictator that lays it out at 360 only
+            drawn = harness("preview_widget", {k: v for k, v in asked.items() if k != "width"}, service="widgets",
+                            timeout=max(5.0, TAP_TIME - 6 - (time.time() - begun)))
     except SystemExit as error:                               # no count yet, a damaged template
         fail(str(error.code).removeprefix("tg-wrapped: "))
     except Exception as error:
@@ -3990,6 +4011,7 @@ def _widget(argv, by=None):
         pictures = _faces(root, f, a.year, now + room) if room >= 1 else {}
         source = (pictures and _with_faces(source, pictures, data)) or _cut(source, "faces")
     elif a.poster:
+        source = _bare(_cut(source, "live"))
         room = min(POSTER_FACE_TIME, deadline - now - SEND_LEAST)
         me = _photo(timeout=room) if room >= 1 else None
         source = (me and _with_faces(source, {"me": me}, data, {"me": POSTER_FACE[a.poster]})) or \
@@ -4002,7 +4024,10 @@ def _widget(argv, by=None):
     out.parent.mkdir(parents=True, exist_ok=True)
     _keep(out, text=source)
     run = "fast" + (f"-{a.year}" if a.year else "")
-    if a.poster or a.page:
+    if a.poster:
+        return {"widget": name, "file": str(out), "run": run,
+                "next": f'preview_widget {{"name": "{name}", "width": {POSTER_WIDTH[a.poster]}}}'}
+    if a.page:
         return {"widget": name, "file": str(out), "next": f'preview_widget {{"name": "{name}"}}', "run": run}
 
     # Keep the agent's short reply in the language selected at launch.
