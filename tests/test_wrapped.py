@@ -1802,6 +1802,12 @@ class Recap(Base):
         self.assertIn("Credit(", card)
         self.assertNotIn("Credit(", live)
         self.assertIn('Text("by @gramnews")', template)
+        # Loom's frame places no Text: the Text is as wide as the frame, its words placed by textAlign, halfway down
+        # (alignment: .bottomTrailing drew the credit at the left, over the count, on both pictures: 20.12).
+        credit = template[template.index("component Credit("):]
+        credit = credit[:credit.index("\n}\n")]
+        self.assertIn("textAlign(.trailing)", credit)
+        self.assertNotRegex(template, r"\.frame\([^)\n]*alignment: \.bottom")
         for name in ("Story", "Card"):
             body = template[template.index(f"component {name}(s, t) {{"):]
             body = body[:body.index("\n}\n")]

@@ -690,9 +690,13 @@ component Glow(h, band) {
 
 // The credit on the pictures the user shares (not on the live recap): "by @gramnews", small, in the bottom right
 // corner, its right edge on the table's (asked for, 20.12). right and bottom are the margins in the poster's units.
+// A Text in a frame is as wide as the frame, its words placed by textAlign, and it stays halfway down: a frame's
+// alignment moves nothing (.bottomTrailing drew the credit at the left, halfway down, over the count: seen on both
+// pictures). The root centres the line, so the offset takes it down to the foot.
 component Credit(s, right, bottom, size) {
-    Text("by @gramnews").font(size: size * s, weight: .medium).color(blue).opacity(0.75).lineLimit(1)
-        .frame(width: wide() - 2 * right * s, height: tall() - 2 * bottom * s, alignment: .bottomTrailing)
+    let h = round(size * 1.4 * s)
+    Text("by @gramnews").font(size: size * s, weight: .medium).color(blue).opacity(0.75).lineLimit(1).textAlign(.trailing)
+        .frame(width: wide() - 2 * right * s, height: h).offset(y: (tall() - h) / 2 - bottom * s)
 }
 
 HStack(spacing: 0) {
