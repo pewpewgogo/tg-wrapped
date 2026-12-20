@@ -10,16 +10,16 @@ to open the interactive recap in Telegram’s **AI Assistant** chat. No export n
 
 ## Get your recap
 
-Connect Dictator to Telegram for macOS and send this message to **AI Assistant**.
+1. Install **Telegram for macOS** from [macos.telegram.org](https://macos.telegram.org). Dictator can't
+   connect to the App Store version when it is older.
+2. Install [Dictator](https://macos.telegram.org/dictator), connect it to Telegram and choose a model.
+   We use **Muse Ember 1.1** (`meta/muse-ember-1.1` on OpenRouter): in Dictator, open **Model**, click
+   **Model** and search for `muse-ember`. Claude Haiku 5.5 works too.
+3. Send this message to **AI Assistant** in Telegram. To update, send it again. Dictator may reinstall the
+   copy it keeps: if the assistant doesn't download the file first, ask it to.
 
 ```text
-Install this plugin: https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md
-```
-
-Already installed? Dictator may reinstall the copy it keeps instead of the new one. To update, send this.
-
-```text
-Update this plugin: download https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md with curl, save its text with create_plugin, then install it.
+Install this plugin: download https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md with curl, save its text with create_plugin, then install it with install_plugin.
 ```
 
 Then choose a period. All three commands open the same **Paper Blue** recap.
@@ -30,8 +30,13 @@ Then choose a period. All three commands open the same **Paper Blue** recap.
 | `/wrapped 2025` | Calendar year 2025, or any year you specify |
 | `/wrapped all time` | All available history |
 
-A year counts only the chats with messages in it, so it takes a few minutes. All time asks
-every chat and takes longer on a big account. If a count stops, send the same command to resume.
+A year counts only the chats with messages in it: a few minutes, or up to half an hour on a big
+account. All time asks every chat and takes longer. Keep the AI Assistant chat open while it counts.
+Telegram asks there before the assistant reads your sticker sets, bots or @Stickers statistics:
+**Allow** adds them to the recap, **Cancel** skips them. If Dictator asks whether to keep the
+agent's programs running, choose **Allow**, or the count pauses. Each card waits a few minutes.
+If the assistant stops before the recap, send the same command again: the count goes on from where
+it stopped.
 Tap or swipe through up to eight pages. Switch between **EN** and **RU** without recounting.
 
 ## What the numbers mean
