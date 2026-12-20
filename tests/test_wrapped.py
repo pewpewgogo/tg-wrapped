@@ -2232,5 +2232,26 @@ class AccountSwitch(unittest.TestCase):
         finally:
             wrapped.harness = real
 
+
+class Fit(unittest.TestCase):
+    """Loom cannot measure text, so the recap sizes a big number from its characters (ems in recap.loom). The
+    estimate may be wide, never short: a count it measured 0.4 pt short Telegram cut to "…" on the card and on
+    both share pictures (20.12). Glyphs of SF Pro Bold as measured on a Mac at 45 pt (at 90 every one is
+    narrower), summed without kerning: never less than the text drawn."""
+    BOLD = {"0": .664, "1": .488, "2": .611, "3": .637, "4": .655, "5": .633, "6": .660, "7": .580, "8": .657,
+            "9": .660, ",": .249, "\u202f": .107, "%": .898}
+
+    def ems(self):
+        loom = (Path(wrapped.__file__).resolve().parent.parent / "widget" / "recap.loom").read_text(encoding="utf-8")
+        body = re.search(r"^func ems\(v, base\) = (.+)$", loom, re.M).group(1)
+        body = re.sub(r'hits\(v, "([^"]+)"\)', lambda m: f"len(re.findall({m.group(1)!r}, v))", body)
+        body = body.replace("count(v)", "len(v)").replace("utf16(v)", "len(v.encode('utf-16-le')) // 2")
+        return eval("lambda v, base: " + body, {"re": re})
+
+    def test_a_count_is_never_measured_short(self):
+        ems = self.ems()
+        for v in ("88,888", "808,080", "1,000,000", "99,999,999", "88\u202f888", "888\u202f888", "100%", "70%"):
+            self.assertGreaterEqual(ems(v, 0.62), sum(self.BOLD[c] for c in v), v)
+
 if __name__ == "__main__":
     unittest.main()
