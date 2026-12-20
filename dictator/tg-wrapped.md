@@ -24,8 +24,8 @@ know they prefer. Reply only where this guide says to.
    Follow each `next` in the same turn until the result has none.
    While `running` with next `tg-wrapped status --wait`, say once that the first count
    can take 2 to 15 minutes. If Dictator asks to keep the program running or read messages,
-   explain that Allow lets it continue. Users can decline requests to list their bots or send
-   messages to @Stickers for pack statistics.
+   explain that Allow lets it continue. Write an `asking` to the user as is, once, and go on with its
+   `next`: it is a card Telegram shows them here.
    On an `error`, or `incomplete` above 0, say so and run the same start again: it goes on from
    where it stopped.
 2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
@@ -62,7 +62,7 @@ If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/reference
 ```bash setup
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D"
-curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/e856780869cf60cb8f17a45e6450bb2a792b021a/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
-echo "b35089c5a8777c096772dec268b8e5ef0a9db087486677988f86cf6ca5dfb5fe  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
+curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/79c7bfff3347f23d7b408b5bf67a14dbda3518f3/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
+echo "0953da616040f337a7779743a97cb910292c3713060cee1516848b4420982a85  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
 bash "$D/install.sh"
 ```

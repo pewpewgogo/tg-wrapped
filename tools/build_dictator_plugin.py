@@ -87,8 +87,8 @@ know they prefer. Reply only where this guide says to.
    Follow each `next` in the same turn until the result has none.
    While `running` with next `tg-wrapped status --wait`, say once that the first count
    can take 2 to 15 minutes. If Dictator asks to keep the program running or read messages,
-   explain that Allow lets it continue. Users can decline requests to list their bots or send
-   messages to @Stickers for pack statistics.
+   explain that Allow lets it continue. Write an `asking` to the user as is, once, and go on with its
+   `next`: it is a card Telegram shows them here.
    On an `error`, or `incomplete` above 0, say so and run the same start again: it goes on from
    where it stopped.
 2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
