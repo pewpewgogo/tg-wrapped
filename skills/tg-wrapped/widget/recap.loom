@@ -2,7 +2,7 @@ title "Telegram Recap"
 import motion
 
 // Paper Blue. The script replaces these four slots. The example uses fictional data.
-state data = ["head": "Alex", "year": "2026", "messages": "24,813", "stats": [["en": "People", "ru": "Собеседники", "v": "156"], ["en": "Groups", "ru": "Группы", "v": "62"], ["en": "Bots", "ru": "Боты", "v": "43"], ["en": "Channel posts", "ru": "Посты в каналах", "v": "684"]], "en": ["recap": "Telegram Recap", "sent": "messages sent", "message": "messages", "group": "groups", "person": "people", "post": "posts", "times": "times", "more": [["v": "32", "l": "gifts received", "s": "", "i": "gift.fill"]]], "ru": ["recap": "Итоги Telegram", "sent": "сообщений отправлено", "message": "сообщений", "group": "группах", "person": "человек", "post": "поста", "times": "раза", "more": [["v": "32", "l": "подарка в профиле", "s": "", "i": "gift.fill"]]], "thisYear": true, "pages": ["sent", "split", "people", "groups", "channels", "stickers", "more", "final"], "split": [["kind": "person", "en": "Private chats", "ru": "Личные чаты", "n": 17132, "v": "17,132", "color": "#077BD7"], ["kind": "group", "en": "Groups", "ru": "Группы", "n": 5892, "v": "5,892", "color": "#70C1FA"], ["kind": "bot", "en": "Bots", "ru": "Боты", "n": 1789, "v": "1,789", "color": "#B5DEFC"]], "largest": "person", "percent": 69, "people": [["name": "Mira", "v": "3,806"], ["name": "Alexis", "v": "2,849"], ["name": "Илья", "v": "1,648"]], "groups": [["name": "Design Club", "v": "2,145"], ["name": "Weekend plans", "v": "1,578"], ["name": "Kitchen Radio", "v": "682"], ["name": "Run Club", "v": "358"], ["name": "Book Swap", "v": "175"]], "channels": [["name": "Alex Ships", "v": "524"], ["name": "Soft Launch", "v": "112"], ["name": "Sketchbook", "v": "48"]], "uses": "1,305,792", "pack": "Little planets", "share": 75, "faces": ["me": 0, "p0": 0, "p1": 0, "p2": 0]]
+state data = ["head": "Alex", "handle": "@alex_ships", "year": "2026", "messages": "24,813", "stats": [["e": "👤", "en": "People", "ru": "Собеседники", "v": "156"], ["e": "👥", "en": "Groups", "ru": "Группы", "v": "62"], ["e": "🤖", "en": "Bots", "ru": "Боты", "v": "43"], ["e": "📢", "en": "Channel posts", "ru": "Посты в каналах", "v": "684"]], "en": ["recap": "Telegram Recap", "sent": "messages sent", "message": "messages", "group": "groups", "person": "people", "post": "posts", "times": "times", "more": [["v": "32", "l": "gifts received", "s": "", "i": "gift.fill"]]], "ru": ["recap": "Итоги Telegram", "sent": "сообщений отправлено", "message": "сообщений", "group": "группах", "person": "человек", "post": "поста", "times": "раза", "more": [["v": "32", "l": "подарка в профиле", "s": "", "i": "gift.fill"]]], "thisYear": true, "pages": ["sent", "split", "people", "groups", "channels", "stickers", "more", "final"], "split": [["kind": "person", "en": "Private chats", "ru": "Личные чаты", "n": 17132, "v": "17,132", "color": "#077BD7"], ["kind": "group", "en": "Groups", "ru": "Группы", "n": 5892, "v": "5,892", "color": "#70C1FA"], ["kind": "bot", "en": "Bots", "ru": "Боты", "n": 1789, "v": "1,789", "color": "#B5DEFC"]], "largest": "person", "percent": 69, "people": [["name": "Mira", "v": "3,806"], ["name": "Alexis", "v": "2,849"], ["name": "Илья", "v": "1,648"]], "groups": [["name": "Design Club", "v": "2,145"], ["name": "Weekend plans", "v": "1,204"], ["name": "Kitchen Radio", "v": "682"], ["name": "Run Club", "v": "358"], ["name": "Book Swap", "v": "175"]], "channels": [["name": "Alex Ships", "v": "524"], ["name": "Soft Launch", "v": "112"], ["name": "Sketchbook", "v": "48"]], "uses": "1,305,792", "pack": "Little planets", "share": 75, "faces": ["me": 0, "p0": 0, "p1": 0, "p2": 0]]
 state poster = ""
 state russian = false
 state page = 0
@@ -29,6 +29,8 @@ func labels() = recapText(data.en, data.ru)
 func number(v) = russian ? replace(v, ",", " ") : v
 func period() = data.year == "" ? recapText("All time", "Всё время") : data.year
 func owner() = data.head == "" ? recapText("My recap", "Мои итоги") : data.head
+// The username, "@name", or "" for an account without one: the posters show it under the name.
+func handle() = data.handle ?? ""
 // Telegram can lay the card out at width 0 before it knows the bubble. Scaled by that, the card stayed a
 // blank strip, so until a width arrives it is drawn at its design width.
 func wide() = box.width > 0 ? box.width : 360
@@ -264,6 +266,30 @@ component Enter(n, pop = false) {
     }
 }
 
+// One summary table for the final page, the Story and the landscape chat attachment. On the posters each row
+// opens with the emoji of Telegram's own folder for it (asked for on the share pictures, 20.12).
+component Summary(w, rh, size, s) {
+    VStack(spacing: 0) {
+        for row, i in slice(data.stats, 0, 4) key i {
+            Enter(n: 3 + i) {
+                VStack(spacing: 0) {
+                    Rect().fill(i == 0 && poster == "card" ? paper : rule).frame(width: w * s, height: s)
+                    HStack(spacing: 6 * s) {
+                        if poster != "" && (row.e ?? "") != "" {
+                            Text(row.e).font(size: size * s).lineLimit(1).frame(width: size * 1.25 * s, alignment: .leading)
+                        }
+                        Text(recapText(row.en, row.ru)).font(size: size * s).color(ink).lineLimit(1).lineHeight(1).grow(1)
+                        Text(number(row.v)).font(size: size * s, weight: .semibold).color(ink).lineLimit(1).lineHeight(1)
+                    }.frame(width: w * s, height: (rh - 1) * s)
+                }
+            }
+        }
+    }
+}
+
+// <live> The live recap's pages, its buttons and its paging. A poster draws none of them, so the script
+// cuts this block, from <live> to </live>, down to a Recap that draws nothing: the room it frees lets a
+// Story's photo in at full sharpness within Loom's 64 KiB.
 component Messages(s, t) {
     let intro = recapText("You sent", "Вы отправили")
     let greeting = data.head == "" ? intro : data.head + recapText(", you sent", ", вы отправили")
@@ -433,23 +459,6 @@ component Extras(s, rows) {
     }.frame(width: 312 * s, height: 340 * s)
 }
 
-// One summary table for the final page, the Story and the landscape chat attachment.
-component Summary(w, rh, size, s) {
-    VStack(spacing: 0) {
-        for row, i in slice(data.stats, 0, 4) key i {
-            Enter(n: 3 + i) {
-                VStack(spacing: 0) {
-                    Rect().fill(i == 0 && poster == "card" ? paper : rule).frame(width: w * s, height: s)
-                    HStack(spacing: 6 * s) {
-                        Text(recapText(row.en, row.ru)).font(size: size * s).color(ink).lineLimit(1).lineHeight(1).grow(1)
-                        Text(number(row.v)).font(size: size * s, weight: .semibold).color(ink).lineLimit(1).lineHeight(1)
-                    }.frame(width: w * s, height: (rh - 1) * s)
-                }
-            }
-        }
-    }
-}
-
 // A tap runs the recap's handler, ~/widgets/tg-recap/handler, with what to make, of which count and in which
 // language (1 to 64 bytes): no agent in between. Its answer takes the tapped button's place, its error the
 // summary's; a tap while one is at work is dropped. Through the agent the taps went astray (filmed): asked
@@ -605,42 +614,99 @@ component Recap(s, t) {
     .accessibility(pageOf(page), role: "groupWithChildren")
     .accessibilityAction([recapText("Previous", "Назад"), recapText("Next", "Далее")]) { show(page + (action == 0 ? -1 : 1)) }
 }
+// </live>
 
 // The posters contain no buttons, page navigation or private rankings.
+// A poster's head is the user: their photo, as tall as their name and username together, the name, and the
+// username in blue as Telegram shows it; without one, the name sits in the middle of the photo. The recap's
+// title is a pill of its own: a grey line under the name read as small print (20.12).
+component Profile(av, name, nameH, user, userH, w, s) {
+    let tagged = handle() != ""
+    ZStack(alignment: .topLeading) {
+        Avatar(size: av * s)
+        Headline(value: owner(), size: name, w: w, h: nameH, s: s, color: ink)
+            .offset(x: (av + 14) * s, y: (tagged ? -1 : (av - nameH) / 2) * s)
+        if tagged {
+            Handle(value: handle(), size: user, w: w, h: userH, s: s).offset(x: (av + 14) * s, y: (nameH - 1) * s)
+        }
+    }.frame(width: (av + 14 + w) * s, height: av * s, alignment: .topLeading)
+}
+
+// A username is up to 33 letters with the @. Shrunk to fit, it is drawn in the system font's small optical size,
+// which runs wider than at its full size (a long one was cut off at its end): the fit counts that in, at the
+// size it comes to, and leaves 6% (measured: wider() runs 2 to 4% short for one).
+component Handle(value, size, w, h, s) {
+    let k = 0.94 * w * s / max(1, ems(value, 0.58))
+    let a = min(size * s, k / wider(size * s))
+    let b = min(size * s, k / wider(a))
+    let f = max(9 * s, min(size * s, k / wider(b)))
+    Text(value).font(size: f, weight: .medium).color(blue).lineLimit(1)
+        .frame(width: w * s, height: h * s, alignment: .leading)
+}
+
+// The recap's title, "Итоги Telegram 2025", in a light blue pill, at most w points wide.
+component Pill(value, size, w, s) {
+    let f = min(size * s, w * s / max(1, ems(value, 0.6) * wider(size * s) + 1.2))
+    Text(value).font(size: f, weight: .semibold).color(blue).lineLimit(1)
+        .padding(h: 0.6 * f, v: 0.35 * f).background("#E6F2FD").cornerRadius(0.95 * f)
+}
+
+// The Story: the title over the line, which is the final page's loop, ending where the recap's lines meet the
+// plane: at its tail, under the fold (65.2, 102.7 of the plane's 200-unit box). The first page's trail, laid
+// here, ended in the air above the wing (seen on a shared Story), and led out to the tail its exit crossed the
+// wing. The title and the plane stay below the top tenth, where Telegram's viewer draws the author and the
+// progress bars, and the table ends above the bottom tenth, where it draws the reply field.
 component Story(s, t) {
     ZStack(alignment: .topLeading) {
-        Trail(size: 176 * s).offset(x: 28 * s, y: 71 * s)
-        Plane(size: 148 * s).offset(x: 159 * s, y: 63 * s)
-        Avatar(size: 60 * s).offset(y: 171 * s)
-        Headline(value: owner(), size: 27, w: 182, h: 35, s: s, color: ink).offset(x: 74 * s, y: 169 * s)
-        Line(value: "\(t.recap) \(period())", size: 16, w: 238, h: 25, s: s, color: muted).offset(x: 74 * s, y: 201 * s)
-        Headline(value: number(data.messages), size: 97, w: 312, h: 115, s: s, color: blue).offset(y: 232 * s)
-        Line(value: t.sent, size: 26, w: 312, h: 34, s: s, color: ink).offset(y: 346 * s)
-        Summary(w: 312, rh: 39, size: 18, s: s).offset(y: 405 * s)
+        Pill(value: "\(t.recap) \(period())", size: 15, w: 200, s: s).offset(y: 64 * s)
+        Loop(size: 190 * s).offset(x: 22.8 * s, y: 99.4 * s)
+        Plane(size: 140 * s).offset(x: 164 * s, y: 56 * s)
+        Profile(av: 68, name: 31, nameH: 38, user: 20, userH: 28, w: 230, s: s).offset(y: 180 * s)
+        Headline(value: number(data.messages), size: 97, w: 312, h: 115, s: s, color: blue).offset(y: 258 * s)
+        Line(value: t.sent, size: 26, w: 312, h: 34, s: s, color: ink).offset(y: 371 * s)
+        Summary(w: 312, rh: 39, size: 18, s: s).offset(y: 425 * s)
     }.frame(width: 312 * s, height: 640 * s)
 }
 
+// The chat's picture: the user, the plane and the count on the left; the title over the table on the right.
 component Card(s, t) {
     ZStack(alignment: .topLeading) {
-        Avatar(size: 66 * s)
-        Headline(value: owner(), size: 31, w: 215, h: 38, s: s, color: ink).offset(x: 82 * s, y: -3 * s)
-        Line(value: "\(t.recap) \(period())", size: 20, w: 219, h: 28, s: s, color: muted).offset(x: 82 * s, y: 36 * s)
-        Loop(size: 218 * s).offset(x: 7 * s, y: 83 * s)
-        Plane(size: 90 * s).offset(x: 198 * s, y: 76 * s)
+        Profile(av: 72, name: 34, nameH: 42, user: 22, userH: 30, w: 225, s: s)
+        Loop(size: 218 * s).offset(x: 7 * s, y: 93 * s)
+        Plane(size: 90 * s).offset(x: 198 * s, y: 86 * s)
         Headline(value: number(data.messages), size: 98, w: 294, h: 114, s: s, color: blue).offset(y: 160 * s)
         Line(value: t.sent, size: 29, w: 294, h: 38, s: s, color: ink).offset(y: 274 * s)
         Rect().fill(rule).frame(width: 1.5 * s, height: 309 * s).offset(x: 325 * s)
-        Summary(w: 288, rh: 77.25, size: 24, s: s).offset(x: 360 * s)
+        Pill(value: "\(t.recap) \(period())", size: 20, w: 288, s: s).offset(x: 360 * s)
+        Summary(w: 288, rh: 63.75, size: 24, s: s).offset(x: 360 * s, y: 54 * s)
     }.frame(width: 648 * s, height: 309 * s)
+}
+
+// A light blue rising from a poster's foot, band points tall: the Story's empty bottom, where Telegram's viewer
+// puts the reply field, reads as finished, and the chat's picture stands on the same ground.
+component Glow(h, band) {
+    Rect().gradient(colors: [paper, "#E3F1FD"], angle: 90).frame(width: wide(), height: band).offset(y: (h - band) / 2)
+}
+
+// The credit on the pictures the user shares (not on the live recap): "by @gramnews", small, in the bottom right
+// corner, its right edge on the table's (asked for, 20.12). right and bottom are the margins in the poster's units.
+component Credit(s, right, bottom, size) {
+    Text("by @gramnews").font(size: size * s, weight: .medium).color(blue).opacity(0.75).lineLimit(1)
+        .frame(width: wide() - 2 * right * s, height: tall() - 2 * bottom * s, alignment: .bottomTrailing)
 }
 
 HStack(spacing: 0) {
     ZStack {
         Rect().fill(paper).fillWidth().fillHeight()
+        if poster != "" {
+            Glow(h: tall(), band: round(tall() * (poster == "story" ? 0.38 : 0.5)))
+        }
         if poster == "story" {
             Story(s: wide() / 360, t: labels())
+            Credit(s: wide() / 360, right: 24, bottom: 30, size: 12)
         } else if poster == "card" {
             Card(s: wide() / 720, t: labels())
+            Credit(s: wide() / 720, right: 36, bottom: 18, size: 16)
         } else {
             Recap(s: liveScale(), t: labels())
         }
