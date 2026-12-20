@@ -142,11 +142,12 @@ The recap's last page has two buttons, and neither posts anything:
 
 | Button | Picture | Where it goes |
 | --- | --- | --- |
-| **For a Story** | 9:16, 720 × 1280 px | A photo in the AI Assistant chat, in 0.36 s |
-| **Send to chat** | 16:9, 720 × 406 px | A photo in the same chat, in 0.3 s |
+| **For a Story** | 9:16, 1080 × 1920 px | A photo in the AI Assistant chat, in 0.3 s |
+| **Send to chat** | 16:9, 1200 × 676 px | A photo in the same chat, in 0.1 s |
 
-Both show the profile photo and first name, the period, messages sent and the totals for people, groups, bots
-and channel posts. Chat names, rankings and other people's photos stay out.
+Both show the profile photo, first name and username, the period in a pill, messages sent and the totals for
+people, groups, bots and channel posts, each with the emoji of its Telegram folder, and "by @gramnews" in the
+bottom right corner. Chat names, rankings and other people's photos stay out.
 
 To post the Story, the person saves the 9:16 photo and adds it in Telegram's own story editor. On a phone,
 for example: open the photo in the AI Assistant chat, save it, then pick it for a new Story. We haven't tested
@@ -156,7 +157,10 @@ The plugin doesn't post for the person. Dictator's `post_story` publishes withou
 `tg://` link doesn't open the editor from Dictator either. A recap shouldn't go public before its owner has
 seen it in the editor.
 
-Phones show a Story full screen, so most of them stretch a 720 × 1280 picture, and it may look soft.
+Dictator's `preview_widget` lays a widget out 200 to 600 points wide, as asked, and draws two pixels a point.
+Since 0.5.2 the plugin asks for 540 points for a Story (1080 × 1920, as sharp as a phone shows it) and 600 for
+the chat picture (1200 × 676). Until then both came 360 points wide: 720 × 1280, which phones stretch and
+soften, and 720 × 406. A Dictator that refuses the width still gets those.
 
 ## Lessons
 
@@ -187,10 +191,11 @@ For anyone shipping a Dictator plugin:
 10. **Run the whole test suite before every push.** We pushed once before it finished, and it was red.
 11. **Keep the tester's data out of a public repo.** No names and no counts from the test account, in files
     or in commit messages. Keep notes with real data somewhere else.
+12. **Check a layout in Dictator's own render.** An HTML stand-in put our credit in the corner. Loom ignores a
+    frame's alignment for text, and in the real picture the credit sat at the left, over the count.
 
 ## Still open
 
-- Draw the Story picture at 1080 × 1920.
 - Reply in the language the user writes in.
 - Ask @Stickers fewer times, or let people choose sticker statistics before the count.
 - Let the count send the recap when it ends, even after the agent's turn. The plugin's calls to Dictator would
