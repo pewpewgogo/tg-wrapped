@@ -164,7 +164,6 @@ For anyone shipping a Dictator plugin:
 
 ## Still open
 
-- Merge 0.5.1 ([PR #7](https://github.com/pewpewgogo/tg-wrapped/pull/7)).
 - Draw the Story picture at 1080 × 1920.
 - Reply in the language the user writes in.
 - Ask @Stickers fewer times, or let people choose sticker statistics before the count.
