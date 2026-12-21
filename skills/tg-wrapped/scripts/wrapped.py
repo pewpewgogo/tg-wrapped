@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.5.2"
+__version__ = "0.5.3"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -4215,25 +4215,50 @@ def _told(root, name, **head):
     return json.dumps({**head, **row, **now, **({"next": after} if after else {})}, ensure_ascii=False)
 
 
+def _send_recap(root, row, by):
+    """Send a finished fast count's recap, by the time by, and keep what the send said in the count's log."""
+    year = row["run"][5:]
+    got = _widget([*(["--year", year] if year else []), "--lang", _lang(root)], by=by)
+    _note(root, got.pop("run"), got)
+    return got
+
+
 def _recap_now(root, row):
     """A finished fast count's recap, sent by start or status --wait themselves: one command less for the
-    agent, and one line less it writes before a command. Only for a complete count, and soon enough after
-    the command began for the send to end before the agent stops it; else, and when it fails, the next is
-    widget, as before. Its log keeps what it said: asked again, it says it again, with no second recap."""
+    agent, and one line less it writes before a command. The count sends it first, as it ends (_recap_alone):
+    these send it only once its process is over and nothing was sent, and while it lives they wait on. Only
+    for a complete count, and soon enough after the command began for the send to end before the agent stops
+    it; else, and when it fails, the next is widget, as before. Its log keeps what it said: asked again, it
+    says it again, with no second recap."""
     import time
     if "say" in row:
         return {k: row[k] for k in TOLD if k in row}
     begun = _BEGUN or time.time()
-    if not (row["run"].startswith("fast") and row.get("finished") and not row.get("incomplete")
-            and not row.get("error") and begun + SHOWN - time.time() >= SEND_LEAST):
+    if not (row["run"].startswith("fast") and row.get("finished") and not row.get("running")
+            and not row.get("incomplete") and not row.get("error") and begun + SHOWN - time.time() >= SEND_LEAST):
         return {}
-    year = row["run"][5:]
     try:
-        got = _widget([*(["--year", year] if year else []), "--lang", _lang(root)], by=begun + SHOWN)
+        got = _send_recap(root, row, by=begun + SHOWN)
     except (Exception, SystemExit):
         return {}                                        # the agent runs widget, and it says what is wrong
-    _note(root, got.pop("run"), got)
     return {k: got[k] for k in (*TOLD, "unsent", "next") if k in got}
+
+
+def _recap_alone(root, name):
+    """A finished count sends its recap itself, as its last step: the agent waiting on it may be gone. On
+    20.12 the agent wrote a card's words to the user, stopped to let them answer, and its turn ended with the
+    count 10 minutes in. The count went on once the user kept it running, and ended with nobody to send the
+    recap: only a second /wrapped brought it. A complete count only: for one Telegram left incomplete the
+    agent runs start again, and a recap now would be a second one then. When the send fails, start or
+    status --wait send it, as before, or say what is wrong."""
+    import time
+    row = next((r for r in _runs(root) if r["run"] == name), None)
+    if not row or "say" in row or not row.get("finished") or row.get("incomplete") or row.get("error"):
+        return
+    try:
+        _send_recap(root, row, by=time.time() + SEND)
+    except (Exception, SystemExit):
+        pass
 
 
 def start(argv):
@@ -4399,13 +4424,16 @@ def recap(argv):
 
 def _fast_run(argv):
     """The background fast count, one at a time: two would ask Telegram everything twice. One asked for
-    while another goes on waits for it, then takes up what that one kept."""
+    while another goes on waits for it, then takes up what that one kept. Done, it sends its recap: the
+    next count need not wait for that."""
     import fcntl
     root = Path("~/tg-wrapped").expanduser()
     root.mkdir(parents=True, exist_ok=True)
     with open(root / ".fast.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return fast(argv)
+        code = fast(argv)
+    _recap_alone(root, _run_name(argv))
+    return code
 
 
 def _loop(argv):

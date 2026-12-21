@@ -35,8 +35,8 @@ account. All time asks every chat and takes longer. Keep the AI Assistant chat o
 Telegram asks there before the assistant reads your sticker sets, bots or @Stickers statistics:
 **Allow** adds them to the recap, **Cancel** skips them. If Dictator asks whether to keep the
 agent's programs running, choose **Allow**, or the count pauses. Each card waits a few minutes.
-If the assistant stops before the recap, send the same command again: the count goes on from where
-it stopped.
+If the assistant stops before the recap, the count still sends it to the chat once it is done. If no
+recap comes, send the same command again: the count goes on from where it stopped.
 Tap or swipe through up to eight pages. Switch between **EN** and **RU** without recounting.
 
 ## What the numbers mean

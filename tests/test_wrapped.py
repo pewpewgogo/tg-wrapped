@@ -1519,6 +1519,80 @@ class Recap(Base):
                 wrapped.widget(["--year", "2026"])
             self.assertEqual((sends(), row()["shown"], wrapped._recap_now(root, row())["say"]), (2, True, got["say"]))
 
+    def test_a_done_count_sends_its_recap_itself_once(self):
+        """A count sends its own recap as it ends: on 20.12 the agent wrote a card's words, stopped to let the
+        user answer, and its turn ended with the count 10 minutes in; only a second /wrapped brought the recap.
+        start and status --wait send it only once the count's process is over and nothing was sent."""
+        import time
+        from unittest import mock
+        root = self.home()
+        log, pid = root / "run-fast-2026.log", root / "run-fast-2026.pid"
+
+        def ran(*lines):
+            pid.write_text(str(os.getpid()))                              # its process still going
+            log.write_text("".join(json.dumps(x) + "\n" for x in ({"started": True}, *lines)))
+        done = {"finished": True, "run": "fast-2026", "incomplete": 0}
+        row = lambda: wrapped._runs(root)[0]
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "_BEGUN", time.time()), \
+                mock.patch.object(wrapped, "harness", return_value={"shown": True}) as asked:
+            sends = lambda: [c.args[0] for c in asked.call_args_list].count("send_widget")
+            ran(done)                                    # counted, and the count sending: the agent waits on
+            self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())),
+                             ({}, "tg-wrapped status --wait"))
+            ran(dict(done, incomplete=2))                # left incomplete: the agent runs start again, no recap yet
+            wrapped._recap_alone(root, "fast-2026")
+            ran(done)
+            with mock.patch.object(wrapped, "_widget", side_effect=SystemExit("tg-wrapped: damaged")):
+                wrapped._recap_alone(root, "fast-2026")  # a failed send stops nothing: start says what is wrong
+            self.assertEqual((sends(), "shown" in row()), (0, False))
+            wrapped._recap_alone(root, "fast-2026")
+            wrapped._recap_alone(root, "fast-2026")      # once
+            self.assertEqual((sends(), row()["shown"]), (1, True))
+            self.assertTrue(row()["say"].startswith("You sent"), row())
+            pid.write_text("999999")                     # over: status says it again and sends none
+            self.assertEqual(wrapped._recap_now(root, row()), {"shown": True, "say": row()["say"]})
+            self.assertEqual((sends(), wrapped._next(root, row())), (1, None))
+
+    def test_a_count_nobody_waits_for_sends_its_recap(self):
+        """start returns while the count goes on, and nothing asks again, as when the agent's turn is over: the
+        count puts the recap in the chat itself, and a later status --wait says it without a second one."""
+        import contextlib, io, time
+        server, fake = fake_dictator.serve("a")
+        old = {k: os.environ.get(k) for k in ("HARNESS_URL", "HOME", "TG_WRAPPED_WAIT")}
+        os.environ.update(HARNESS_URL=f"http://127.0.0.1:{server.server_address[1]}/harness/",
+                          HOME=str(self.dir / "home-alone"), TG_WRAPPED_WAIT="0")   # start waits for nothing
+
+        def said(*argv):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wrapped.main(list(argv))
+            return json.loads(buf.getvalue())
+        recaps = lambda: [c for c in fake.calls if c[0] == "send_widget" and c[1].get("name") == "tg-recap"]
+        try:
+            said("start", "--fast", "--year", "2026", "--lang", "en")
+            for _ in range(240):
+                try:
+                    os.waitpid(-1, os.WNOHANG)          # start's count is this process's child here: reap it once over
+                except ChildProcessError:
+                    pass
+                run = said("status")["runs"][0]
+                if not run["running"]:
+                    break
+                time.sleep(0.25)
+            self.assertEqual((run["finished"], run["incomplete"], run["error"], run["shown"]), (True, 0, None, True), run)
+            self.assertEqual(len(recaps()), 1)                      # the count sent it, with no command asking
+            got = said("status", "--wait")
+            self.assertEqual((got["shown"], got.get("next")), (True, None), got)
+            self.assertTrue(got["say"].startswith("You sent"), got)
+            self.assertEqual(len(recaps()), 1)                      # said again, not sent again
+        finally:
+            server.shutdown()
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
     def test_telegram_s_language_is_the_recap_s(self):
         from unittest import mock
         root = self.home()
