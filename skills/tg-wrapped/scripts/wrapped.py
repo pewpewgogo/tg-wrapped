@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.5.3"
+__version__ = "0.5.4"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -2453,7 +2453,7 @@ class Collector:
                     self.failure = "later" if passing or self.failure == "later" else "never"   # never: a chat gone
                     self.outage += bool(passing and wait > 128)  # cut short by the clock is not the network
                     if self.outage >= 3:
-                        raise SystemExit("tg-wrapped: Telegram has not answered for over ten minutes (the network?). "
+                        raise SystemExit(f"{QUIET} for over ten minutes (the network?). "
                                          "Everything counted so far is saved: run the same command again later.")
                     return None
                 _pause(min(int(next(g for g in flood.groups() if g)) + 1, 300) if flood else wait)
@@ -4215,27 +4215,32 @@ def _told(root, name, **head):
     return json.dumps({**head, **row, **now, **({"next": after} if after else {})}, ensure_ascii=False)
 
 
-def _send_recap(root, row, by):
-    """Send a finished fast count's recap, by the time by, and keep what the send said in the count's log."""
+def _send_recap(root, row, by, alone=False):
+    """Send a finished fast count's recap, by the time by, and keep what the send said in the count's log.
+    Not a send the count made alone that Dictator refused: nobody was told to send it by name then, and kept,
+    it told the agent the recap was in the chat. Not kept, start or status --wait send it again."""
     year = row["run"][5:]
     got = _widget([*(["--year", year] if year else []), "--lang", _lang(root)], by=by)
-    _note(root, got.pop("run"), got)
+    run = got.pop("run")
+    if not (alone and got.get("shown") is False):
+        _note(root, run, got)
     return got
 
 
 def _recap_now(root, row):
     """A finished fast count's recap, sent by start or status --wait themselves: one command less for the
     agent, and one line less it writes before a command. The count sends it first, as it ends (_recap_alone):
-    these send it only once its process is over and nothing was sent, and while it lives they wait on. Only
-    for a complete count, and soon enough after the command began for the send to end before the agent stops
-    it; else, and when it fails, the next is widget, as before. Its log keeps what it said: asked again, it
-    says it again, with no second recap."""
+    these send it only once its process is over and nothing was sent, and while it lives they wait on. A count
+    left incomplete is over only after its last round (_fast_run): its recap then says it is partial first.
+    Only soon enough after the command began for the send to end before the agent stops it; else, and when it
+    fails, the next is widget, as before. Its log keeps what it said: asked again, it says it again, with no
+    second recap."""
     import time
     if "say" in row:
         return {k: row[k] for k in TOLD if k in row}
     begun = _BEGUN or time.time()
     if not (row["run"].startswith("fast") and row.get("finished") and not row.get("running")
-            and not row.get("incomplete") and not row.get("error") and begun + SHOWN - time.time() >= SEND_LEAST):
+            and not row.get("error") and begun + SHOWN - time.time() >= SEND_LEAST):
         return {}
     try:
         got = _send_recap(root, row, by=begun + SHOWN)
@@ -4248,15 +4253,15 @@ def _recap_alone(root, name):
     """A finished count sends its recap itself, as its last step: the agent waiting on it may be gone. On
     20.12 the agent wrote a card's words to the user, stopped to let them answer, and its turn ended with the
     count 10 minutes in. The count went on once the user kept it running, and ended with nobody to send the
-    recap: only a second /wrapped brought it. A complete count only: for one Telegram left incomplete the
-    agent runs start again, and a recap now would be a second one then. When the send fails, start or
-    status --wait send it, as before, or say what is wrong."""
+    recap: only a second /wrapped brought it. It runs after the count's last round (_fast_run), so a count
+    Telegram left incomplete sends its partial recap too. When the send fails, start or status --wait send
+    it, as before, or say what is wrong."""
     import time
     row = next((r for r in _runs(root) if r["run"] == name), None)
-    if not row or "say" in row or not row.get("finished") or row.get("incomplete") or row.get("error"):
+    if not row or "say" in row or not row.get("finished") or row.get("error"):
         return
     try:
-        _send_recap(root, row, by=time.time() + SEND)
+        _send_recap(root, row, by=time.time() + SEND, alone=True)
     except (Exception, SystemExit):
         pass
 
@@ -4422,17 +4427,36 @@ def recap(argv):
     return start(["--fast", *(["--all"] if pick == "all" else ["--year", pick]), *rest])
 
 
+ROUNDS = (60, 180)   # pauses before a count left incomplete, or stopped by a Telegram gone quiet, goes on again
+QUIET = "tg-wrapped: Telegram has not answered"
+
+
 def _fast_run(argv):
     """The background fast count, one at a time: two would ask Telegram everything twice. One asked for
-    while another goes on waits for it, then takes up what that one kept. Done, it sends its recap: the
-    next count need not wait for that."""
+    while another goes on waits for it, then takes up what that one kept. A count left incomplete, or
+    stopped by a Telegram gone quiet, goes on again by itself after a pause (ROUNDS), from what it kept: up
+    to 0.5.3 the agent ran start again for that, and with its turn over nobody did until a second /wrapped.
+    Done, it sends its recap, a partial one after the last round: the next count need not wait for that."""
     import fcntl
     root = Path("~/tg-wrapped").expanduser()
     root.mkdir(parents=True, exist_ok=True)
+    name = _run_name(argv)
+    year = argv[argv.index("--year") + 1] if "--year" in argv else None
     with open(root / ".fast.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        code = fast(argv)
-    _recap_alone(root, _run_name(argv))
+        for again, pause in enumerate((*ROUNDS, None), 1):
+            try:
+                code = fast(argv)
+            except SystemExit as stop:
+                if pause is None or not str(stop.code).startswith(QUIET):
+                    raise
+                print(stop.code, flush=True)                 # in the log, as when it ends the count
+            else:
+                if pause is None or not (_fast_summary(root, year, needed=False)[0] or {}).get("incomplete"):
+                    break
+            print(json.dumps({"again": again, "pause": pause}), flush=True)   # status: going on, not finished
+            _pause(pause)
+    _recap_alone(root, name)
     return code
 
 
@@ -4522,6 +4546,8 @@ def _runs(root):
                         continue
                     if row.get("started"):
                         finished, last, incomplete, error, tail, told = False, None, None, None, None, {}
+                    elif "again" in row:                 # left incomplete, it goes on again: not done yet
+                        finished, incomplete, error, tail = False, None, None, None
                     if "say" in row:                     # its recap, sent: what the send said
                         told = {k: row[k] for k in TOLD if k in row}
                     finished = finished or bool(row.get("finished"))

@@ -89,8 +89,7 @@ know they prefer. Reply only where this guide says to.
    can take 2 to 15 minutes. If Dictator asks to keep the program running or read messages,
    explain that Allow lets it continue. Write an `asking` to the user as is, once, and go on with its
    `next` at once: the count waits for their tap, you don't.
-   On an `error`, or `incomplete` above 0, say so and run the same start again: it goes on from
-   where it stopped.
+   On an `error`, say so and run the same start again: it goes on from where it stopped.
 2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
    widget.loom. Reply with the `say`, as is, and nothing after it: not NO_REPLY.
 3. The recap's share buttons work by themselves: nothing to run. Only when the user asks in words,

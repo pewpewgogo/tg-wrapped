@@ -979,6 +979,49 @@ class Collecting(Base):
         self.assertEqual((restored["incomplete"], restored["no_answer"]), (0, 0))
         self.assertGreater(restored["messages"], partial["messages"])
 
+    def test_a_count_left_incomplete_goes_on_again_by_itself(self):
+        """A count Telegram left incomplete goes on again by itself after a pause, from what it kept, and sends
+        its recap once whole: up to 0.5.3 the agent ran start again, and with its turn over nobody did until a
+        second /wrapped. Still incomplete after its last round, it sends the recap it has, partial."""
+        import contextlib
+        from unittest import mock
+        real_total, real_fast = wrapped.Collector.total, wrapped.fast
+        for tag, failing in (("whole", 1), ("partial", len(wrapped.ROUNDS) + 1)):
+            rounds = []
+
+            def fast(argv):
+                rounds.append(argv)
+                return real_fast(argv)
+
+            def total(c, **args):
+                if args["chat"] == 201 and len(rounds) <= failing:      # Telegram can't count it this round
+                    c.failure = "later"
+                    return None
+                return real_total(c, **args)
+            server, fake = fake_dictator.serve("a")
+            root = self.dir / tag / "tg-wrapped"
+            root.mkdir(parents=True)
+            (root / "run-fast-2026.pid").write_text(str(os.getpid()))
+            log = root / "run-fast-2026.log"
+            log.write_text(json.dumps({"started": True}) + "\n")
+            try:
+                with mock.patch.dict(os.environ, {"HOME": str(self.dir / tag),
+                                                  "HARNESS_URL": f"http://127.0.0.1:{server.server_address[1]}/harness/"}), \
+                        mock.patch.object(wrapped, "fast", fast), mock.patch.object(wrapped.Collector, "total", total), \
+                        open(log, "a", encoding="utf-8") as out, contextlib.redirect_stdout(out):
+                    wrapped.main(["_fast", "--fast", "--year", "2026"])
+                run = wrapped._runs(root)[0]
+            finally:
+                server.shutdown()
+            rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines() if x.startswith("{")]
+            agains = [r["again"] for r in rows if "again" in r]
+            recaps = [a for t, a in fake.calls if t == "send_widget" and a.get("name") == "tg-recap"]
+            self.assertEqual(len(rounds), min(failing + 1, len(wrapped.ROUNDS) + 1), tag)
+            self.assertEqual(agains, list(range(1, len(rounds))), tag)    # each round said, status waits on
+            self.assertEqual((run["finished"], run["incomplete"], run["shown"], len(recaps)),
+                             (True, 0 if tag == "whole" else 1, True, 1), (tag, run))
+            self.assertEqual(run["say"].startswith(wrapped.RECAP["en"]["partial"]), tag == "partial", run)
+
     def test_a_kept_count_keeps_its_date(self):
         """A run that only takes up kept counts saves them with their own date: runs less than 12 hours apart
         must not keep a count from days ago, nor the bots and sticker stats asked once a day."""
@@ -1501,8 +1544,6 @@ class Recap(Base):
             ran(done)
             with mock.patch.object(wrapped, "_BEGUN", time.time() - wrapped.SHOWN + wrapped.SEND_LEAST - 5):  # too late:
                 self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())), ({}, widget))
-            ran(dict(done, incomplete=3))                                 # incomplete: the agent says so first
-            self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())), ({}, widget))
             ran(done)
             with mock.patch.object(wrapped, "_widget", side_effect=SystemExit("tg-wrapped: damaged")):
                 self.assertEqual(wrapped._recap_now(root, row()), {})     # widget, run by the agent, says what
@@ -1539,9 +1580,6 @@ class Recap(Base):
             ran(done)                                    # counted, and the count sending: the agent waits on
             self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())),
                              ({}, "tg-wrapped status --wait"))
-            ran(dict(done, incomplete=2))                # left incomplete: the agent runs start again, no recap yet
-            wrapped._recap_alone(root, "fast-2026")
-            ran(done)
             with mock.patch.object(wrapped, "_widget", side_effect=SystemExit("tg-wrapped: damaged")):
                 wrapped._recap_alone(root, "fast-2026")  # a failed send stops nothing: start says what is wrong
             self.assertEqual((sends(), "shown" in row()), (0, False))
@@ -1592,6 +1630,84 @@ class Recap(Base):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+    def test_a_recap_dictator_refused_the_count_is_sent_by_status(self):
+        """A recap the count sent alone that Dictator refused is not taken as in the chat: status --wait sends
+        it once the count is over. 0.5.3 kept the refusal, and told the agent the recap was there."""
+        import time
+        from unittest import mock
+        root = self.home()
+        log, pid = root / "run-fast-2026.log", root / "run-fast-2026.pid"
+        pid.write_text(str(os.getpid()))                                  # its process still going
+        log.write_text("".join(json.dumps(x) + "\n" for x in ({"started": True},
+                                                               {"finished": True, "run": "fast-2026", "incomplete": 0})))
+        row = lambda: wrapped._runs(root)[0]
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "_BEGUN", time.time()):
+            with mock.patch.object(wrapped, "harness", return_value={"shown": False, "error": "which chat?"}) as asked:
+                wrapped._recap_alone(root, "fast-2026")
+            self.assertGreaterEqual([c.args[0] for c in asked.call_args_list].count("send_widget"), 1)
+            self.assertNotIn("say", row())                                # not in the chat, so not said to be
+            pid.write_text("999999")                                      # over
+            self.assertEqual(wrapped._next(root, row()), "tg-wrapped widget --year 2026 --lang en")
+            with mock.patch.object(wrapped, "harness", return_value={"shown": True}) as asked:
+                got = wrapped._recap_now(root, row())
+                self.assertEqual(wrapped._recap_now(root, row())["say"], got["say"])   # once
+            self.assertEqual((got["shown"], [c.args[0] for c in asked.call_args_list].count("send_widget")), (True, 1))
+            self.assertTrue(got["say"].startswith("You sent"), got)
+            log.write_text("".join(json.dumps(x) + "\n" for x in ({"started": True},
+                                                                   {"finished": True, "run": "fast-2026"})))
+            wrapped._note(root, "fast-2026", {"shown": False, "say": "You sent 1 message."})   # widget, refused in
+            self.assertEqual((row()["shown"], wrapped._next(root, row())), (False, None))   # the agent's turn: it
+            # was told to send it by name, and the refusal is kept: status sends no second one
+
+    def test_a_partial_count_s_recap_comes_once_it_is_over(self):
+        """A count Telegram left incomplete is sent once its process is over, after its last round: its recap
+        says it is partial first. While it lives, it may go on again: the agent waits on."""
+        import time
+        from unittest import mock
+        root = self.home()
+        (root / "summary-fast-2026.json").write_text(json.dumps(dict(self.SUMMARY, incomplete=2)), encoding="utf-8")
+        log, pid = root / "run-fast-2026.log", root / "run-fast-2026.pid"
+        row = lambda: wrapped._runs(root)[0]
+        partial = {"finished": True, "run": "fast-2026", "incomplete": 2}
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "_BEGUN", time.time()), \
+                mock.patch.object(wrapped, "harness", return_value={"shown": True}) as asked:
+            pid.write_text(str(os.getpid()))
+            log.write_text("".join(json.dumps(x) + "\n" for x in ({"started": True}, partial, {"again": 1, "pause": 60})))
+            self.assertEqual((row()["finished"], row()["incomplete"]), (False, None))   # going on again
+            self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())),
+                             ({}, "tg-wrapped status --wait"))
+            with open(log, "a", encoding="utf-8") as out:
+                out.write(json.dumps(partial) + "\n")                     # its last round
+            pid.write_text("999999")
+            got = wrapped._recap_now(root, row())
+            self.assertEqual((got["shown"], [c.args[0] for c in asked.call_args_list].count("send_widget")), (True, 1))
+            self.assertTrue(got["say"].startswith(wrapped.RECAP["en"]["partial"]), got)
+
+    def test_a_count_telegram_stopped_answering_goes_on_again(self):
+        """Stopped by a Telegram that has not answered for ten minutes, the count goes on again after a pause,
+        and stops with the same words only after its last round. Other stops are not tried again."""
+        import contextlib
+        import io
+        from unittest import mock
+        self.home()
+        quiet = SystemExit(wrapped.QUIET + " for over ten minutes (the network?).")
+        argv = ["--fast", "--year", "2026"]
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "_recap_alone") as alone, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            with mock.patch.object(wrapped, "fast", side_effect=[quiet, 0]) as counted:
+                self.assertEqual(wrapped._fast_run(argv), 0)
+            self.assertEqual((counted.call_count, alone.call_count), (2, 1))
+            self.assertIn(json.dumps({"again": 1, "pause": wrapped.ROUNDS[0]}), out.getvalue())
+            with mock.patch.object(wrapped, "fast", side_effect=[quiet] * (len(wrapped.ROUNDS) + 1)) as counted, \
+                    self.assertRaises(SystemExit) as stop:
+                wrapped._fast_run(argv)
+            self.assertEqual(counted.call_count, len(wrapped.ROUNDS) + 1)
+            self.assertTrue(str(stop.exception.code).startswith(wrapped.QUIET))
+            other = SystemExit("tg-wrapped: this summary is another Telegram account's.")
+            with mock.patch.object(wrapped, "fast", side_effect=[other]) as counted, self.assertRaises(SystemExit):
+                wrapped._fast_run(argv)
+            self.assertEqual(counted.call_count, 1)
 
     def test_telegram_s_language_is_the_recap_s(self):
         from unittest import mock

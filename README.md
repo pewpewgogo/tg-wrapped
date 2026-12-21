@@ -35,8 +35,8 @@ account. All time asks every chat and takes longer. Keep the AI Assistant chat o
 Telegram asks there before the assistant reads your sticker sets, bots or @Stickers statistics:
 **Allow** adds them to the recap, **Cancel** skips them. If Dictator asks whether to keep the
 agent's programs running, choose **Allow**, or the count pauses. Each card waits a few minutes.
-If the assistant stops before the recap, the count still sends it to the chat once it is done. If no
-recap comes, send the same command again: the count goes on from where it stopped.
+If the assistant stops before the recap, the count still sends it to the chat once it is done. Chats
+Telegram doesn't answer are asked again a few minutes later, and the recap comes either way.
 Tap or swipe through up to eight pages. Switch between **EN** and **RU** without recounting.
 
 ## What the numbers mean
@@ -52,8 +52,9 @@ Tap or swipe through up to eight pages. Switch between **EN** and **RU** without
   from the latest 100 entries each. A `+` marks a lower bound. Profile gifts and your
   Stars balance are snapshots, even when you choose a past year.
 
-**Totals can be partial.** If a chat is unavailable, the assistant can flag gaps in its reply.
-The recap covers only the chats Telegram returns.
+**Totals can be partial.** If a chat stays unavailable after the count asks again, the recap
+says so first. To fill the gaps later, send the same command: the count goes on from where it
+stopped. The recap covers only the chats Telegram returns.
 The plugin reuses message counts for up to 12 hours and some other statistics for up to 24 hours.
 
 ## Privacy and sharing
