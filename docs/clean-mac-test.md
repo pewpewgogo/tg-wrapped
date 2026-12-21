@@ -53,7 +53,7 @@ see [What it costs](#what-it-costs).
 | Model | $/M in, out | Install | Recap | Cost | Verdict |
 | --- | --- | --- | --- | --- | --- |
 | Muse Ember 1.1 | 0.07, 0.35 | 25 s, 8 requests. Downloads, saves and installs as told, even when Dictator offers a shortcut | Year card in 5 s, a counted year in 8 s. With 0.5.1 it held its turn through both cards and the recap came by itself | ≈ $0.03 for the whole path | Recommended |
-| Claude Haiku 5.5 | 0.10, 0.50 | 17 s with the explicit line. With the short one it ran the setup itself, and Dictator never registered the plugin | Year card in 7 s. On 0.5.0 it called the count stalled at the cards and stopped watching | ≈ $0.16 for 54 requests | Works |
+| Claude Haiku 5.5 | 0.10, 0.50 | 17 s with the explicit line. With the short one it ran the setup itself, and Dictator never registered the plugin | Year card in 7 s. On 0.5.0 it called the count stalled at the cards and stopped watching. On 0.5.2 it stopped after a card. On 0.5.3 it held its turn through both cards | ≈ $0.16 for 54 requests | Works |
 | GLM 5.3 Flash | 0.042, 0.184 | 28 s, 9 requests. Next to a paused program it took Dictator's shortcut | Year card in 4 s, then it sent the recap three times without a word | ≈ $0.02 | No |
 | Qwen4 35B A3B | 0.02, 0.15 | Called the link a prompt injection. Told "yes, it's me", it installed in 96 s with tool errors | Not reached: it filled the chat with 135,000 characters of its own reasoning | ≈ $0.17 | No |
 | GPT Chat Latest | 5, 30 | Refused five times ("needs a security review"), then lost the context. Never installed | Not reached | ≈ $1–3 | No |
@@ -111,6 +111,12 @@ and a count spends its time in Telegram.
 | The big count ended in "…" on the recap and on both share pictures | Loom can't measure text, so the template estimates it. Digits were counted at 0.64 em, and SF Pro Bold draws 0, 6, 8 and 9 at 0.66 | Digits are 0.68 em and `%` is 0.9. A test checks the estimate against measured glyphs (e5a017e) |
 | After "installing", `/wrapped` asked for an export | With the short install line, Haiku ran the setup block in the terminal itself. Dictator never registered the plugin, so `/wrapped` reached the model as plain text | The README's line names each step: curl, `create_plugin`, `install_plugin` (529db2f) |
 | A newcomer couldn't connect Telegram | Dictator doesn't support the App Store's Telegram 13.3 | The README sends people to macos.telegram.org (529db2f) |
+
+## Fixed in 0.5.3
+
+| What people saw | Cause | Fix |
+| --- | --- | --- |
+| Haiku wrote a card's words and ended its turn ten minutes into a count. After **Allow** on "Keep the programs…" the count finished, but no recap came until a second `/wrapped` | Only `start` and `status --wait`, which the agent runs, sent the recap. Once the turn was over, nobody ran them | The count sends its own recap as it ends, once, and notes it in its log. `start` and `status --wait` say what it sent, and send it only when the count died without sending. The guide says the count waits for the user's tap, not the agent (b9e77ba) |
 
 ## Dictator and Telegram: what to know
 
@@ -176,7 +182,8 @@ For anyone shipping a Dictator plugin:
    model Telegram offered first cost 30 to 100 times the whole working path and installed nothing.
 4. **Keep the agent's turn alive while your program runs.** Dictator pauses what a finished turn leaves
    running. Return from `status` as soon as there is something to tell the user, and tell the model to go on
-   in the same turn: "tell the user" alone reads as "answer and stop".
+   in the same turn: "tell the user" alone reads as "answer and stop". Don't count on it either: on 0.5.2
+   Haiku still stopped after a card. A program that can outlive the turn should deliver its result itself.
 5. **Never give up on a call sooner than Telegram's card does.** A 75 s timeout with retries, against a
    3-minute card, stacked seven cards for one call.
 6. **Make waiting visible.** The agent can't see Telegram's cards. When the program says nothing, the agent
