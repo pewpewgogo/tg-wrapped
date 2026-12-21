@@ -1,45 +1,97 @@
-# Telegram Wrapped
-
-See how many messages you sent, who you wrote to most, and which groups kept you busy.
-Run `/wrapped` in [Dictator](https://github.com/TelegramMessenger/Dictator) on your Mac
-to open the interactive recap in Telegram’s **AI Assistant** chat. No export needed.
-
-![Paper Blue recap showing message totals, top chats, channel posts, sticker usage, gifts and sharing](docs/recap.png)
-
-*Paper Blue preview with fictional data. Your recap skips pages without data.*
-
-## Get your recap
-
-1. Install **Telegram for macOS** from [macos.telegram.org](https://macos.telegram.org). Dictator can't
-   connect to the App Store version when it is older.
-2. Install [Dictator](https://macos.telegram.org/dictator), connect it to Telegram and choose a model.
-   We use **Muse Ember 1.1** (`meta/muse-ember-1.1` on OpenRouter): in Dictator, open **Model**, click
-   **Model** and search for `muse-ember`. Claude Haiku 5.5 works too.
-3. Send this message to **AI Assistant** in Telegram. To update, send it again. Dictator may reinstall the
-   copy it keeps: if the assistant doesn't download the file first, ask it to.
-
 ```text
-Install this plugin: download https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md with curl, save its text with create_plugin, then install it with install_plugin.
+                                                         __
+                                                   __.--'/
+                                             __.--'    .'
+  ______     __                             '--..__  .'
+ /_  __/__  / /__  ____ __________ _____ ___       \/
+  / / / _ \/ / _ \/ __ `/ ___/ __ `/ __ `__ \     .'
+ / / /  __/ /  __/ /_/ / /  / /_/ / / / / / /   .-.
+/_/  \___/_/\___/\__, /_/   \__,_/_/ /_/ /_/   (   )
+                /____/  _       __        . '  `-'                __
+                       | |     / /________ _____  ____  ___  ____/ /
+                       | | /| / / ___/ __ `/ __ \/ __ \/ _ \/ __  /
+                       | |/ |/ / /  / /_/ / /_/ / /_/ /  __/ /_/ /
+                       |__/|__/_/   \__,_/ .___/ .___/\___/\__,_/
+                                        /_/   /_/
 ```
 
-Then choose a period. All three commands open the same **Paper Blue** recap.
+Your Telegram year in one recap: how many messages you sent, who you wrote to most and which groups
+kept you busy. Your Mac does the counting, and the recap opens right inside Telegram. No export needed.
+
+## Get your recap in 10 steps
+
+The first time takes about 10 minutes of clicking. Then the count runs by itself.
+
+> **You need a Mac with an Apple chip and macOS 14 or later.** Not sure? Open the Apple menu in the
+> top-left corner and choose **About This Mac**. **Chip: Apple M1** (or M2, M3 and so on) and macOS 14
+> or higher mean you're good.
+
+1. **Get Telegram for Mac** from [macos.telegram.org](https://macos.telegram.org) and log in.
+   Take this one, not the App Store one: Dictator can't connect to the older App Store version yet.
+2. **Get Dictator**, Telegram's AI helper for the Mac, from
+   [macos.telegram.org/dictator](https://macos.telegram.org/dictator). Open the file you downloaded,
+   drag **Dictator** into **Applications** and open it. If your Mac asks whether to open an app from
+   the internet, click **Open**.
+3. **Connect it to Telegram.** Click **Connect** in Dictator, then **Connect** again on the sheet that
+   pops up in Telegram.
+4. **Choose the AI.** Open **Model** in Dictator and pick a model there, not in Telegram's own model
+   menu. We use **Muse Ember 1.1** (`meta/muse-ember-1.1` on [OpenRouter](https://openrouter.ai)):
+   a recap costs about 3 cents. **Claude Haiku 5.5** works too.
+5. **Wait for "Your agent is ready".** The first time, Dictator sets up a small computer of its own
+   for the agent. It takes a few minutes. Then click **Open Telegram**.
+6. **Open AI Assistant.** In Telegram, click **✦**, the first icon in the bar under your chat list.
+   Then click **New chat**.
+7. **Install the plugin.** Copy this whole line, paste it into the chat and send it:
+
+   ```text
+   Install this plugin: download https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/main/dictator/tg-wrapped.md with curl, save its text with create_plugin, then install it with install_plugin.
+   ```
+
+   Wait until the assistant says it's installed. To update later, send the same line again. If the
+   assistant doesn't download the file first, ask it to.
+8. **Send `/wrapped`.** A card asks which year. Pick one and press **Count**.
+9. **Wait, and say yes.** Counting takes a few minutes, or up to half an hour if you chat a lot.
+   Keep the chat open. Telegram asks before the assistant looks at your stickers or bots: **Allow**
+   adds them to the recap, **Cancel** skips them. If Dictator asks whether to keep the agent's
+   programs running, choose **Allow**, or the count pauses. Each question waits a few minutes.
+10. **Enjoy!** The recap shows up in the chat by itself. Press **Next** to flip through it. On the
+    last page, **For a Story** and **Send to chat** make pictures you can share.
+
+<p align="center">
+  <img src="docs/recap-demo.gif" width="384" alt="The recap flipping through its eight pages: messages sent, private chats, top people, groups, channel posts, stickers, gifts and the summary">
+  <br>
+  <sub>The recap with made-up data. Yours skips the pages it has no data for.</sub>
+</p>
+
+## Where it works
+
+| Where | Works? |
+| --- | --- |
+| Mac with an Apple chip (M1 or newer) and macOS 14 or later | ✅ Yes |
+| Telegram for macOS from [macos.telegram.org](https://macos.telegram.org) | ✅ Yes |
+| Telegram for macOS from the Mac App Store | 🔜 Telegram says the new version is coming there [soon](https://t.me/tmacos/6). Until then, take the one from the site |
+| Windows, Linux, iPhone, Android | 🔜 Telegram [plans](https://t.me/tmacos/6) to bring Loom, the engine that draws the recap, to other platforms. There are no dates yet, and Dictator runs only on a Mac for now |
+| Mac with an Intel chip | ❌ No: Dictator needs an Apple chip |
+
+Dictator can also take requests from your phone through a Telegram bot of your own while your Mac is
+on ([its FAQ](https://macos.telegram.org/dictator)). We haven't tried the recap that way.
+
+## Commands
 
 | Send | Period |
 | --- | --- |
 | `/wrapped` | A card asks which year: this one, the last one or all time |
-| `/wrapped 2025` | Calendar year 2025, or any year you specify |
-| `/wrapped all time` | All available history |
+| `/wrapped 2025` | Calendar year 2025, or any year you name |
+| `/wrapped all time` | All your history |
 
-A year counts only the chats with messages in it: a few minutes, or up to half an hour on a big
-account. All time asks every chat and takes longer. Keep the AI Assistant chat open while it counts.
-Telegram asks there before the assistant reads your sticker sets, bots or @Stickers statistics:
-**Allow** adds them to the recap, **Cancel** skips them. If Dictator asks whether to keep the
-agent's programs running, choose **Allow**, or the count pauses. Each card waits a few minutes.
-If the assistant stops before the recap, the count still sends it to the chat once it is done. Chats
-Telegram doesn't answer are asked again a few minutes later, and the recap comes either way.
-Tap or swipe through up to eight pages. Switch between **EN** and **RU** without recounting.
+A year counts only the chats with messages in it. All time asks every chat and takes longer.
+If the assistant stops before the recap, the count still sends it to the chat once it is done.
+Chats Telegram doesn't answer are asked again a few minutes later, and the recap comes either way.
+Flip through up to eight pages, and switch between **EN** and **RU** without counting again.
 
 ## What the numbers mean
+
+![All eight pages of the recap with made-up data: messages sent, private chats, top people, groups, channel posts, stickers, gifts and the summary with share buttons](docs/recap.png)
 
 - **Your message total** includes messages you sent to people, groups and bots.
 - **People, groups and bots** count distinct chats you wrote in. The rankings show up to
@@ -75,6 +127,13 @@ and **Send to chat** a 16:9 one. Nothing is posted for you: post the 9:16 pictur
 in Telegram's own editor, or forward either. Both pictures show your profile photo and first
 name if available, the period, messages sent and totals for people, groups, bots and channel
 posts. They omit chat names, rankings and other people's photos.
+
+## Say thanks
+
+If your recap made you smile, [send a few Grams to @vitalii](https://t.me/sendgrams?to=@vitalii) 💙
+The link opens the wallet in Telegram.
+
+---
 
 [Other ways to run Telegram Wrapped](docs/usage.md) · [Plugin source](dictator/tg-wrapped.md) · [Development](docs/usage.md#development) · [What a clean-Mac test taught us](docs/clean-mac-test.md)
 
