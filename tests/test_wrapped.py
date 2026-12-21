@@ -1662,7 +1662,9 @@ class Recap(Base):
 
     def test_a_partial_count_s_recap_comes_once_it_is_over(self):
         """A count Telegram left incomplete is sent once its process is over, after its last round: its recap
-        says it is partial first. While it lives, it may go on again: the agent waits on."""
+        says it is partial first. While it lives, it may go on again: the agent waits on. Stopped in a pause or
+        a later round (a Cancel on Dictator's card, a VM restart), it is done with the round it finished, and its
+        recap still comes."""
         import time
         from unittest import mock
         root = self.home()
@@ -1670,19 +1672,30 @@ class Recap(Base):
         log, pid = root / "run-fast-2026.log", root / "run-fast-2026.pid"
         row = lambda: wrapped._runs(root)[0]
         partial = {"finished": True, "run": "fast-2026", "incomplete": 2}
+        rows = lambda *xs: log.write_text("".join(json.dumps(x) + "\n" for x in ({"started": True}, *xs)))
         with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "_BEGUN", time.time()), \
                 mock.patch.object(wrapped, "harness", return_value={"shown": True}) as asked:
+            sends = lambda: [c.args[0] for c in asked.call_args_list].count("send_widget")
             pid.write_text(str(os.getpid()))
-            log.write_text("".join(json.dumps(x) + "\n" for x in ({"started": True}, partial, {"again": 1, "pause": 60})))
-            self.assertEqual((row()["finished"], row()["incomplete"]), (False, None))   # going on again
-            self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())),
-                             ({}, "tg-wrapped status --wait"))
-            with open(log, "a", encoding="utf-8") as out:
-                out.write(json.dumps(partial) + "\n")                     # its last round
-            pid.write_text("999999")
+            for going in ([partial, {"again": 1, "pause": 60}],                      # in its pause
+                          [partial, {"again": 1, "pause": 60}, {"done": False, "current": {"messages": 9}}]):  # round 2
+                rows(*going)
+                self.assertEqual((row()["running"], row()["finished"]), (True, False))   # going on again
+                self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())),
+                                 ({}, "tg-wrapped status --wait"))
+            rows(partial, {"again": 1, "pause": 60}, partial)             # round 2 over, still incomplete
+            self.assertEqual((row()["finished"], row()["incomplete"]), (True, 2))
+            rows(partial, {"again": 1, "pause": 60})
+            pid.write_text("999999")                                      # stopped in its pause
+            self.assertEqual((row()["finished"], row()["incomplete"], row()["error"]), (True, 2, None))
             got = wrapped._recap_now(root, row())
-            self.assertEqual((got["shown"], [c.args[0] for c in asked.call_args_list].count("send_widget")), (True, 1))
+            self.assertEqual((got["shown"], sends()), (True, 1))
             self.assertTrue(got["say"].startswith(wrapped.RECAP["en"]["partial"]), got)
+            log.write_text(json.dumps({"started": True}) + "\n" + wrapped.QUIET + " for over ten minutes.\n"
+                           + json.dumps({"again": 1, "pause": 60}) + "\n")   # a quiet Telegram stopped round 1, and
+            self.assertEqual((row()["finished"], row()["error"][:len(wrapped.QUIET)]), (False, wrapped.QUIET))
+            self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row()), sends()), ({}, None, 1))
+            # the count stopped in its pause: no round done, so its words say why, and the agent runs start again
 
     def test_a_count_telegram_stopped_answering_goes_on_again(self):
         """Stopped by a Telegram that has not answered for ten minutes, the count goes on again after a pause,

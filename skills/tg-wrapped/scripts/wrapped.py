@@ -4532,7 +4532,7 @@ def _runs(root):
         name, alive = pid_file.stem[4:], _alive(pid_file)
         log = root / f"run-{name}.log"
         last, incomplete, error, tail = None, None, None, None
-        finished, told = False, {}
+        finished, told, again = False, {}, False
         if log.exists():
             for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-400:]:
                 if line.startswith("tg-wrapped:"):              # what a run stopped with, in its own words
@@ -4545,15 +4545,17 @@ def _runs(root):
                     except ValueError:
                         continue
                     if row.get("started"):
-                        finished, last, incomplete, error, tail, told = False, None, None, None, None, {}
-                    elif "again" in row:                 # left incomplete, it goes on again: not done yet
-                        finished, incomplete, error, tail = False, None, None, None
+                        finished, last, incomplete, error, tail, told, again = False, None, None, None, None, {}, False
+                    again = "again" in row or again and not row.get("finished")   # going on again, till a round ends
                     if "say" in row:                     # its recap, sent: what the send said
                         told = {k: row[k] for k in TOLD if k in row}
                     finished = finished or bool(row.get("finished"))
                     incomplete = row.get("incomplete", incomplete) if row.get("finished") else incomplete
                     if "done" in row:
                         last = row
+        # A count going on again (_fast_run) is not done while it lives. One stopped in a pause, or in a later round,
+        # is done with the round it finished: its summary is that round's, and its recap still comes.
+        finished = finished and not (alive and again)
         if finished and told and name.startswith("fast"):
             # Never replay a pre-upgrade total containing Saved Messages.
             if _fast_summary(root, name[5:] or None, needed=False)[0] is None:
