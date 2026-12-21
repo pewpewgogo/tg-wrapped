@@ -114,20 +114,25 @@ component Line(value, size, w, h, s, color) {
 // ends on one, and no short word is left alone on a line of its own. The number shrinks to leave them room.
 // Three texts on their first baseline, not spans: Telegram sized a line of spans by its small words, and the
 // number rose out of it onto the line above (filmed). The row is as tall as the number's own text, so the
-// number stands where a Headline of its size would.
+// number stands where a Headline of its size would. The Spacer after the words keeps them at the leading edge:
+// Loom draws a stack in the middle of its frame whatever frame(alignment:) says, and "в 62 группах." stood
+// centred under a left-aligned "Вы писали" (filmed 21.12).
 component Counted(lead, value, tail, size, unit, w, h, s, color) {
     let gap = 0.25 * unit
     let words = ems(lead + tail, 0.58) * unit + (lead == "" ? 0 : gap) + (tail == "" ? 0 : gap)
     let f = max(17 * s, size * s * min(1, max(1, w - words) / max(1, ems(value, 0.62) * size)))
-    HStack(spacing: gap * s, alignment: .firstBaseline) {
-        if lead != "" {
-            Text(lead).font(size: unit * s, weight: .medium).color(ink).lineLimit(1)
+    HStack(spacing: 0) {
+        HStack(spacing: gap * s, alignment: .firstBaseline) {
+            if lead != "" {
+                Text(lead).font(size: unit * s, weight: .medium).color(ink).lineLimit(1)
+            }
+            Text(value).font(size: f, weight: .bold).color(color).lineLimit(1)
+            if tail != "" {
+                Text(tail).font(size: unit * s, weight: .medium).color(ink).lineLimit(1)
+            }
         }
-        Text(value).font(size: f, weight: .bold).color(color).lineLimit(1)
-        if tail != "" {
-            Text(tail).font(size: unit * s, weight: .medium).color(ink).lineLimit(1)
-        }
-    }.frame(width: w * s, height: h * s, alignment: .leading)
+        Spacer()
+    }.frame(width: w * s, height: h * s)
 }
 
 // <plane> Telegram refuses a message widget that draws vector art (Svg or Path): Dictator won't send it. A path

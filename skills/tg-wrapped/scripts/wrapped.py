@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.5.4"
+__version__ = "0.5.5"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -4340,6 +4340,8 @@ FIRST_YEAR = 2013                                        # Telegram's first: no 
 # clear: a message widget is as wide as the chat, and the card stretched to it was three times wider than
 # its buttons needed. Of the arrows, a grid of every year and a drop-down list, the owner chose the arrows
 # (18.12); the drop-down opened empty inside the message and covered the buttons.
+# The year has lineHeight(1): a Text's box is its line plus the interline spacing under it, so the box centred
+# between the arrows put the digits 3 pt above them (filmed 21.12). A line height makes the box the line itself.
 YEAR_CARD = r"""title "Year"
 state head = ""
 state question = ""
@@ -4368,7 +4370,7 @@ HStack(spacing: 0) {
             ZStack {
                 Image("chevron.left").frame(width: 14, height: 14).color(at < oldest() ? .accent : .secondary)
             }.frame(width: 40, height: 40).onTap { if chosen == 0 && at < oldest() { at = at + 1 } }.id("older")
-            Text("\(shown())").font(size: 22, weight: .semibold).textAlign(.center).fillWidth()
+            Text("\(shown())").font(size: 22, weight: .semibold).lineHeight(1).textAlign(.center).fillWidth()
             ZStack {
                 Image("chevron.right").frame(width: 14, height: 14).color(at > 0 ? .accent : .secondary)
             }.frame(width: 40, height: 40).onTap { if chosen == 0 && at > 0 { at = at - 1 } }.id("newer")

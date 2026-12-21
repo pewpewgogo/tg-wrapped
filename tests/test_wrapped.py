@@ -1461,6 +1461,9 @@ class Recap(Base):
         self.assertIn('emit("ask", asks[at])', loom)
         self.assertIn('emit("ask", askAll)', loom)
         self.assertIn(".frame(width: 220)", loom)                              # as wide as its buttons, not the chat
+        # The year's box is its line alone: with the interline spacing under it, the digits stood 3 pt above the
+        # arrows' centre (filmed 21.12).
+        self.assertIn('Text("\\(shown())").font(size: 22, weight: .semibold).lineHeight(1).textAlign(.center)', loom)
         with mock.patch.object(wrapped, "harness", return_value={"shown": False, "error": "no chat"}), \
                 mock.patch.object(wrapped, "_recap_year", return_value=2026):
             got = wrapped._ask_year("en")                                      # a no is asked in words too
@@ -2186,7 +2189,10 @@ class Recap(Base):
         counted = template[template.index("component Counted("):template.index("// <plane>")]
         self.assertNotIn("Span(", counted)
         self.assertIn("HStack(spacing: gap * s, alignment: .firstBaseline) {", counted)
-        self.assertIn("}.frame(width: w * s, height: h * s, alignment: .leading)", counted)
+        # Loom draws a stack in the middle of its frame whatever frame(alignment:) says: "в 62 группах." stood
+        # centred under a left-aligned "Вы писали" (filmed 21.12). A Spacer after the words keeps them at the left.
+        self.assertIn("        }\n        Spacer()\n    }.frame(width: w * s, height: h * s)\n}", counted)
+        self.assertNotIn("alignment: .leading", counted)
         russian = {"а", "в", "во", "и", "к", "ко", "о", "об", "с", "со", "у", "до", "за", "из", "на", "но", "от", "по"}
         text = r'recapText\("((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\)'
         pairs = re.findall(text, template)
