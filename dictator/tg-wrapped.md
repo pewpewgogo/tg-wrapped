@@ -26,8 +26,7 @@ know they prefer. Reply only where this guide says to.
    can take 2 to 15 minutes. If Dictator asks to keep the program running or read messages,
    explain that Allow lets it continue. Write an `asking` to the user as is, once, and go on with its
    `next` at once: the count waits for their tap, you don't.
-   On an `error`, or `incomplete` above 0, say so and run the same start again: it goes on from
-   where it stopped.
+   On an `error`, say so and run the same start again: it goes on from where it stopped.
 2. The last one prints `say`: the recap is in this chat already. Don't send it again or edit its
    widget.loom. Reply with the `say`, as is, and nothing after it: not NO_REPLY.
 3. The recap's share buttons work by themselves: nothing to run. Only when the user asks in words,
@@ -62,7 +61,7 @@ If a run fails or counts nothing, follow ~/.harness/plugins/tg-wrapped/reference
 ```bash setup
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D"
-curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/c079a183636b5afa0c3f9dac2689c399200b6f0b/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
-echo "3d5ac6651214518eec6daac2407631633dc94cc4f584b4006af2904cf5a45130  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
+curl -fsSL --max-time 90 "https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/0071ad3e84dd748afdb7c30e64f70075d6da2342/dictator/setup.sh" -o "$D/install.sh" || { echo "tg-wrapped: download failed. Is the VM online?"; exit 1; }
+echo "2f0ca5e2037bcafc32f6a2e0675c08f1c17ec72e0eb94cd9f22181612ae2cfa7  $D/install.sh" | sha256sum -c --quiet - || { echo "tg-wrapped: install.sh does not match its checksum"; exit 1; }
 bash "$D/install.sh"
 ```

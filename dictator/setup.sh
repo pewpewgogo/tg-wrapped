@@ -1,8 +1,8 @@
 #!/bin/bash
-# Installs tg-wrapped 0.5.3 into a Dictator VM. The plugin's setup block downloads this file,
+# Installs tg-wrapped 0.5.4 into a Dictator VM. The plugin's setup block downloads this file,
 # checks its SHA-256 and runs it. Written by tools/build_dictator_plugin.py; safe to run again.
 set -eo pipefail
-BASE="${TG_WRAPPED_BASE:-https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/b9e77ba062c1ece71154dc81f2100a9e7110e7ee/skills/tg-wrapped}"
+BASE="${TG_WRAPPED_BASE:-https://raw.githubusercontent.com/pewpewgogo/tg-wrapped/38c0c9a14b5ef897bcf2a24d7d6106a3bbc45bb4/skills/tg-wrapped}"
 D="$HOME/.harness/plugins/tg-wrapped"
 mkdir -p "$D/scripts" "$D/widget" "$D/assets/fonts" "$D/references" "$HOME/.local/bin"
 ok() { case "$(sha256sum "$2" 2>/dev/null)" in "$1"*) ;; *) return 1;; esac; }  # sha256 or its start
@@ -11,7 +11,7 @@ get() {  # path under BASE, sha256
   curl -fsSL --max-time 90 "$BASE/$1" -o "$D/$1.new" && ok "$2" "$D/$1.new" && mv "$D/$1.new" "$D/$1"
 }
 
-get scripts/wrapped.py 7a41f3f55a64da379ae55fd09000e050aa8f9d92fdedf023cd61d2874b23d4f3 || { echo "tg-wrapped: could not download wrapped.py"; exit 1; }
+get scripts/wrapped.py 0218d99339ec19cb3b85a44b4897609e1ce8559c28964710a4972f2cb1d1a6c0 || { echo "tg-wrapped: could not download wrapped.py"; exit 1; }
 get references/collect.md addbf8f4739c24594bbe7c400c7ae20cb847f78b7a42a2088311fe217e14d366 || { echo "tg-wrapped: could not download collect.md"; exit 1; }
 get widget/recap.loom 48204b9054ea6dab9a9108aeaf6cd8da0b02ec693b7d3db4dae9f048a1344360 || { echo "tg-wrapped: could not download the widget"; exit 1; }
 
