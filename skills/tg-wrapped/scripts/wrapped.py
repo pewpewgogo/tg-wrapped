@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.5.5"
+__version__ = "0.5.6"
 CREDIT = "github.com/pewpewgogo/tg-wrapped"
 
 W, H = 720, 1280                       # card size in CSS px (9:16, fits a Story)
@@ -3240,7 +3240,9 @@ def _fast_summary(root, year, needed=True):
 # The live recap: the user's numbers and words go into one line of widget/recap.loom.
 RECAP = {
     "en": {"recap": "Telegram Recap", "sent": "You sent", "in": "in {year}", "in_ever": "in total",
-           "partial": "Totals are partial because some chats were unavailable.",
+           "partial": "Totals are partial: {n} {chats} couldn't be read.",
+           "stopped": "The recap card didn't come: Dictator's widget compiler stopped. Quit Dictator (⌘Q), "
+                      "open it again and send /wrapped: what was counted is kept.",
            "allTime": "all time", "wrote": "You wrote to", "posted": "You posted",
            "postsIn": "in your channels", "views": "views in your channels",
            "stars": "Stars on balance", "worth": "worth {n} Stars", "since": "since {d}",
@@ -3251,7 +3253,9 @@ RECAP = {
            "h": "h", "min": "min", "s": "s",
            "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]},
     "ru": {"recap": "Итоги Telegram", "sent": "Вы отправили", "in": "за {year} год", "in_ever": "за всё время",
-           "partial": "Итоги неполные. Часть чатов недоступна.",
+           "partial": "Итоги неполные: {n} {chats} не удалось прочитать.",
+           "stopped": "Карточка итогов не пришла: у Dictator остановился компилятор виджетов. Закройте Dictator "
+                      "(⌘Q), откройте снова и отправьте /wrapped: посчитанное сохранено.",
            "allTime": "за всё время", "wrote": "Вы написали", "posted": "Вы опубликовали",
            "postsIn": "в своих каналах", "views": "просмотры в каналах", "stars": "звёзды на балансе",
            "worth": "на {n} звёзд", "since": "с {d}", "bot": "любимый бот",
@@ -4036,8 +4040,11 @@ def _widget(argv, by=None):
     people = ((f.get("by_kind") or {}).get("person") or {}).get("chats") or 0
     period = t["in"].format(year=a.year) if a.year else t["in_ever"]
     say = [f'{t["sent"]} {w.num(n)} {w.plural("message", n)} {period}.']
-    if f.get("no_answer") or f.get("incomplete"):
-        say.insert(0, t["partial"])
+    # How many chats are missing, not only that some are: 21.12 a recap opened with "partial" for a few chats
+    # of many, and the agent was asked what was missing.
+    missing = int(f.get("no_answer") or 0) + int(f.get("incomplete") or 0)
+    if missing:
+        say.insert(0, t["partial"].format(n=w.num(missing), chats=w.plural("chat", missing)))
     if people:
         say.append(f'{t["wrote"]} {w.num(people)} {w.plural("person_to", people)}.')
     if posts:
@@ -4068,14 +4075,23 @@ def _widget(argv, by=None):
             return shown, (str(error) or type(error).__name__)[:400] if shown is False else None
 
     shown, unsent = send(source)
+    if _stopped(shown, unsent) and deadline - time.time() >= STOPPED_PAUSE + 15:
+        _pause(STOPPED_PAUSE)                            # Dictator's compiler restarting: the same recap again
+        shown, unsent = send(source)
     plainly = {}
-    if shown is False and source != plain and deadline - time.time() >= 15:
+    if shown is False and source != plain and \
+            deadline - time.time() >= (STOPPED_PAUSE if _stopped(shown, unsent) else 0) + 15:
         # Refused with the photos or Telegram's plane (a Dictator or Telegram that won't draw them): the recap
         # goes as it did before them, and stays so on disk for a send by name. Dictator's words are kept.
+        if _stopped(shown, unsent):
+            _pause(STOPPED_PAUSE)
         _keep(out, text=plain)
         plainly = {"plain": unsent or "refused"}
         shown, unsent = send(plain)
-    after = {"next": f'send_widget {{"name": "{name}"}}'} if shown is False else {}
+    stopped = _stopped(shown, unsent)
+    if stopped:                                          # no send by name: it would only stop the compiler again
+        say.append(t["stopped"])
+    after = {"next": f'send_widget {{"name": "{name}"}}'} if shown is False and not stopped else {}
     why = {"unsent": unsent} if unsent else {}
     return {"widget": name, "file": str(out), "shown": shown, **why, **after, **plainly, "say": " ".join(say),
             "run": run}
@@ -4121,6 +4137,19 @@ SHOWN = 140  # by when start or status --wait has, when they send it themselves 
 SEND_LEAST = 30   # the least time they give a send of their own; with less left, the agent runs widget
 TOLD = ("shown", "say")   # what a recap's send printed, kept in its count's log for status to say again
 _BEGUN = None
+# Dictator builds widgets in a helper app beside it, and its words when that helper is down say nothing of the
+# recap's source: "the Loom compiler service stopped: Couldn't communicate with a helper application" (21.12),
+# restarting, unavailable, timed out. A helper restarting is back in seconds: the same recap goes once more
+# after a pause, then as it was before the photos. One that kept stopping came back only with Dictator: the
+# agent, told to send the recap by name, sent it again and again until Dictator paused it. So the say tells
+# the user to reopen Dictator, and there is no next.
+STOPPED = re.compile(r"compiler service|helper application", re.I)
+STOPPED_PAUSE = 8
+
+
+def _stopped(shown, unsent):
+    """A send that Dictator's compiler helper, not the recap, failed."""
+    return shown is False and bool(STOPPED.search(unsent or ""))
 
 
 def _wait_for(root, name=None, proc=None):
@@ -4218,11 +4247,12 @@ def _told(root, name, **head):
 def _send_recap(root, row, by, alone=False):
     """Send a finished fast count's recap, by the time by, and keep what the send said in the count's log.
     Not a send the count made alone that Dictator refused: nobody was told to send it by name then, and kept,
-    it told the agent the recap was in the chat. Not kept, start or status --wait send it again."""
+    it told the agent the recap was in the chat. Not kept, start or status --wait send it again. A recap its
+    compiler stopped on is kept: its say tells the user to reopen Dictator, and a send again would stop it again."""
     year = row["run"][5:]
     got = _widget([*(["--year", year] if year else []), "--lang", _lang(root)], by=by)
     run = got.pop("run")
-    if not (alone and got.get("shown") is False):
+    if not (alone and got.get("shown") is False and "next" in got):
         _note(root, run, got)
     return got
 
