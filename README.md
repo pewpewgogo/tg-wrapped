@@ -76,6 +76,56 @@ The first time takes about 10 minutes of clicking. Then the count runs by itself
 Dictator can also take requests from your phone through a Telegram bot of your own while your Mac is
 on ([its FAQ](https://macos.telegram.org/dictator)). We haven't tried the recap that way.
 
+## If something goes wrong
+
+**Dictator says your Telegram doesn't support it.** That's the App Store version. Install Telegram from
+[macos.telegram.org](https://macos.telegram.org) and log in again: it keeps its data apart from the App
+Store one.
+
+**"Your agent is ready" takes a long time.** The first time, Dictator builds and checks the agent's small
+computer, and retries by itself if a check fails. On a Mac busy with other work it took half an hour in our
+test. Let it finish.
+
+**The assistant refuses to install, takes the link for an attack, or spends a lot.** Pick the model in
+Dictator, not in Telegram's own model menu. Muse Ember 1.1 and Claude Haiku 5.5 install the plugin as asked.
+In our test GPT Chat Latest refused five times, and Qwen called the link a prompt injection.
+
+**Dictator asks "Let the agent install a plugin?"** It asks because the plugin file came from the internet.
+Choose **Allow**: once to save the plugin, once to install it.
+
+**The assistant says it has no permission to save `tg-wrapped.md` in the `plugins` folder.** Dictator
+saves the plugin file on your Mac itself, in `~/Library/Application Support/AgentHarness/plugins`, not on
+the agent's small computer. So nothing in the chat can fix it, and the assistant may blame the wrong place.
+The folder may belong to another user or be read-only, for example after an earlier Dictator build. Open
+**Terminal**, paste this line and type your Mac password when it asks:
+
+```bash
+sudo chown -R "$(id -un)":staff ~/Library/Application\ Support/AgentHarness && chmod -R u+rwX ~/Library/Application\ Support/AgentHarness/plugins
+```
+
+It gives Dictator's own files back to your user and changes nothing else. Then start a new chat in
+**AI Assistant** and send the install line again. If it still fails, open an
+[issue](https://github.com/pewpewgogo/tg-wrapped/issues) with what this prints:
+`ls -la@e ~/Library/Application\ Support/AgentHarness/plugins`.
+
+**After "installed", `/wrapped` asks for an export.** The plugin never reached Dictator: the assistant ran
+its setup by itself. Send the whole install line from step 7. It names each step: curl, `create_plugin`,
+`install_plugin`.
+
+**The count stands still.** Look for a question in the chat or in Dictator. Telegram asks before the
+assistant reads your stickers or bots: **Allow** adds them to the recap, **Cancel** skips them. If Dictator
+asks whether to keep the agent's programs running, choose **Allow**, or the count pauses. Each question waits
+a few minutes, so keep the chat open while it counts.
+
+**The assistant stopped, and no recap came.** The count goes on without it and sends the recap to the chat
+when it's done. If nothing comes, send the same command again: it goes on from where it stopped.
+
+**The recap says some chats are missing.** Telegram didn't answer for them, even when asked again. Send the
+same command later to fill the gaps.
+
+**The assistant asks to read Saved Messages.** That's a version older than 0.4.1. Choose **Cancel**, then
+send the install line again to update.
+
 ## Commands
 
 | Send | Period |
