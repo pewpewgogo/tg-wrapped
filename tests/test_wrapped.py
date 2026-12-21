@@ -1680,7 +1680,7 @@ class Recap(Base):
             for going in ([partial, {"again": 1, "pause": 60}],                      # in its pause
                           [partial, {"again": 1, "pause": 60}, {"done": False, "current": {"messages": 9}}]):  # round 2
                 rows(*going)
-                self.assertEqual((row()["running"], row()["finished"]), (True, False))   # going on again
+                self.assertEqual((row()["running"], row()["finished"], row()["incomplete"]), (True, False, None))
                 self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())),
                                  ({}, "tg-wrapped status --wait"))
             rows(partial, {"again": 1, "pause": 60}, partial)             # round 2 over, still incomplete

@@ -4553,9 +4553,11 @@ def _runs(root):
                     incomplete = row.get("incomplete", incomplete) if row.get("finished") else incomplete
                     if "done" in row:
                         last = row
-        # A count going on again (_fast_run) is not done while it lives. One stopped in a pause, or in a later round,
-        # is done with the round it finished: its summary is that round's, and its recap still comes.
-        finished = finished and not (alive and again)
+        # A count going on again (_fast_run) is not done while it lives: what it left is still being asked. One stopped
+        # in a pause, or in a later round, is done with the round it finished: its summary is that round's, and its
+        # recap still comes.
+        if alive and again:
+            finished, incomplete = False, None
         if finished and told and name.startswith("fast"):
             # Never replay a pre-upgrade total containing Saved Messages.
             if _fast_summary(root, name[5:] or None, needed=False)[0] is None:
