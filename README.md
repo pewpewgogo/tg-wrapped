@@ -117,8 +117,13 @@ a few minutes, so keep the chat open while it counts.
 **The assistant stopped, and no recap came.** The count goes on without it and sends the recap to the chat
 when it's done. If nothing comes, send the same command again: it goes on from where it stopped.
 
-**The recap says some chats are missing.** Telegram didn't answer for them, even when asked again. Send the
-same command later to fill the gaps.
+**The assistant says Dictator's widget compiler stopped** ("the Loom compiler service stopped"). Dictator
+builds each widget in a helper app, and the helper stopped. Sending the recap again won't help: quit Dictator
+(⌘Q), open it again and send the same command. What was counted is kept, so the recap comes quickly. If it
+stops again, open an [issue](https://github.com/pewpewgogo/tg-wrapped/issues).
+
+**The recap says some chats couldn't be read.** Telegram didn't answer for those chats; everything else is
+counted. Send the same command later to fill the gaps.
 
 **The assistant asks to read Saved Messages.** That's a version older than 0.4.1. Choose **Cancel**, then
 send the install line again to update.
