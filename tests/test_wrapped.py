@@ -1020,7 +1020,8 @@ class Collecting(Base):
             self.assertEqual(agains, list(range(1, len(rounds))), tag)    # each round said, status waits on
             self.assertEqual((run["finished"], run["incomplete"], run["shown"], len(recaps)),
                              (True, 0 if tag == "whole" else 1, True, 1), (tag, run))
-            self.assertEqual(run["say"].startswith(wrapped.RECAP["en"]["partial"]), tag == "partial", run)
+            self.assertEqual(run["say"].startswith("Totals are partial: 1 chat couldn't be read."), tag == "partial",
+                             run)
 
     def test_a_kept_count_keeps_its_date(self):
         """A run that only takes up kept counts saves them with their own date: runs less than 12 hours apart
@@ -1424,11 +1425,19 @@ class Recap(Base):
             for key, period in (("no_answer", []), ("incomplete", ["--year", "2026"])):
                 path = root / ("summary-fast-2026.json" if period else "summary-fast.json")
                 path.write_text(json.dumps({**self.SUMMARY, key: 1}))
-                for lang, warning in (("en", "Totals are partial"), ("ru", "Итоги неполные")):
+                for lang, warning in (("en", "Totals are partial: 1 chat couldn't be read. You sent"),
+                                      ("ru", "Итоги неполные: 1 чат не удалось прочитать. Вы отправили")):
                     say = wrapped._widget([*period, "--lang", lang])["say"]
                     self.assertTrue(say.startswith(warning), say)
                     self.assertNotIn("Mira", say)
                     self.assertNotIn("Ship It Crew", say)
+            # how many, the two kinds together: chats Telegram said no for and chats it never answered
+            path.write_text(json.dumps({**self.SUMMARY, "no_answer": 2, "incomplete": 3}))
+            for lang, warning in (("en", "Totals are partial: 5 chats couldn't be read."),
+                                  ("ru", "Итоги неполные: 5 чатов не удалось прочитать.")):
+                self.assertTrue(wrapped._widget([*period, "--lang", lang])["say"].startswith(warning))
+            path.write_text(json.dumps(self.SUMMARY))
+            self.assertTrue(wrapped._widget([*period, "--lang", "en"])["say"].startswith("You sent"))
 
     def test_the_year_is_asked_in_words_without_a_card(self):
         """No card (an older Dictator, two chats at work at once): the agent asks in words, with the same years."""
@@ -1525,6 +1534,71 @@ class Recap(Base):
         self.assertEqual([c.args for c in asked.call_args_list if c.args], [("profile_photo", {})])
         self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["next"],
                          'preview_widget {"name": "tg-recap-story", "width": 540}')      # 1080 × 1920
+
+    def test_a_stopped_compiler_gets_one_more_send_then_the_user_is_told(self):
+        """21.12 Dictator answered every send of a recap with "the Loom compiler service stopped: Couldn't
+        communicate with a helper application", and the agent, told to send it by name, sent it until Dictator
+        paused it. A compiler restarting gets the same recap once more after a pause, then the recap as it was
+        before the photos; one that keeps stopping is named in the say, with no send by name."""
+        import contextlib
+        import io
+        import time
+        from unittest import mock
+        root = self.home()
+        stop = "the Loom compiler service stopped: Couldn't communicate with a helper application"
+        for answers, shown in (((RuntimeError(stop), {"shown": True}), True),          # restarted: it is in
+                               (({"shown": False, "error": stop},) * 3, False)):       # keeps stopping
+            sent = []
+
+            def harness(tool, args=None, **kw):
+                if tool != "send_widget":
+                    return {}
+                sent.append(args["loom"])
+                answer = answers[len(sent) - 1]
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness", harness), \
+                    mock.patch.object(wrapped, "_BEGUN", None), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(wrapped.widget(["--year", "2026"]), 0)
+            got = json.loads(out.getvalue().splitlines()[-1])
+            self.assertEqual(got["shown"], shown, got)
+            self.assertEqual(sent[1], sent[0])                           # the same recap again, after the pause
+            self.assertNotIn("next", got)                                # never a send by name
+            if shown:
+                self.assertEqual((len(sent), got.get("unsent")), (2, None))
+                self.assertNotIn(wrapped.RECAP["en"]["stopped"], got["say"])
+            else:
+                self.assertEqual(len(sent), 3)                           # then as it was before the photos, once
+                self.assertNotEqual(sent[2], sent[0])
+                self.assertIn("compiler service stopped", got["unsent"])
+                self.assertTrue(got["say"].startswith("You sent"), got)
+                self.assertTrue(got["say"].endswith(wrapped.RECAP["en"]["stopped"]), got)
+        # Any other no still has the agent send it by name: Dictator can't tell which chat, with two at work.
+        sent, answers = [], ({"shown": False, "error": "which chat?"},) * 2
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness", harness), \
+                mock.patch.object(wrapped, "_BEGUN", None), contextlib.redirect_stdout(io.StringIO()) as out:
+            wrapped.widget(["--year", "2026"])
+        got = json.loads(out.getvalue().splitlines()[-1])
+        self.assertEqual((len(sent), got["next"]), (2, 'send_widget {"name": "tg-recap"}'))
+        self.assertNotIn(wrapped.RECAP["en"]["stopped"], got["say"])
+        # The count's own send that the compiler stopped on is kept, unlike a no the agent is told to send by
+        # name: status says it and sends none, so one count does not stop the compiler twice.
+        log, pid = root / "run-fast-2026.log", root / "run-fast-2026.pid"
+        pid.write_text(str(os.getpid()))                                  # its process still going
+        log.write_text("".join(json.dumps(x) + "\n" for x in ({"started": True},
+                                                               {"finished": True, "run": "fast-2026", "incomplete": 0})))
+        row = lambda: wrapped._runs(root)[0]
+        sent, answers = [], ({"shown": False, "error": stop},) * 3
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}), mock.patch.object(wrapped, "harness", harness), \
+                mock.patch.object(wrapped, "_BEGUN", time.time()):
+            wrapped._recap_alone(root, "fast-2026")
+            self.assertEqual((len(sent), row()["shown"]), (3, False))
+            self.assertTrue(row()["say"].endswith(wrapped.RECAP["en"]["stopped"]), row())
+            pid.write_text("999999")                                      # over
+            self.assertEqual((wrapped._recap_now(root, row()), wrapped._next(root, row())),
+                             ({"shown": False, "say": row()["say"]}, None))
+            self.assertEqual(len(sent), 3)                                # said again, not sent again
 
     def test_start_shows_a_done_count_s_recap_once(self):
         """start and status --wait send a finished count's recap themselves (one command and one line less for
@@ -1693,7 +1767,7 @@ class Recap(Base):
             self.assertEqual((row()["finished"], row()["incomplete"], row()["error"]), (True, 2, None))
             got = wrapped._recap_now(root, row())
             self.assertEqual((got["shown"], sends()), (True, 1))
-            self.assertTrue(got["say"].startswith(wrapped.RECAP["en"]["partial"]), got)
+            self.assertTrue(got["say"].startswith("Totals are partial: 2 chats couldn't be read."), got)
             log.write_text(json.dumps({"started": True}) + "\n" + wrapped.QUIET + " for over ten minutes.\n"
                            + json.dumps({"again": 1, "pause": 60}) + "\n")   # a quiet Telegram stopped round 1, and
             self.assertEqual((row()["finished"], row()["error"][:len(wrapped.QUIET)]), (False, wrapped.QUIET))
