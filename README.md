@@ -1,19 +1,16 @@
-```text
-                                                         __
-                                                   __.--'/
-                                             __.--'    .'
-  ______     __                             '--..__  .'
- /_  __/__  / /__  ____ __________ _____ ___       \/
-  / / / _ \/ / _ \/ __ `/ ___/ __ `/ __ `__ \     .'
- / / /  __/ /  __/ /_/ / /  / /_/ / / / / / /   .-.
-/_/  \___/_/\___/\__, /_/   \__,_/_/ /_/ /_/   (   )
-                /____/  _       __        . '  `-'                __
-                       | |     / /________ _____  ____  ___  ____/ /
-                       | | /| / / ___/ __ `/ __ \/ __ \/ _ \/ __  /
-                       | |/ |/ / /  / /_/ / /_/ / /_/ /  __/ /_/ /
-                       |__/|__/_/   \__,_/ .___/ .___/\___/\__,_/
-                                        /_/   /_/
-```
+<p align="center">
+⠀⠀⠀⠀⠀⠀⠀⣀⣤⣴⣶⣶⣶⣦⣤⣀⠀⠀⠀⠀⠀⠀⠀<br>
+⠀⠀⠀⠀⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⠀⠀⠀⠀<br>
+⠀⠀⣼⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣧⠀⠀<br>
+⠀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⠛⠻⣿⣿⣿⣿⣿⠀<br>
+⣸⣿⣿⣿⣿⣿⣿⣿⣿⠿⠋⠁⠀⠀⠀⠀⢸⣿⣿⣿⣿⣿⣇<br>
+⣿⣿⣿⣿⡿⠋⠀⠀⠀⠀⣤⡿⠁⠀⠀⠀⣿⣿⣿⣿⣿⣿⣿<br>
+⢹⣿⣿⣿⣿⣿⣿⣶⣿⣿⠀⠀⠀⠀⠀⠀⣿⣿⣿⣿⣿⣿⡏<br>
+⠀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣄⠀⠀⢸⣿⣿⣿⣿⣿⣿⠀<br>
+⠀⠀⢻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡟⠀⠀<br>
+⠀⠀⠀⠀⠻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠟⠀⠀⠀⠀<br>
+⠀⠀⠀⠀⠀⠀⠀⠉⠛⠻⠿⠿⠿⠟⠛⠉⠀⠀⠀⠀⠀⠀⠀
+</p>
 
 Your Telegram year in one recap: how many messages you sent, who you wrote to most and which groups
 kept you busy. Your Mac does the counting, and the recap opens right inside Telegram. No export needed.
@@ -35,8 +32,8 @@ The first time takes about 10 minutes of clicking. Then the count runs by itself
 3. **Connect it to Telegram.** Click **Connect** in Dictator, then **Connect** again on the sheet that
    pops up in Telegram.
 4. **Choose the AI.** Open **Model** in Dictator and pick a model there, not in Telegram's own model
-   menu. We use **Muse Ember 1.1** (`meta/muse-ember-1.1` on [OpenRouter](https://openrouter.ai)):
-   a recap costs about 3 cents. **Claude Haiku 5.5** works too.
+   menu. We use **Claude Haiku 5.5** (`anthropic/claude-haiku-5.5` on [OpenRouter](https://openrouter.ai)):
+   a recap cost us about 16 cents. **Muse Ember 1.1** (`meta/muse-ember-1.1`) works too, for about 3 cents.
 5. **Wait for "Your agent is ready".** The first time, Dictator sets up a small computer of its own
    for the agent. It takes a few minutes. Then click **Open Telegram**.
 6. **Open AI Assistant.** In Telegram, click **✦**, the first icon in the bar under your chat list.
@@ -87,7 +84,7 @@ computer, and retries by itself if a check fails. On a Mac busy with other work 
 test. Let it finish.
 
 **The assistant refuses to install, takes the link for an attack, or spends a lot.** Pick the model in
-Dictator, not in Telegram's own model menu. Muse Ember 1.1 and Claude Haiku 5.5 install the plugin as asked.
+Dictator, not in Telegram's own model menu. Claude Haiku 5.5 and Muse Ember 1.1 install the plugin as asked.
 In our test GPT Chat Latest refused five times, and Qwen called the link a prompt injection.
 
 **Dictator asks "Let the agent install a plugin?"** It asks because the plugin file came from the internet.
